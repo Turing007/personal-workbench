@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Check, Copy, Download, ExternalLink, FileDown, FileText, Images, Image as ImageIcon, Pencil, Plus, Power, Trash2, Upload } from 'lucide-react';
 import SearchInput from '../components/SearchInput';
 import Modal from '../components/Modal';
+import AttachmentNameEditor from '../components/AttachmentNameEditor';
 import SupplierCatalogEditorModal, { formatFileSize } from '../components/SupplierCatalogEditorModal';
 import {
   createCatalog,
@@ -467,7 +468,7 @@ export default function CatalogPage({ products, loading: productsLoading, onNoti
             {catalog.files.length ? <div className="supplier-catalog-card-files">
               {catalog.files.map((file) => <div className="supplier-catalog-file-row" key={file.id}>
                 <span className="supplier-catalog-file-icon">{file.mimeType === 'application/pdf' ? <FileText size={16} /> : <ImageIcon size={16} />}</span>
-                <span className="supplier-catalog-file-name" title={file.originalName}>{file.originalName}</span>
+                <span className="supplier-catalog-file-name" title={file.originalName}><AttachmentNameEditor scope="supplier_catalog_file" fileId={file.id} name={file.originalName} onNotify={onNotify} /></span>
                 <span className="supplier-catalog-file-meta">{formatFileSize(file.size)}</span>
                 <a className="icon-button" href={file.url} target="_blank" rel="noreferrer" title="打开文件" aria-label={`打开 ${file.originalName}`}><ExternalLink size={14} /></a>
                 <a className="icon-button" href={file.url} download={file.originalName} title="下载文件" aria-label={`下载 ${file.originalName}`}><Download size={14} /></a>

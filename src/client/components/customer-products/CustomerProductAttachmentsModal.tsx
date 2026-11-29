@@ -4,6 +4,7 @@ import type { CustomerProduct, CustomerProductAttachment, CustomerProductAttachm
 import { deleteCustomerProductAttachment, uploadCustomerProductAttachment } from '../../api';
 import { ATTACHMENT_ACCEPT, attachmentFilesFromClipboard, isSupportedAttachmentName, normalizeUploadAttachment, SUPPORTED_ATTACHMENT_HINT } from '../../attachment-mime';
 import Modal from '../Modal';
+import AttachmentNameEditor from '../AttachmentNameEditor';
 import type { ToastKind } from '../OrderForm';
 
 const CATEGORY_OPTIONS: Array<{ value: CustomerProductAttachmentCategory; label: string }> = [
@@ -124,7 +125,16 @@ export default function CustomerProductAttachmentsModal({ open, product, onClose
         ? <div className="cpe-attachment-list">{items.map((attachment) => <div key={attachment.id} className="cpe-attachment-row">
           <FileText size={18} className="cpe-attachment-icon" />
           <div className="cpe-attachment-main">
-            <a href={attachment.url} target="_blank" rel="noreferrer" title={attachment.originalName}>{attachment.originalName}</a>
+            <AttachmentNameEditor
+              scope="customer_product_attachment"
+              fileId={attachment.id}
+              name={attachment.originalName}
+              onNotify={onNotify}
+              onRenamed={(next) => {
+                setItems((current) => current.map((item) => (item.id === attachment.id ? { ...item, originalName: next } : item)));
+                onChanged();
+              }}
+            />
             <span>{CATEGORY_LABELS[attachment.category] ?? '其他文件'} · {formatSize(attachment.size)}{attachment.createdAt ? ` · ${attachment.createdAt.replace('T', ' ').slice(0, 16)}` : ''}</span>
           </div>
           <a href={attachment.url} target="_blank" rel="noreferrer" title="打开附件" className="cpe-attachment-open"><ExternalLink size={14} /></a>

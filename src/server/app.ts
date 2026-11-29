@@ -10,6 +10,7 @@ import { UserRepository } from './auth/user-repository.js';
 import { AuditLogRepository } from './db/audit-repository.js';
 import { registerAuditLog } from './audit/audit-log.js';
 import { registerAuditRoutes } from './routes/audit.js';
+import { registerAttachmentRoutes } from './routes/attachments.js';
 import { createRepositories, type DatabaseRepositories } from './db/repositories.js';
 import { FileStore } from './files/file-store.js';
 import { BackupService } from './backup/backup-service.js';
@@ -111,6 +112,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   registerAuditLog(app, auditLogRepository);
   await registerAuthRoutes(app, { service: authService });
   await registerAuditRoutes(app, { repository: auditLogRepository });
+  await registerAttachmentRoutes(app, { database: options.database });
 
   await app.register(multipart, {
     limits: {

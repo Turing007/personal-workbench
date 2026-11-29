@@ -1,4 +1,5 @@
 import { extensionOf } from './image-mime';
+import { suggestPastedFileName } from './pasted-file-name';
 
 /**
  * 附件（产品/客户产品/订单附件）支持的扩展名，与服务端 ALLOWED_PRODUCT_ATTACHMENT_EXTENSIONS 对齐。
@@ -57,8 +58,9 @@ export function normalizeUploadAttachment(file: File): File | undefined {
   if (!isSupportedAttachmentName(file.name || '')) return undefined;
   const extension = extensionOf(file.name);
   const mime = MIME_BY_ATTACHMENT_EXTENSION[extension];
-  if (!mime || file.type === mime) return file;
-  return new File([file], file.name, { type: mime, lastModified: file.lastModified });
+  const readableName = suggestPastedFileName(file.name, 'file', file.type);
+  if (!mime || (file.type === mime && readableName === file.name)) return file;
+  return new File([file], readableName, { type: mime ?? file.type, lastModified: file.lastModified });
 }
 
 /**

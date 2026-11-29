@@ -14,6 +14,7 @@ import { groupPurchaseQuotesBySupplier } from '../../shared/product-purchase-quo
 import { copyText } from '../copy-text';
 import { saveFileOrDownload } from '../file-save';
 import { thumbUrl } from '../image-urls';
+import AttachmentNameEditor from './AttachmentNameEditor';
 import { useProductPreview } from './ProductPreview';
 import {
   PRODUCT_IMAGE_CATEGORY_LABELS,
@@ -212,7 +213,7 @@ export default function ProductDetailModal({ open, product, showSensitive = fals
             {product.videos?.length ? <div className="product-video-list">{product.videos.map((video) => (
               <div className="product-video-row" key={video.id}>
                 <Video size={15} />
-                <span className="product-video-name" title={video.name}>{video.name}</span>
+                <span className="product-video-name" title={video.name}><AttachmentNameEditor scope="product_video" fileId={Number(video.id)} name={video.name} /></span>
                 <span className="product-video-size">{formatFileSize(video.size)}</span>
                 <button type="button" className="icon-button" title="播放视频" aria-label={`播放 ${video.name}`} onClick={() => setPlayingVideo(video)}><Play size={14} /></button>
                 <button type="button" className="icon-button" title="下载视频" aria-label={`下载 ${video.name}`} disabled={downloadingVideoId === video.id} onClick={() => void downloadVideo(video)}><Download size={14} /></button>
@@ -239,7 +240,7 @@ export default function ProductDetailModal({ open, product, showSensitive = fals
           <DetailItem label="产品附件" fullWidth>
             {product.attachments.length ? <div className="product-detail-attachments">{product.attachments.map((attachment) => <div className="product-detail-attachment-row" key={attachment.id}>
               <FileText size={15} />
-              <span className="product-detail-attachment-name" title={attachment.name}>{attachment.name}</span>
+              <span className="product-detail-attachment-name" title={attachment.name}><AttachmentNameEditor scope="product_attachment" fileId={Number(attachment.id)} name={attachment.name} /></span>
               <span className="product-detail-attachment-category">{attachmentCategoryLabels[attachment.category]}</span>
               {attachment.url && <><a href={attachment.url} target="_blank" rel="noreferrer" title="打开附件"><ExternalLink size={14} /></a><a href={attachment.url} download={attachment.name} title="下载附件"><Download size={14} /></a></>}
             </div>)}</div> : <div className="product-detail-muted">暂无附件</div>}

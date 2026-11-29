@@ -13,6 +13,7 @@ import { PRODUCT_IMAGE_CATEGORY_OPTIONS } from '../../shared/product-image-categ
 import { DEFAULT_PRODUCT_COLORS, DEFAULT_PRODUCT_PLUGS } from '../../shared/product-options';
 import { BATTERY_VOLTAGE_OPTIONS, DEFAULT_BATTERY_VOLTAGE, type BatteryVoltage } from '../../shared/battery-voltage';
 import Modal from './Modal';
+import AttachmentNameEditor from './AttachmentNameEditor';
 import PackagingTable from './PackagingTable';
 import PurchaseQuotesTable from './PurchaseQuotesTable';
 import { blankPackagingRow } from '../packaging-preset';
@@ -215,7 +216,7 @@ function ProductVideoSection({ value, onChange }: { value: ProductVideo[]; onCha
     {value.length ? <div className="product-video-list">{value.map((video) => (
       <div className="product-video-row" key={video.id}>
         <Video size={15} />
-        <span className="product-video-name" title={video.name}>{video.name}</span>
+        <span className="product-video-name" title={video.name}>{!video.file && /^\d+$/.test(String(video.id)) ? <AttachmentNameEditor scope="product_video" fileId={Number(video.id)} name={video.name} /> : video.name}</span>
         <span className="product-video-size">{formatFileSize(video.size)}</span>
         {video.file
           ? <span className="product-video-pending" title="保存后自动在后台上传">待上传</span>
@@ -530,7 +531,7 @@ function ProductAttachments({ value, onChange }: { value: ProductAttachment[]; o
         />
       </div>
     </div>
-    {value.length ? <div className="product-editor-attachment-list">{value.map((attachment) => <div key={attachment.id} className="attachment-row"><div className="attachment-main"><div className="attachment-name" title={attachment.name}>{attachment.name}</div><span className="attachment-meta">{formatFileSize(attachment.size)}{attachment.createdAt ? ` · ${attachment.createdAt.replace('T', ' ').slice(0, 16)}` : ''}</span></div><select className="product-editor-attachment-category" aria-label={`${attachment.name}附件类型`} value={attachment.category} onChange={(event) => onChange(value.map((item) => item.id === attachment.id ? { ...item, category: event.target.value as ProductAttachmentCategory } : item))}>{attachmentCategories.map((category) => <option key={category.value} value={category.value}>{category.label}</option>)}</select>{attachment.url && !attachment.file && <span className="attachment-actions"><a href={attachment.url} target="_blank" rel="noreferrer" title="打开附件"><ExternalLink size={14} /></a><a href={attachment.url} download={attachment.name} title="下载附件"><Download size={14} /></a></span>}{attachment.file && <span className="attachment-pending" title="待保存">待上传</span>}<button type="button" className="icon-button danger" title="移除附件" onClick={() => onChange(value.filter((item) => item.id !== attachment.id))}><Trash2 size={14} /></button></div>)}</div> : <div className="empty-state">暂无附件，可添加说明书、包装设计图或标贴刀模。</div>}
+    {value.length ? <div className="product-editor-attachment-list">{value.map((attachment) => <div key={attachment.id} className="attachment-row"><div className="attachment-main"><div className="attachment-name" title={attachment.name}>{!attachment.file && /^\d+$/.test(String(attachment.id)) ? <AttachmentNameEditor scope="product_attachment" fileId={Number(attachment.id)} name={attachment.name} /> : attachment.name}</div><span className="attachment-meta">{formatFileSize(attachment.size)}{attachment.createdAt ? ` · ${attachment.createdAt.replace('T', ' ').slice(0, 16)}` : ''}</span></div><select className="product-editor-attachment-category" aria-label={`${attachment.name}附件类型`} value={attachment.category} onChange={(event) => onChange(value.map((item) => item.id === attachment.id ? { ...item, category: event.target.value as ProductAttachmentCategory } : item))}>{attachmentCategories.map((category) => <option key={category.value} value={category.value}>{category.label}</option>)}</select>{attachment.url && !attachment.file && <span className="attachment-actions"><a href={attachment.url} target="_blank" rel="noreferrer" title="打开附件"><ExternalLink size={14} /></a><a href={attachment.url} download={attachment.name} title="下载附件"><Download size={14} /></a></span>}{attachment.file && <span className="attachment-pending" title="待保存">待上传</span>}<button type="button" className="icon-button danger" title="移除附件" onClick={() => onChange(value.filter((item) => item.id !== attachment.id))}><Trash2 size={14} /></button></div>)}</div> : <div className="empty-state">暂无附件，可添加说明书、包装设计图或标贴刀模。</div>}
     {message && <div className="image-upload-message" role="status" aria-live="polite">{message}</div>}
     <span className="label-hint">支持 PDF、Office、图片、压缩包及常见设计源文件，单个附件不超过 20MB；也可直接 Ctrl+V 粘贴或把文件拖进来。</span>
   </section>;

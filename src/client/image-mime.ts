@@ -1,3 +1,5 @@
+import { suggestPastedFileName } from './pasted-file-name';
+
 export const SUPPORTED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 
 export type SupportedImageMime = (typeof SUPPORTED_IMAGE_MIME_TYPES)[number];
@@ -107,7 +109,8 @@ export async function resolveUploadImageMime(file: File): Promise<SupportedImage
 export async function normalizeUploadImage(file: File): Promise<File | undefined> {
   const mime = await resolveUploadImageMime(file);
   if (!mime) return undefined;
-  if (file.type === mime) return file;
   const extension = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
-  return new File([file], file.name || `image.${extension}`, { type: mime, lastModified: file.lastModified });
+  const readableName = suggestPastedFileName(file.name || `image.${extension}`, 'image', mime);
+  if (file.type === mime && readableName === file.name) return file;
+  return new File([file], readableName, { type: mime, lastModified: file.lastModified });
 }

@@ -1859,3 +1859,26 @@ export const getSalesDocumentDetail = getSalesDocument;
 export const getCustomerSuggestions = getDocumentCustomerSuggestions;
 export const uploadSalesReceiptProof = uploadSalesReceiptFile;
 export const deleteSalesReceiptProof = deleteSalesReceiptFile;
+
+/** 附件范围白名单，与服务端 routes/attachments.ts 保持一致。 */
+export type AttachmentFileScope =
+  | 'product_image'
+  | 'product_packaging_image'
+  | 'product_video'
+  | 'product_attachment'
+  | 'customer_product_attachment'
+  | 'order_contract'
+  | 'order_detail_image'
+  | 'payment_proof'
+  | 'invoice_file'
+  | 'sales_receipt_file'
+  | 'company_attachment'
+  | 'supplier_catalog_file';
+
+/** 修改附件显示名（扩展名由服务端锁定，只传主干或全名均可）。 */
+export function renameAttachmentFile(scope: AttachmentFileScope, id: number, name: string) {
+  return request<{ id: number; name: string }>(`/api/attachment-files/${scope}/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ name }),
+  });
+}

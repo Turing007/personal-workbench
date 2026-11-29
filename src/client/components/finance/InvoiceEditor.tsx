@@ -15,6 +15,7 @@ import type { Customer } from '../../../shared/customers';
 import { INVOICE_NOT_REQUIRED_LABEL, PERSONAL_INVOICE_LABEL, isPersonalSettlement } from '../../../shared/settlement';
 import { INVOICE_STATUS_LABELS, type FinanceInvoice, type InvoiceStatus } from '../../../shared/finance';
 import { badgeClass, errorText, money } from './finance-format';
+import AttachmentNameEditor from '../AttachmentNameEditor';
 
 export interface InvoiceEditorProps {
   detail: ApiFinanceDetail;
@@ -122,7 +123,7 @@ export default function InvoiceEditor({ detail, customer, onRefresh, onNotify }:
       return <div className="finance-invoice-card" key={invoice.id}>
         <div className="finance-invoice-card-head"><strong>{invoice.invoiceType || '未选类型'} · {invoice.title || '未填写抬头'}</strong><span className={badgeClass(invoice.status)}>{INVOICE_STATUS_LABELS[invoice.status]}</span></div>
         <div className="finance-invoice-meta"><span>开票公司 {companyName}</span><span>金额 {money(invoice.amountCents)}</span><span>税号 {invoice.taxNo || '未填写'}</span><span>发票号 {invoice.invoiceNo || '未开具'}</span></div>
-        <div className="finance-invoice-files">{invoice.files.map((item) => <span key={item.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><a href={item.url} target="_blank" rel="noreferrer"><FileText size={14} />{item.originalName}</a>{editable && <button className="icon-button danger" type="button" title="删除发票文件" disabled={busy} onClick={() => void removeFile(item.id)}><Trash2 size={12} /></button>}</span>)}
+        <div className="finance-invoice-files">{invoice.files.map((item) => <span key={item.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><a href={item.url} target="_blank" rel="noreferrer"><FileText size={14} /><AttachmentNameEditor scope="invoice_file" fileId={item.id} name={item.originalName} onNotify={onNotify} /></a>{editable && <button className="icon-button danger" type="button" title="删除发票文件" disabled={busy} onClick={() => void removeFile(item.id)}><Trash2 size={12} /></button>}</span>)}
           {editable && <><label className="finance-file-picker compact"><Upload size={13} />{pendingFile ? pendingFile.name : '上传发票'}<input type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={(event) => setFileByInvoice((current) => ({ ...current, [invoice.id]: event.target.files?.[0] ?? current[invoice.id] }))} /></label>{pendingFile && <button className="button button-ghost" type="button" disabled={busy} onClick={() => void upload(invoice)}>保存文件</button>}</>}
         </div>
         <div className="finance-invoice-actions">

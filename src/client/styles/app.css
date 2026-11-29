@@ -8141,3 +8141,11 @@ select {
 }
 .customer-product-card-label-requirement { display: block; padding: 5px 7px; border-radius: var(--radius-control); background: var(--color-accent-soft); color: var(--color-text-secondary); font-size: 10.5px; overflow-wrap: anywhere; }
 .customer-product-card-label-requirement strong { margin-right: 4px; color: var(--color-accent); font-weight: 600; }
+
+/* 附件显示名行内编辑 */
+.attachment-name-editor { cursor: text; border-radius: 4px; padding: 0 2px; margin: 0 -2px; }
+.attachment-name-editor:hover, .attachment-name-editor:focus-visible { background: var(--color-accent-soft); text-decoration: underline; text-underline-offset: 2px; outline: none; }
+.attachment-name-editor.is-disabled { cursor: default; }
+.attachment-name-editor.is-editing { display: inline-flex; align-items: center; }
+.attachment-name-editor-input { font: inherit; color: inherit; padding: 1px 4px; border: 1px solid var(--color-accent); border-radius: 4px; background: var(--color-surface); max-width: 260px; }
+.attachment-name-editor-ext { color: var(--color-text-muted); font: inherit; }

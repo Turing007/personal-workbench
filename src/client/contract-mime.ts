@@ -1,4 +1,5 @@
 import { extensionOf } from './image-mime';
+import { suggestPastedFileName } from './pasted-file-name';
 
 /** 与后端 file-store 的 contractExtensionsByMime 一一对应：服务端要求 MIME 与扩展名互相匹配。 */
 const CONTRACT_MIME_BY_EXTENSION: Record<string, string> = {
@@ -48,6 +49,7 @@ export function normalizeUploadContract(file: File): File | undefined {
   const mime = CONTRACT_MIME_BY_EXTENSION[extension] ?? (CONTRACT_MIME_VALUES.has(currentType) ? currentType : undefined);
   if (!mime) return undefined;
   const name = extension ? file.name : `${file.name || '订单附件'}.${CONTRACT_PRIMARY_EXTENSION[mime]}`;
-  if (currentType === mime && name === file.name) return file;
-  return new File([file], name, { type: mime, lastModified: file.lastModified });
+  const readableName = suggestPastedFileName(name, 'file', mime);
+  if (currentType === mime && readableName === file.name) return file;
+  return new File([file], readableName, { type: mime, lastModified: file.lastModified });
 }

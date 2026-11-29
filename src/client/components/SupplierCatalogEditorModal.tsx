@@ -5,6 +5,7 @@ import Modal from './Modal';
 import { canPickFilesNatively, pickFilesNatively } from '../app-bridge';
 import { filesFromClipboard } from '../attachment-mime';
 import { extensionOf } from '../image-mime';
+import { suggestPastedFileName } from '../pasted-file-name';
 import { useFileDrop } from '../use-file-drop';
 import {
   createSupplierCatalog,
@@ -75,6 +76,7 @@ function normalizeSupplierFile(file: File): File | undefined {
   if (!(SUPPLIER_FILE_EXTENSIONS as readonly string[]).includes(extension)) return undefined;
   const mime = MIME_BY_EXTENSION[extension];
   if (!mime) return undefined;
+  name = suggestPastedFileName(name, file.type.startsWith('image/') ? 'image' : 'file', mime);
   if (file.type === mime && file.name === name) return file;
   return new File([file], name, { type: mime, lastModified: file.lastModified });
 }
