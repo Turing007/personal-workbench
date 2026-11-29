@@ -312,3 +312,47 @@ test('已关联系统产品的客户产品再次编辑时可改选另一个系�
     await page.request.delete(`/api/products/${systemA.id}`);
   }
 });
+
+test('复制客户产品时保留系统产品关联与报供名称', async ({ page }) => {
+  const stamp = Date.now();
+  const system = await seedSystemProductWithImage(page, stamp);
+  const customer = await seedCustomer(page, stamp);
+  const productName = `E2E复制品${stamp}`;
+  const supplierName = `报供${stamp}`;
+  try {
+    const imported = await page.request.post(`/api/customers/${customer.id}/products/from-library/complete`, {
+      data: {
+        systemProductId: Number(system.id),
+        name: productName,
+        supplierProductName: supplierName,
+        specification: '58款',
+        sku: `CP-${stamp}`,
+        packCount: 12,
+        finalPriceCents: 8800,
+      },
+    });
+    expect(imported.status(), await imported.text()).toBe(201);
+    const originalId = (await imported.json()).data.id as number;
+
+    await openCustomerProducts(page, `E2E图片删除客户${stamp}`);
+    const row = page.locator('.customer-products-table-desktop tbody tr', { hasText: productName }).first();
+    await row.getByRole('button', { name: '复制为客户新品' }).click();
+    const editor = page.getByRole('dialog', { name: /复制客户产品/ });
+    await expect(editor).toBeVisible();
+    await editor.getByRole('button', { name: '保存产品' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    const list = await (await page.request.get(`/api/customers/${customer.id}/products`)).json();
+    const copies = (list.data.items as Array<Record<string, unknown>>)
+      .filter((item) => Number(item.id) !== originalId && item.name === productName);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toMatchObject({
+      systemProductId: Number(system.id),
+      supplierProductName: supplierName,
+      specification: '58款',
+    });
+  } finally {
+    await page.request.delete(`/api/customers/${customer.id}`);
+    await page.request.delete(`/api/products/${system.id}`);
+  }
+});

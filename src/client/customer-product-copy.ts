@@ -6,14 +6,14 @@ function temporaryId(prefix: string): string {
 }
 
 /**
- * 由既有客户产品派生可编辑的新建草稿：不沿用持久化 ID、系统产品关联、图片路径和附件，
- * 避免两个产品共享同一文件（删除或替换任一方的图片会波及另一方）。品名保持原样。
+ * 由既有客户产品派生可编辑的新建草稿：不沿用持久化 ID、图片路径和附件，
+ * 避免两个产品共享同一文件（删除或替换任一方的图片会波及另一方）。品名保持原样；
+ * 系统产品关联（含报供名称）随复制保留，来源仍显示系统产品库。
  */
 export function cloneCustomerProductForNew(product: CustomerProduct): CustomerProduct {
   const draft = {
     ...product,
     id: 0,
-    systemProductId: null,
     imageRelativePath: null,
     imageOwned: false,
     latestQuoteCents: null,

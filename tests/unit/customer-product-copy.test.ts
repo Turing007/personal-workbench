@@ -44,7 +44,7 @@ function sampleProduct(overrides: Partial<CustomerProduct> = {}): CustomerProduc
 }
 
 describe('复制客户产品为新建草稿', () => {
-  it('保留资料与包装信息，但断开系统产品关联并清空图片、附件与报价历史', () => {
+  it('保留资料、包装信息与系统产品关联，清空图片、附件与报价历史', () => {
     const draft = cloneCustomerProductForNew(sampleProduct());
 
     expect(draft.name).toBe('迷你风扇');
@@ -59,7 +59,7 @@ describe('复制客户产品为新建草稿', () => {
     expect(draft.packaging[0]).toMatchObject({ name: '彩盒', packCount: 24 });
 
     expect(draft.id).not.toBe(42);
-    expect(draft.systemProductId).toBeNull();
+    expect(draft.systemProductId).toBe(3);
     expect(draft.imageRelativePath).toBeNull();
     expect(draft.imageOwned).toBe(false);
     expect(draft.attachments).toHaveLength(0);
