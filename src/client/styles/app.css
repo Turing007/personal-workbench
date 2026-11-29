@@ -8087,3 +8087,7 @@ select {
 .stock-confirm-record-lines,
 .stock-confirm-record-orders { display: grid; gap: 3px; margin-top: 6px; padding-left: 10px; color: var(--color-text-secondary); font-size: 12px; }
 .stock-confirm-record-orders { color: var(--color-text-muted); }
+
+/* 客户产品编辑器：箱唛备注与备注同一行两列，窄屏堆叠 */
+.cpe-text-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; align-items: start; }
+@media (max-width: 640px) { .cpe-text-pair { grid-template-columns: 1fr; } }

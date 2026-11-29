@@ -67,7 +67,7 @@ export interface CustomerProduct {
   freightPerBoxCents: number | null;
   /** 备注：只给自己看的内部信息（含税运、单价话术等），永远不会印到箱唛上。 */
   remark: string;
-  /** 箱唛要求：要印在箱面上的作业指令（贴条码箱唛、机器套气泡袋等），开单时带到订单行并出现在箱唛上。 */
+  /** 箱唛备注：要印在箱面上的作业指令（贴条码箱唛、机器套气泡袋等），开单时带到订单行并出现在箱唛上。 */
   labelRequirement: string;
   /** 是否需贴标：标贴贴在机器上，PDF 为打印店原始文件（存客户产品上）。 */
   stickerEnabled: boolean;
@@ -250,7 +250,7 @@ export function customerProductStandardCostCents(product: Pick<CustomerProduct,
 }
 
 /**
- * 箱唛上要印的文字：只取「箱唛要求」。
+ * 箱唛上要印的文字：只取「箱唛备注」。
  * 历史数据把要求写在备注里，所以要求为空时回退备注，避免老订单的箱唛突然少一行；
  * 一旦数据分拣完成（要求填好、内部信息留在备注），回退分支自然不再命中。
  */

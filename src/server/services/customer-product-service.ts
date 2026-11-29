@@ -391,7 +391,7 @@ function normalizeInput(input: CustomerProductSaveInput): CustomerProductSaveInp
       : normalizeText(input.remark, 'remark', '备注'),
     labelRequirement: input.labelRequirement === undefined
       ? undefined
-      : normalizeText(input.labelRequirement, 'labelRequirement', '箱唛要求'),
+      : normalizeText(input.labelRequirement, 'labelRequirement', '箱唛备注'),
     stickerEnabled: input.stickerEnabled === undefined ? undefined : Boolean(input.stickerEnabled),
     stickerPerSheet: input.stickerPerSheet === undefined
       ? undefined

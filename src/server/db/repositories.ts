@@ -93,7 +93,7 @@ export interface OrderItemInput {
   packaging?: PackagingInput[];
   /** 备注：内部信息，不会印到箱唛上。 */
   remark?: string;
-  /** 箱唛要求：要印在箱面上的作业指令。 */
+  /** 箱唛备注：要印在箱面上的作业指令。 */
   labelRequirement?: string;
 }
 
@@ -1186,7 +1186,7 @@ export class DatabaseRepositories {
         return this.getOrderDetail(orderId);
       }
 
-      // 明细、数量、装箱数、箱唛要求没变时保留现有箱唛，避免只改备注/附件/价格就丢手工合箱。
+      // 明细、数量、装箱数、箱唛备注没变时保留现有箱唛，避免只改备注/附件/价格就丢手工合箱。
       const previousItemIds = previousItems.map((item) => Number(item.id));
       const previousBoxRows = database.prepare(
         `SELECT order_item_id, pack_count FROM order_item_box_sizes

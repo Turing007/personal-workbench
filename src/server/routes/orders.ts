@@ -223,7 +223,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
         costConfirmed: optionalBoolean(item.costConfirmed),
         packaging: parsePackaging(item.packaging, `${prefix}.packaging`),
         remark: optionalText(item.remark, `${prefix}.remark`, '产品备注'),
-        labelRequirement: optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '箱唛要求'),
+        labelRequirement: optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '箱唛备注'),
       };
     }),
   };

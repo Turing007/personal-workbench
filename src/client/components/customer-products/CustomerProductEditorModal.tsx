@@ -373,6 +373,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
           costConfirmed,
           freightPerBoxCents: freight,
           remark: remark.trim(),
+          labelRequirement: labelRequirement.trim(),
           stickerEnabled,
           stickerPerSheet,
           packaging: packagingPayloadInput(),
@@ -486,9 +487,11 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
           <strong>单件合计 ¥ {(([costPrice, batteryCost, chargerCost, packagingCost, accessoryCost, otherCost].reduce((sum, value) => sum + (yuanToCents(value) ?? 0), 0)) / 100).toFixed(2)}</strong>
         </div>
       </details>}
-      <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>箱唛要求（会印在箱面上）<textarea rows={2} value={labelRequirement} onChange={(event) => setLabelRequirement(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="只写要让仓库/工厂照做并印上箱子的话，如：外箱贴条码箱唛、机器套气泡袋" /></label>
+      <div className="cpe-text-pair">
+        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>箱唛备注（会印在箱面上）<textarea rows={3} value={labelRequirement} onChange={(event) => setLabelRequirement(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="只写要让仓库/工厂照做并印上箱子的话，如：外箱贴条码箱唛、机器套气泡袋" /></label>
+        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>备注（仅内部可见，不打印）<textarea rows={3} value={remark} onChange={(event) => setRemark(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="价格、税运、结算等内部信息写这里；要印到箱子上的请填左边的「箱唛备注」" /></label>
+      </div>
       <CustomerStickerSection product={product} enabled={stickerEnabled} perSheet={stickerPerSheet} onEnabledChange={setStickerEnabled} onPerSheetChange={setStickerPerSheet} disabled={busy} pendingStickerFile={pendingStickerFile} />
-      <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>备注（仅内部可见，不打印）<textarea rows={3} value={remark} onChange={(event) => setRemark(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="价格、税运、结算等内部信息写这里；要印到箱子上的请填上面的「箱唛要求」" /></label>
       {selectedSystemProduct && <div style={{ color: 'var(--color-text-secondary)', fontSize: 11 }}>已从系统产品库带入基础信息，可继续修改后保存。</div>}
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
         <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>装箱数（取包装方式首行的外箱装箱数）</span>
