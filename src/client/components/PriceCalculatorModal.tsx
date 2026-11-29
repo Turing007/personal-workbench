@@ -1,6 +1,6 @@
 import { useProductPreview } from './ProductPreview';
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { BatteryCharging, Check, ChevronDown, Eye, EyeOff, Image as ImageIcon, Save, Trash2 } from 'lucide-react';
+import { BatteryCharging, Check, ChevronDown, Eye, EyeOff, Image as ImageIcon, Save, Trash2, X } from 'lucide-react';
 import Modal from './Modal';
 import PickerCurtain from './PickerCurtain';
 import {
@@ -67,6 +67,48 @@ function formatDate(iso: string): string {
 function amountInput(value: string): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+interface CalcNumberInputProps {
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel: string;
+  min?: number;
+  step?: number;
+  disabled?: boolean;
+  readOnly?: boolean;
+  title?: string;
+  inputClassName?: string;
+  onClick?: () => void;
+}
+
+/** 计算器数字框：去掉原生上下微调；有值且可编辑时右侧给一个清空叉。 */
+function CalcNumberInput({ value, onChange, ariaLabel, min = 0, step, disabled = false, readOnly = false, title, inputClassName = '', onClick }: CalcNumberInputProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const clearable = !disabled && !readOnly && value !== '';
+  return <span className="price-calc2-number">
+    <input
+      ref={inputRef}
+      className={`input${clearable ? ' is-clearable' : ''}${inputClassName ? ` ${inputClassName}` : ''}`}
+      type="number"
+      min={min}
+      step={step}
+      aria-label={ariaLabel}
+      value={value}
+      disabled={disabled}
+      readOnly={readOnly}
+      title={title}
+      onClick={onClick}
+      onChange={(event) => onChange(event.target.value)}
+    />
+    {clearable && <button
+      type="button"
+      className="price-calc2-clear"
+      aria-label="清空此输入"
+      title="清空"
+      onClick={() => { onChange(''); inputRef.current?.focus(); }}
+    ><X size={12} aria-hidden="true" /></button>}
+  </span>;
 }
 
 export interface PriceCalculatorModalProps {
@@ -511,12 +553,27 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
             })}
             <option value="">手动填写</option>
           </select>}
-          <input className="input" type="number" min={0} step="0.01" aria-label="采购价" value={baseCost} onChange={(event) => { setBaseCost(event.target.value); setQuoteId(''); }} />
+          <CalcNumberInput ariaLabel="采购价" min={0} step={0.01} value={baseCost} onChange={(value) => { setBaseCost(value); setQuoteId(''); }} />
         </div>
-        <label className="price-calc2-field"><span>毛利率 %</span><input className="input" type="number" min={0} aria-label="毛利率" value={markup} onChange={(event) => setMarkup(event.target.value)} /></label>
-        <label className="price-calc2-field"><span>其他费用</span><input className="input" type="number" min={0} step="0.01" aria-label="其他费用" value={otherFees} onChange={(event) => setOtherFees(event.target.value)} title="包材费按所选包装自动带出；这里填额外的其他费用" /></label>
+        {/* 毛利率：15% / 20% 是常用档，放在输入框前面一键填入；当前值命中时高亮。 */}
+        <div className="price-calc2-field price-calc2-markup-field">
+          <span>毛利率 %</span>
+          <span className="price-calc2-markup-presets">
+            {[15, 20].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`price-calc2-markup-preset${markupValue === preset ? ' is-on' : ''}`}
+                aria-pressed={markupValue === preset}
+                onClick={() => setMarkup(String(preset))}
+              >{preset}%</button>
+            ))}
+          </span>
+          <CalcNumberInput ariaLabel="毛利率" min={0} value={markup} onChange={setMarkup} />
+        </div>
+        <label className="price-calc2-field"><span>其他费用</span><CalcNumberInput ariaLabel="其他费用" min={0} step={0.01} value={otherFees} onChange={setOtherFees} title="包材费按所选包装自动带出；这里填额外的其他费用" /></label>
         {/* 运费：自动按「计费重量 × 单价」预估，手动则手填固定值。单价放运费前面。 */}
-        <label className="price-calc2-field"><span>运费单价 /kg</span><input className="input" type="number" min={0} step="0.01" aria-label="运费单价" value={shippingUnitPrice} disabled={!autoMode} onChange={(event) => { setShippingUnitPrice(event.target.value); rememberShippingUnitPrice(event.target.value); }} /></label>
+        <label className="price-calc2-field"><span>运费单价 /kg</span><CalcNumberInput ariaLabel="运费单价" min={0} step={0.01} value={shippingUnitPrice} disabled={!autoMode} onChange={(value) => { setShippingUnitPrice(value); rememberShippingUnitPrice(value); }} /></label>
         {/* 当前是自动还是手动由下方两个按钮显示，这里不再重复标「自动」。
             自动模式下点运费金额打开体积参数弹窗（全局设置，所有产品共用）。
             实重/体积重放在输入框前面：桌面和手机都能直接看到运费是按哪个重量算的。 */}
@@ -527,17 +584,16 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
               title={`实重 ${bareActualWeight}kg；体积重 ${parcelVolumeCm3 ? `${volumeWeightKg}kg（÷${volumeDivisor}）` : '未填外箱尺寸'}；计费 ${bareChargeableWeight}kg`}
             >实重 {bareActualWeight}kg / 体积重 {parcelVolumeCm3 ? `${volumeWeightKg}kg` : '—'}</span>}
           </span>
-          <input
-            className={`input${autoMode ? ' is-volume-trigger' : ''}`}
-            type="number"
+          <CalcNumberInput
+            inputClassName={autoMode ? 'is-volume-trigger' : ''}
             min={0}
-            step="0.01"
-            aria-label="运费金额"
+            step={0.01}
+            ariaLabel="运费金额"
             value={autoMode ? String(bareShip) : shipping}
             readOnly={autoMode}
             title={autoMode ? `点击设置体积参数（计费 ${bareChargeableWeight}kg）` : undefined}
             onClick={() => { if (autoMode) openVolumeDialog(); }}
-            onChange={(event) => setShipping(event.target.value)}
+            onChange={setShipping}
           />
         </label>
         <div className="price-calc2-shipmode">
@@ -545,7 +601,7 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
           <button type="button" className={!autoMode ? 'is-on' : ''} aria-pressed={!autoMode} onClick={switchToManual}>手动</button>
         </div>
         {autoMode && weightMissing && <p className="price-calc2-warn" role="status">所选包装没填内盒重量，产品部分按 0 算（电池与充电器重量照常计）；去产品库补重量或切手动。</p>}
-        <label className="price-calc2-field"><span>税 %</span><input className="input" type="number" min={0} step="0.01" aria-label="税" value={taxPercent} onChange={(event) => setTaxPercent(event.target.value)} /></label>
+        <label className="price-calc2-field"><span>税 %</span><CalcNumberInput ariaLabel="税" min={0} step={0.01} value={taxPercent} onChange={setTaxPercent} /></label>
         <label className="price-calc2-field"><span>充电器</span>
           <select className="toolbar-select price-calc2-charger" aria-label="充电器" value={chargerId} disabled={!chargerPrices.length} onChange={(event) => setChargerId(event.target.value)}>
             {chargerPrices.map((item) => <option key={item.id} value={item.id}>{item.name} ¥{formatHalf(item.price)}</option>)}

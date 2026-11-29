@@ -6297,6 +6297,21 @@ select {
 .price-calc2-field > span { flex: none; }
 .price-calc2-field .input { width: 104px; }
 .price-calc2-field .price-calc2-charger { flex: 1; min-width: 0; max-width: 148px; height: 30px; font-size: 12px; }
+/* 计算器数字框：去掉原生上下微调箭头，有值且可编辑时右侧给一个清空叉。 */
+.price-calc2-number { position: relative; display: inline-flex; flex: none; }
+.price-calc2-number input[type="number"] { -webkit-appearance: textfield; -moz-appearance: textfield; appearance: textfield; }
+.price-calc2-number input[type="number"]::-webkit-outer-spin-button,
+.price-calc2-number input[type="number"]::-webkit-inner-spin-button { margin: 0; -webkit-appearance: none; }
+.price-calc2-number .input.is-clearable { padding-right: 22px; }
+.price-calc2-clear { position: absolute; top: 50%; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; padding: 0; border: 0; border-radius: 50%; background: var(--color-surface-subtle); color: var(--color-text-muted); cursor: pointer; transform: translateY(-50%); }
+.price-calc2-clear:hover { background: var(--color-border-subtle); color: var(--color-text-strong); }
+/* 毛利率预设：15% / 20% 常用档放在输入框前面，命中当前值时高亮。 */
+.price-calc2-markup-field { gap: 6px; justify-content: flex-start; }
+.price-calc2-markup-field .price-calc2-markup-presets { display: inline-flex; flex: none; gap: 3px; margin-left: auto; }
+.price-calc2-markup-preset { height: 24px; padding: 0 5px; border: 1px solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text-secondary); font: inherit; font-size: 10.5px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.price-calc2-markup-preset:hover { border-color: var(--color-border-strong); color: var(--color-text-strong); }
+.price-calc2-markup-preset.is-on { border-color: var(--color-accent-border); background: var(--color-accent-soft); color: var(--tone-accent-text); font-weight: var(--weight-semibold); }
+.price-calc2-markup-field .price-calc2-number .input { width: 84px; }
 /* 自动/手动切换 + 计费重量提示。 */
 .price-calc2-shipmode { display: flex; align-items: center; gap: 6px; font-size: var(--text-2xs); }
 .price-calc2-shipmode button { border: 1px solid var(--color-border-control); border-radius: var(--radius-control); padding: 2px 9px; background: var(--color-surface); color: var(--color-text-secondary); font: inherit; font-size: var(--text-2xs); cursor: pointer; }
