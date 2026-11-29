@@ -558,6 +558,7 @@ export function draftToInput(draft: OrderDraft) {
     remark: draft.remark,
     channel: draft.channel ?? 'offline',
     settlementType: draft.settlementType === 'personal' ? 'personal' : 'corporate',
+    personalInvoice: Boolean(draft.personalInvoice),
     companyId: draft.companyId ?? null,
     paymentPolicy: draft.paymentPolicy ?? 'before_ship',
     depositPercent: Math.max(0, Math.min(100, Math.trunc(draft.depositPercent ?? 0))),

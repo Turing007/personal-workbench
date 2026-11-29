@@ -23,7 +23,7 @@ test.describe('订单对公/对私结算与开票状态', () => {
     expect(customerResponse.ok()).toBeTruthy();
     const customer = (await customerResponse.json()).data;
 
-    const createOrder = async (settlementType: string) => {
+    const createOrder = async (settlementType: string, personalInvoice = false) => {
       const response = await page.request.post('/api/orders', {
         data: {
           orderNo: '',
@@ -38,6 +38,7 @@ test.describe('订单对公/对私结算与开票状态', () => {
           paymentNote: '',
           remark: '',
           settlementType,
+          personalInvoice,
           items: [{ name: 'E2E结算产品', sku: `E2E-ST-${stamp}`, specification: '标准', packagingName: '', packCount: 10, quantity: 10, unitPriceCents: 1000 }],
         },
       });
@@ -47,6 +48,7 @@ test.describe('订单对公/对私结算与开票状态', () => {
     };
     const personalOrder = await createOrder('personal');
     const corporateOrder = await createOrder('corporate');
+    const personalInvoiceOrder = await createOrder('personal', true);
 
     // 线上新订单不再显示结算方式；线下新订单仍保留对公/对私选择。
     await page.goto('/');
@@ -64,6 +66,9 @@ test.describe('订单对公/对私结算与开票状态', () => {
     await settlement.selectOption('corporate');
     await expect(companySelect).toBeVisible();
     await settlement.selectOption('personal');
+    await expect(companySelect).toHaveCount(0);
+    await settlement.selectOption('personal_invoice');
+    await expect(settlement).toHaveValue('personal_invoice');
     await expect(companySelect).toHaveCount(0);
     await formDialog.getByRole('button', { name: '取消' }).click();
     // 上面用 API 造的两笔订单默认是线上渠道，切回线上页签再检查列表。
@@ -92,9 +97,22 @@ test.describe('订单对公/对私结算与开票状态', () => {
     await expect(financeDialog).toBeVisible();
     await expect(financeDialog.getByText('该订单为对私结算，无需开票')).toBeVisible();
     await expect(financeDialog.getByRole('button', { name: '新建开票申请' })).toHaveCount(0);
+    await financeDialog.locator('.modal-close').click();
+    await expect(financeDialog).toBeHidden();
+
+    // 对私开普票：财务发票列显示需开普票，详情只显示标记，不出现开票表单。
+    const financePersonalInvoiceRow = page.locator('tbody tr', { hasText: personalInvoiceOrder.orderNo });
+    await expect(financePersonalInvoiceRow).toContainText('需开普票');
+    await financePersonalInvoiceRow.getByRole('button', { name: '查看财务' }).click();
+    const markerDialog = page.getByRole('dialog', { name: /财务详情/ });
+    await expect(markerDialog).toBeVisible();
+    await expect(markerDialog.getByText('该订单标记为对私开普票，仅做标记，不生成发票记录')).toBeVisible();
+    await expect(markerDialog.getByRole('button', { name: '新建开票申请' })).toHaveCount(0);
+    await markerDialog.locator('.modal-close').click();
 
     await page.request.delete(`/api/orders/${personalOrder.id}`);
     await page.request.delete(`/api/orders/${corporateOrder.id}`);
+    await page.request.delete(`/api/orders/${personalInvoiceOrder.id}`);
     await page.request.delete(`/api/customers/${customer.id}`);
   });
 });

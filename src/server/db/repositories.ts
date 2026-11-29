@@ -146,6 +146,8 @@ export interface CreateOrderInput {
   channel?: string;
   /** 结算方式：corporate 对公（需开票）/ personal 对私（免开票），历史订单默认 corporate */
   settlementType?: string;
+  /** 对私开普票标记：结算仍为 personal，只标记需要开普票，不生成发票记录。 */
+  personalInvoice?: boolean;
   /** 收款/开票公司；对公订单新建时必填，历史订单可为空 */
   companyId?: number | null;
   orderAttachments?: OrderAttachmentInput[];
@@ -910,8 +912,8 @@ export class DatabaseRepositories {
            order_no, ordered_at, recipient_name, recipient_info, amount, amount_cents, shipping_cents,
            logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed,
            tracking_no, payment_note, order_detail, remark, status, channel, source_sales_document_id, settlement_type,
-           company_id, payment_policy, deposit_percent, credit_days, created_at, updated_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           personal_invoice, company_id, payment_policy, deposit_percent, credit_days, created_at, updated_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
           .run(
             input.customerId ?? null,
@@ -939,6 +941,7 @@ export class DatabaseRepositories {
             input.channel ?? 'offline',
             input.sourceSalesDocumentId ?? null,
             settlementType,
+            input.personalInvoice ? 1 : 0,
             input.companyId ?? null,
             paymentPolicy,
             Math.max(0, Math.min(100, Math.trunc(Number(input.depositPercent) || 0))),
@@ -1104,7 +1107,7 @@ export class DatabaseRepositories {
             customer_shipping_info = ?, order_no = ?, ordered_at = ?,
             recipient_name = ?, recipient_info = ?, amount = ?, amount_cents = ?, shipping_cents = ?,
             logistics_cost_cents = ?, label_cost_cents = ?, other_cost_cents = ?, other_cost_note = ?, cost_confirmed = ?,
-            tracking_no = ?, payment_note = ?, order_detail = ?, remark = ?, channel = ?, settlement_type = ?, company_id = ?,
+            tracking_no = ?, payment_note = ?, order_detail = ?, remark = ?, channel = ?, settlement_type = ?, personal_invoice = ?, company_id = ?,
             payment_policy = ?, deposit_percent = ?, credit_days = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
@@ -1131,6 +1134,7 @@ export class DatabaseRepositories {
           input.remark === undefined ? String(existing.remark ?? '') : input.remark,
           input.channel ?? String(existing.channel ?? 'offline'),
           settlementType,
+          input.personalInvoice === undefined ? Number(existing.personal_invoice ?? 0) : input.personalInvoice ? 1 : 0,
           input.companyId === undefined ? (existing.company_id == null ? null : Number(existing.company_id)) : input.companyId,
           input.paymentPolicy === undefined ? normalizePaymentPolicy(existing.payment_policy) : normalizePaymentPolicy(input.paymentPolicy),
           input.depositPercent === undefined

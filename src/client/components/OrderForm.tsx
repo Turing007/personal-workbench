@@ -11,7 +11,7 @@ import { calculateOrderBoxes } from '../../shared/order-calculations';
 import { calculateFreightCents, calculateOrderLineAmountCents, calculateOrderTotalCents } from '../../shared/order-prices';
 import { dateInputValue, dateOnlyValue } from '../../shared/date-input';
 import { extractRecipientName } from '../order-recipient';
-import { ORDER_SETTLEMENT_LABELS, isSettlementType, type OrderSettlementType } from '../../shared/settlement';
+import { ORDER_SETTLEMENT_LABELS, isSettlementType, settlementOption, type OrderSettlementOption, type OrderSettlementType } from '../../shared/settlement';
 import { PAYMENT_POLICY_LABELS, PAYMENT_POLICY_OPTIONS, depositCents, normalizePaymentPolicy, paymentPolicySummary, type PaymentPolicy } from '../../shared/payment-policy';
 import { ORDER_CHANNEL_LABELS, type AnyOrderStatus, type OrderChannel } from '../../shared/domain';
 import type { Company } from '../../shared/companies';
@@ -123,8 +123,10 @@ export interface OrderDraft {
   customerShippingInfo?: string;
   /** 订单渠道：online 线上 / offline 线下；新建时由当前页签决定。 */
   channel?: OrderChannel;
-  /** 结算方式：corporate 对公（需开票）/ personal 对私（无需开票）。新建默认对私，历史订单按各自已存的值显示。 */
+  /** 结算方式：corporate 对公（需开票）/ personal 对私（无需开票）；对私开普票用 personalInvoice 单独标记。 */
   settlementType?: OrderSettlementType;
+  /** 对私开普票标记：只做标记，不选公司、不填税号、不生成发票记录。 */
+  personalInvoice?: boolean;
   /** 收款/开票公司；对公订单必选，历史订单可能为空。 */
   companyId?: number | null;
   companyName?: string;
@@ -204,7 +206,7 @@ function makeItem(product?: CustomerProductRecord): OrderItemDraft {
 
 function defaultDraft(value: Partial<OrderDraft> | undefined, defaultChannel: OrderChannel): OrderDraft {
   return {
-    orderNo: value?.orderNo ?? '', orderNoAuto: value?.orderNoAuto ?? (!value?.id && !value?.orderNo), orderedAt: dateOnlyValue(value?.orderedAt ?? dateInputValue()), customerId: value?.customerId ?? null, customerName: value?.customerName ?? '', customerContactName: value?.customerContactName ?? '', customerContactPhone: value?.customerContactPhone ?? '', customerShippingInfo: value?.customerShippingInfo ?? '', channel: value?.channel ?? defaultChannel, settlementType: isSettlementType(value?.settlementType) ? value.settlementType : 'personal', companyId: value?.companyId ?? null, companyName: value?.companyName ?? '', paymentPolicy: normalizePaymentPolicy(value?.paymentPolicy), depositPercent: value?.depositPercent ?? 0, creditDays: value?.creditDays ?? 0, orderDetail: value?.orderDetail ?? '', orderDetailImages: value?.orderDetailImages ?? [], recipientName: value?.recipientName ?? '', recipientInfo: value?.recipientInfo ?? '', amount: value?.amount ?? '', shippingCents: value?.shippingCents ?? 0, logisticsCostCents: value?.logisticsCostCents ?? null, labelCostCents: value?.labelCostCents ?? null, otherCostCents: value?.otherCostCents ?? null, otherCostNote: value?.otherCostNote ?? '', costConfirmed: value?.costConfirmed ?? false, trackingNo: value?.trackingNo ?? '', paymentNote: value?.paymentNote ?? '', paymentProofs: value?.paymentProofs ?? [], remark: value?.remark ?? '', items: value?.items ?? [], contracts: value?.contracts ?? [], deletedContractIds: value?.deletedContractIds ?? [], status: value?.status ?? 'pending_stock', id: value?.id,
+    orderNo: value?.orderNo ?? '', orderNoAuto: value?.orderNoAuto ?? (!value?.id && !value?.orderNo), orderedAt: dateOnlyValue(value?.orderedAt ?? dateInputValue()), customerId: value?.customerId ?? null, customerName: value?.customerName ?? '', customerContactName: value?.customerContactName ?? '', customerContactPhone: value?.customerContactPhone ?? '', customerShippingInfo: value?.customerShippingInfo ?? '', channel: value?.channel ?? defaultChannel, settlementType: isSettlementType(value?.settlementType) ? value.settlementType : 'personal', personalInvoice: Boolean(value?.personalInvoice), companyId: value?.companyId ?? null, companyName: value?.companyName ?? '', paymentPolicy: normalizePaymentPolicy(value?.paymentPolicy), depositPercent: value?.depositPercent ?? 0, creditDays: value?.creditDays ?? 0, orderDetail: value?.orderDetail ?? '', orderDetailImages: value?.orderDetailImages ?? [], recipientName: value?.recipientName ?? '', recipientInfo: value?.recipientInfo ?? '', amount: value?.amount ?? '', shippingCents: value?.shippingCents ?? 0, logisticsCostCents: value?.logisticsCostCents ?? null, labelCostCents: value?.labelCostCents ?? null, otherCostCents: value?.otherCostCents ?? null, otherCostNote: value?.otherCostNote ?? '', costConfirmed: value?.costConfirmed ?? false, trackingNo: value?.trackingNo ?? '', paymentNote: value?.paymentNote ?? '', paymentProofs: value?.paymentProofs ?? [], remark: value?.remark ?? '', items: value?.items ?? [], contracts: value?.contracts ?? [], deletedContractIds: value?.deletedContractIds ?? [], status: value?.status ?? 'pending_stock', id: value?.id,
   };
 }
 
@@ -574,6 +576,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       shippingCents,
       ...(isOnlineNewOrder ? {
         settlementType: 'personal' as const,
+        personalInvoice: false,
         companyId: null,
         companyName: '',
         paymentPolicy: 'before_ship' as const,
@@ -600,18 +603,20 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
           <CustomerSelector value={draft.customerId ?? null} customers={customers} onChange={selectCustomer} onCreateCustomer={onCreateCustomer} temporaryName={draft.customerId == null ? (draft.customerName ?? '') : ''} onTemporaryNameChange={setTemporaryCustomerName} />
           <label style={labelStyle}>订单号<input style={controlStyle} value={draft.orderNo} disabled={itemsLocked} title={itemsLocked ? '已有发货记录，订单号已锁定' : undefined} onChange={(event) => { const orderNo = event.target.value; update('orderNo', orderNo); update('orderNoAuto', !orderNo.trim()); }} placeholder="自动生成，可手动修改" /></label>
           <label style={labelStyle}>下单时间<input type="date" style={{ ...controlStyle, minWidth: 0 }} value={draft.orderedAt} onChange={(event) => update('orderedAt', event.target.value)} /></label>
-          {!isOnlineNewOrder && <label style={labelStyle}>结算方式<select aria-label="结算方式" style={controlStyle} value={draft.settlementType ?? 'personal'} onChange={(event) => {
-            const settlementType = event.target.value === 'personal' ? 'personal' : 'corporate';
-            if (settlementType === 'personal') {
-              // 对私不需要开票公司：切过来时清掉，避免带着公司保存；再切回对公时允许重新自动带出。
-              companyAutoFilled.current = false;
-              setDraft((current) => ({ ...current, settlementType, companyId: null, companyName: '' }));
-            } else {
-              update('settlementType', settlementType);
+          {!isOnlineNewOrder && <label style={labelStyle}>结算方式<select aria-label="结算方式" style={controlStyle} value={settlementOption(draft.settlementType, draft.personalInvoice)} onChange={(event) => {
+            const option = event.target.value as OrderSettlementOption;
+            if (option === 'corporate') {
+              update('settlementType', 'corporate');
+              update('personalInvoice', false);
+              return;
             }
+            // 对私（含开普票标记）不需要收款/开票公司；切过来时清掉，避免带着公司保存。
+            companyAutoFilled.current = false;
+            setDraft((current) => ({ ...current, settlementType: 'personal', personalInvoice: option === 'personal_invoice', companyId: null, companyName: '' }));
           }}>
             <option value="corporate">{ORDER_SETTLEMENT_LABELS.corporate}（需要开票）</option>
             <option value="personal">{ORDER_SETTLEMENT_LABELS.personal}（无需开票）</option>
+            <option value="personal_invoice">{ORDER_SETTLEMENT_LABELS.personal_invoice}</option>
           </select></label>}
           <label style={labelStyle}>订单渠道<select aria-label="订单渠道" title={draft.id ? '改渠道只影响订单在线上/线下列表中的归类，不会改动财务数据' : '新建订单的渠道由当前页签决定'} style={controlStyle} value={draft.channel ?? defaultChannel} disabled={!draft.id} onChange={(event) => {
             const current = draft.channel ?? 'offline';

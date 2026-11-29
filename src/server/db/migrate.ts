@@ -6,7 +6,7 @@ import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesT
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 54;
+const CURRENT_SCHEMA_VERSION = 55;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -1907,6 +1907,12 @@ function migrateVersionFiftyFour(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '54', now);
 }
 
+/** 对私开普票：结算方式仍落 personal，额外标记需要开普票；只做标记，不生成发票记录。 */
+function migrateVersionFiftyFive(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'personal_invoice', 'INTEGER NOT NULL DEFAULT 0');
+  upsertSetting(database, 'schema_version', '55', now);
+}
+
 function migrateVersionFortyEight(database: DatabaseSync, now: string): void {
   const customerColumns: Array<[string, string]> = [
     ['payment_policy', "TEXT NOT NULL DEFAULT 'before_ship'"],
@@ -2076,6 +2082,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftyTwo(transactionDatabase, now);
     migrateVersionFiftyThree(transactionDatabase, now);
     migrateVersionFiftyFour(transactionDatabase, now);
+    migrateVersionFiftyFive(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

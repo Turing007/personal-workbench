@@ -213,6 +213,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
     remark: optionalText(body.remark, 'remark', '订单备注'),
     channel: parseOrderChannel(body.channel ?? body.order_channel),
     settlementType: parseSettlementType(body.settlementType ?? body.settlement_type),
+    personalInvoice: optionalBoolean(body.personalInvoice ?? body.personal_invoice),
     companyId: optionalId(body.companyId ?? body.company_id, 'companyId'),
     paymentPolicy: normalizePaymentPolicy(body.paymentPolicy ?? body.payment_policy),
     depositPercent: optionalNonNegativeInteger(body.depositPercent ?? body.deposit_percent, 'depositPercent', '定金比例'),

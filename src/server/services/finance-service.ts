@@ -421,6 +421,9 @@ export class FinanceService {
 
   createInvoice(orderId: number, input: FinanceInvoiceInput): FinanceInvoice {
     const order = this.assertOrder(orderId);
+    if (Number(order.personal_invoice ?? 0) === 1) {
+      throw new FinanceServiceError('VALIDATION_ERROR', '对私开普票仅做标记，不生成发票记录');
+    }
     if (String(order.settlement_type ?? 'corporate') !== 'personal' && order.company_id == null) {
       throw new FinanceServiceError('COMPANY_REQUIRED', '请先为订单分配收款/开票公司，再创建开票申请');
     }

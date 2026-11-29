@@ -190,6 +190,8 @@ export interface FinanceListRow {
   orderStatus: string;
   /** 订单结算方式：corporate 对公（需开票）/ personal 对私（无需开票） */
   settlementType: string;
+  /** 对私开普票标记：结算仍为对私，只显示需开普票，不生成发票记录。 */
+  personalInvoice?: boolean;
   /** 订单所属收款/开票公司；历史订单可能为空 */
   companyId: number | null;
   companyName: string;

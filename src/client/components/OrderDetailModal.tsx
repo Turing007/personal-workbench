@@ -1,7 +1,7 @@
 import { Download, ExternalLink, FileText, Image as ImageIcon, Package, Printer, Trash2, Truck, Undo2, UserRound, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { FINANCE_PAYMENT_STATUS_LABELS, INVOICE_STATUS_LABELS, PAYMENT_PROOF_STATUS_LABELS } from '../../shared/finance';
-import { ORDER_SETTLEMENT_LABELS, invoiceDisplayLabel } from '../../shared/settlement';
+import { settlementLabel, invoiceDisplayLabel } from '../../shared/settlement';
 import { getOrderFulfillmentProgress } from '../../shared/shipping';
 import { normalizePaymentPolicy, paymentPolicySummary } from '../../shared/payment-policy';
 import { ORDER_STATUS_LABELS_WITH_DRAFT } from '../../shared/domain';
@@ -140,10 +140,10 @@ export default function OrderDetailModal({
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             <span style={{ padding: '3px 8px', borderRadius: 999, background: order.companyName ? 'var(--color-neutral-pill)' : 'var(--color-warning-soft)', color: order.companyName ? 'var(--color-text-secondary)' : 'var(--color-warning-text)', fontSize: 11 }}>公司：{order.companyName || '未分配'}</span>
-            <span style={{ padding: '3px 8px', borderRadius: 999, background: 'var(--color-neutral-pill)', color: 'var(--color-text-secondary)', fontSize: 11 }}>结算：{ORDER_SETTLEMENT_LABELS[order.settlementType ?? 'corporate']}</span>
+            <span style={{ padding: '3px 8px', borderRadius: 999, background: 'var(--color-neutral-pill)', color: 'var(--color-text-secondary)', fontSize: 11 }}>结算：{settlementLabel(order.settlementType, order.personalInvoice)}</span>
             <span style={{ padding: '3px 8px', borderRadius: 999, background: 'var(--color-neutral-pill)', color: 'var(--color-text-secondary)', fontSize: 11 }}>付款：{FINANCE_PAYMENT_STATUS_LABELS[financePaymentStatus]}</span>
             <span style={{ padding: '3px 8px', borderRadius: 999, background: 'var(--color-neutral-pill)', color: 'var(--color-text-secondary)', fontSize: 11 }}>水单:{' '}{PAYMENT_PROOF_STATUS_LABELS[financeProofStatus]}</span>
-            <span style={{ padding: '3px 8px', borderRadius: 999, background: 'var(--color-neutral-pill)', color: 'var(--color-text-secondary)', fontSize: 11 }}>发票：{invoiceDisplayLabel(order.settlementType, financeInvoiceStatus)}</span>
+            <span style={{ padding: '3px 8px', borderRadius: 999, background: 'var(--color-neutral-pill)', color: 'var(--color-text-secondary)', fontSize: 11 }}>发票：{invoiceDisplayLabel(order.settlementType, financeInvoiceStatus, order.personalInvoice)}</span>
           </div>
         </section>}
 

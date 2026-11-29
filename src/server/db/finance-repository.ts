@@ -382,7 +382,7 @@ export class FinanceRepository {
       SELECT o.id AS order_id, o.order_no, o.customer_name, o.ordered_at AS order_date,
         f.receivable_cents, f.received_cents, f.outstanding_cents, f.refunded_cents, f.payment_status,
         CASE WHEN f.received_cents > f.receivable_cents THEN f.received_cents - f.receivable_cents ELSE 0 END AS overpaid_cents,
-        f.proof_status, f.invoice_status, o.status AS order_status, o.settlement_type,
+        f.proof_status, f.invoice_status, o.status AS order_status, o.settlement_type, o.personal_invoice,
         o.company_id, COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name, f.updated_at,
         CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN ${ORDER_TOTAL_COST_SQL} END AS cost_cents,
         CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN o.amount_cents - ${ORDER_TOTAL_COST_SQL} END AS profit_cents,
@@ -426,7 +426,7 @@ export class FinanceRepository {
       rows: rows.map((row): FinanceListRow => ({
         orderId: numberValue(row, 'order_id'), orderNo: stringValue(row, 'order_no'), customerName: stringValue(row, 'customer_name'), orderDate: stringValue(row, 'order_date'),
         receivableCents: numberValue(row, 'receivable_cents'), receivedCents: numberValue(row, 'received_cents'), outstandingCents: numberValue(row, 'outstanding_cents'), refundedCents: numberValue(row, 'refunded_cents'), overpaidCents: numberValue(row, 'overpaid_cents'),
-        paymentStatus: stringValue(row, 'payment_status') as FinanceListRow['paymentStatus'], proofStatus: stringValue(row, 'proof_status') as FinanceListRow['proofStatus'], invoiceStatus: stringValue(row, 'invoice_status') as FinanceListRow['invoiceStatus'], orderStatus: stringValue(row, 'order_status'), settlementType: stringValue(row, 'settlement_type', 'corporate'), companyId: row.company_id == null ? null : numberValue(row, 'company_id'), companyName: stringValue(row, 'company_name'), updatedAt: stringValue(row, 'updated_at'),
+        paymentStatus: stringValue(row, 'payment_status') as FinanceListRow['paymentStatus'], proofStatus: stringValue(row, 'proof_status') as FinanceListRow['proofStatus'], invoiceStatus: stringValue(row, 'invoice_status') as FinanceListRow['invoiceStatus'], orderStatus: stringValue(row, 'order_status'), settlementType: stringValue(row, 'settlement_type', 'corporate'), personalInvoice: Number(row.personal_invoice ?? 0) === 1, companyId: row.company_id == null ? null : numberValue(row, 'company_id'), companyName: stringValue(row, 'company_name'), updatedAt: stringValue(row, 'updated_at'),
         costCents: row.cost_cents == null ? null : numberValue(row, 'cost_cents'),
         profitCents: row.profit_cents == null ? null : numberValue(row, 'profit_cents'),
         costComplete: numberValue(row, 'cost_complete') === 1,

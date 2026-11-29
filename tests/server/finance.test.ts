@@ -611,4 +611,30 @@ describe('财务列表按日期筛选', () => {
     await app.close();
     database.close();
   });
+
+  it('对私开普票只做标记：不要求公司，也不生成发票记录', async () => {
+    const { database, app } = await setup();
+    const orderId = insertOrder(database, 10000, null, 'offline');
+    database.prepare("UPDATE orders SET settlement_type = 'personal', personal_invoice = 1 WHERE id = ?").run(orderId);
+
+    const detail = await authInject(app, { method: 'GET', url: `/api/finance/orders/${orderId}` });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().data.order).toMatchObject({ settlement_type: 'personal', personal_invoice: 1 });
+
+    const list = await authInject(app, { method: 'GET', url: '/api/finance/orders?pageSize=200' });
+    expect(list.statusCode).toBe(200);
+    const row = (list.json().data.rows as Array<Record<string, unknown>>).find((item) => Number(item.orderId) === orderId);
+    expect(row).toMatchObject({ settlementType: 'personal', personalInvoice: true });
+
+    const invoice = await authInject(app, {
+      method: 'POST',
+      url: `/api/finance/orders/${orderId}/invoices`,
+      payload: { invoiceType: '电子普通发票', title: '', taxNo: '', amountCents: 10000 },
+    });
+    expect(invoice.statusCode).toBe(400);
+    expect(invoice.body).toContain('对私开普票仅做标记，不生成发票记录');
+    expect(database.prepare('SELECT COUNT(*) AS count FROM finance_invoices WHERE order_id = ?').get(orderId)?.count).toBe(0);
+    await app.close();
+    database.close();
+  });
 });
