@@ -1,7 +1,7 @@
 import { BookmarkPlus, Calculator, Download, ExternalLink, FileText, Library, Plus, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent, MouseEvent as ReactMouseEvent } from 'react';
-import { getNextOrderNumber, deleteOrderDetailImage, getOrderItemImages, getProductsByIds, importCustomerProductWithInput } from '../api';
+import { addCustomerAddress, getNextOrderNumber, deleteOrderDetailImage, getOrderItemImages, getProductsByIds, importCustomerProductWithInput } from '../api';
 import { thumbUrl } from '../image-urls';
 import { canPickFilesNatively, pickFilesNatively } from '../app-bridge';
 import { CONTRACT_PICKER_ACCEPT, normalizeUploadContract, SUPPORTED_CONTRACT_HINT } from '../contract-mime';
@@ -15,7 +15,7 @@ import { ORDER_SETTLEMENT_LABELS, isSettlementType, type OrderSettlementType } f
 import { PAYMENT_POLICY_LABELS, PAYMENT_POLICY_OPTIONS, depositCents, normalizePaymentPolicy, paymentPolicySummary, type PaymentPolicy } from '../../shared/payment-policy';
 import { ORDER_CHANNEL_LABELS, type AnyOrderStatus, type OrderChannel } from '../../shared/domain';
 import type { Company } from '../../shared/companies';
-import type { Customer, CustomerProduct as CustomerProductRecord, CustomerProductAttachment, CustomerProductSaveInput, CustomerSaveInput } from '../../shared/customers';
+import type { Customer, CustomerAddress, CustomerProduct as CustomerProductRecord, CustomerProductAttachment, CustomerProductSaveInput, CustomerSaveInput } from '../../shared/customers';
 import ImagePasteUpload, { type ImageAttachment } from './ImagePasteUpload';
 import CustomerProductEditorModal from './customer-products/CustomerProductEditorModal';
 import CustomerProductPicker from './customer-products/CustomerProductPicker';
@@ -180,6 +180,9 @@ export interface OrderFormProps {
   onCreateCustomer?: (input: CustomerSaveInput) => Promise<Customer>;
   submitLabel?: string;
   onGetNextOrderNumber?: () => Promise<string | undefined>;
+  onNotify?: (message: string, kind?: ToastKind) => void;
+  /** 存为常用地址后刷新客户列表（地址胶囊立即出现）。 */
+  onCustomersChanged?: () => Promise<void> | void;
 }
 
 const controlStyle = { width: '100%', minWidth: 0, border: '1px solid var(--control-border)', borderRadius: 'var(--radius-control)', padding: '7px 9px', color: 'var(--color-text)', background: 'var(--control-bg)', font: 'inherit', fontSize: 'var(--text-xs)' };
@@ -219,9 +222,11 @@ function customerAttachmentLabel(category: string): string {
   return category === 'label' ? '标贴文件' : category === 'instruction' ? '说明书文件' : category === 'packaging' ? '打包文件' : '客户产品附件';
 }
 
-export default function OrderForm({ value, defaultChannel = 'offline', customers, companies = [], onSubmit, onCancel, onSaveDraft, onSaveCustomerProduct, onCreateCustomer, submitLabel = '保存订单', onGetNextOrderNumber }: OrderFormProps) {
+export default function OrderForm({ value, defaultChannel = 'offline', customers, companies = [], onSubmit, onCancel, onSaveDraft, onSaveCustomerProduct, onCreateCustomer, submitLabel = '保存订单', onGetNextOrderNumber, onNotify, onCustomersChanged }: OrderFormProps) {
   const { bind, previewElement } = useProductPreview();
   const [draft, setDraft] = useState<OrderDraft>(() => defaultDraft(value, defaultChannel));
+  const selectedCustomer = customers.find((customer) => customer.id === draft.customerId) ?? null;
+  const [savingAddress, setSavingAddress] = useState(false);
   const itemsLocked = Boolean(draft.id) && draft.items.some((item) => (item.shippedQuantity ?? 0) > 0);
   const companyAutoFilled = useRef(false);
   const [shippingInput, setShippingInput] = useState(() => ((value?.shippingCents ?? 0) / 100).toFixed(2));
@@ -346,8 +351,23 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       recipientName: parsed && canReplace ? parsed : current.recipientName,
     };
   });
+  const applySavedAddress = (address: CustomerAddress) => changeRecipientInfo(address.addressText);
+  const saveCurrentAddress = async () => {
+    if (!selectedCustomer || !draft.recipientInfo.trim() || savingAddress) return;
+    setSavingAddress(true);
+    try {
+      await addCustomerAddress(selectedCustomer.id, { addressText: draft.recipientInfo.trim() });
+      onNotify?.('已保存为常用地址', 'success');
+      await onCustomersChanged?.();
+    } catch (reason) {
+      onNotify?.((reason as { message?: string })?.message ?? '保存地址失败', 'error');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
   const selectCustomer = (customerId: number | null, customer?: Customer) => setDraft((current) => {
-    const shippingInfo = customer?.shippingInfo ?? '';
+    // 优先带出默认地址；老数据没有地址列表时回退到收件信息字段。
+    const shippingInfo = customer?.addresses?.find((address) => address.isDefault)?.addressText ?? customer?.shippingInfo ?? '';
     const recipientInfo = current.recipientInfo.trim() ? current.recipientInfo : shippingInfo;
     const parsed = extractRecipientName(recipientInfo);
     const canReplace = !current.recipientName.trim() || current.recipientName === autoRecipientNameRef.current;
@@ -632,6 +652,19 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
           </div></>}
         </div>
         <div className="order-form-grid order-form-grid-recipient">
+          {selectedCustomer && ((selectedCustomer.addresses?.length ?? 0) > 0 || draft.recipientInfo.trim()) && <div className="order-address-bar" style={{ gridColumn: '1 / -1' }}>
+            {selectedCustomer.addresses?.map((address, index) => <button
+              type="button"
+              key={address.id}
+              className={`order-address-chip${draft.recipientInfo.trim() === address.addressText.trim() ? ' is-active' : ''}`}
+              title={address.addressText}
+              onClick={() => applySavedAddress(address)}
+            >
+              <span>{address.label || `地址 ${index + 1}`}</span>
+              {address.isDefault && <em>默认</em>}
+            </button>)}
+            {draft.recipientInfo.trim() && !selectedCustomer.addresses?.some((address) => address.addressText.trim() === draft.recipientInfo.trim()) && <button type="button" className="order-address-save" disabled={savingAddress} onClick={() => void saveCurrentAddress()}>{savingAddress ? '保存中…' : '存为常用地址'}</button>}
+          </div>}
           <label style={labelStyle}>收件人名称<input style={controlStyle} value={draft.recipientName} onChange={(event) => { autoRecipientNameRef.current = ''; update('recipientName', event.target.value); }} placeholder="从收件信息自动提取，可修改" /></label>
           <label style={labelStyle}>收件信息<textarea rows={2} style={{ ...controlStyle, resize: 'vertical' }} value={draft.recipientInfo} onChange={(event) => changeRecipientInfo(event.target.value)} placeholder="粘贴收件人、电话、地址，姓名会自动提取" /></label>
           <label style={labelStyle}>发货单号<input style={controlStyle} value={draft.trackingNo} onChange={(event) => update('trackingNo', event.target.value)} placeholder="发货后回填" /></label>

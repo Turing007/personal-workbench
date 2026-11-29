@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { Customer, CustomerSaveInput } from '../../shared/customers.js';
+import type { Customer, CustomerAddress, CustomerAddressInput, CustomerSaveInput } from '../../shared/customers.js';
 import { normalizePaymentPolicy } from '../../shared/payment-policy.js';
 
 interface CustomerRow extends Record<string, unknown> {
@@ -8,6 +8,7 @@ interface CustomerRow extends Record<string, unknown> {
   contact_name: string;
   contact_phone: string;
   shipping_info: string;
+  addresses_json: string;
   invoice_title: string;
   tax_no: string;
   payment_policy: string;
@@ -46,6 +47,17 @@ const customerSelect = `
     c.is_active,
     c.created_at,
     c.updated_at,
+    COALESCE((
+      SELECT json_group_array(json_object(
+        'id', a.id,
+        'label', a.label,
+        'addressText', a.address_text,
+        'isDefault', a.is_default
+      ))
+      FROM customer_addresses a
+      WHERE a.customer_id = c.id
+      ORDER BY a.is_default DESC, a.id
+    ), '[]') AS addresses_json,
     COUNT(cp.id) AS product_count,
     COALESCE(SUM(
       CASE
@@ -74,6 +86,7 @@ function mapCustomer(row: CustomerRow | undefined): Customer | undefined {
     contactName: String(row.contact_name ?? ''),
     contactPhone: String(row.contact_phone ?? ''),
     shippingInfo: String(row.shipping_info ?? ''),
+    addresses: parseAddresses(row.addresses_json),
     invoiceTitle: String(row.invoice_title ?? ''),
     taxNo: String(row.tax_no ?? ''),
     paymentPolicy: normalizePaymentPolicy(row.payment_policy),
@@ -86,6 +99,26 @@ function mapCustomer(row: CustomerRow | undefined): Customer | undefined {
     createdAt: String(row.created_at ?? ''),
     updatedAt: String(row.updated_at ?? ''),
   };
+}
+
+function parseAddresses(value: unknown): CustomerAddress[] {
+  try {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((entry) => {
+      const item = entry as Record<string, unknown>;
+      const id = Number(item.id);
+      if (!Number.isSafeInteger(id) || id <= 0) return [];
+      return [{
+        id,
+        label: String(item.label ?? ''),
+        addressText: String(item.addressText ?? ''),
+        isDefault: Boolean(item.isDefault),
+      }];
+    });
+  } catch {
+    return [];
+  }
 }
 
 export class CustomerRepository {
@@ -167,7 +200,9 @@ export class CustomerRepository {
       timestamp,
       timestamp,
     );
-    return this.get(Number(result.lastInsertRowid))!;
+    const customerId = Number(result.lastInsertRowid);
+    if (input.addresses !== undefined) this.syncAddresses(customerId, input.addresses);
+    return this.get(customerId)!;
   }
 
   update(id: number, input: CustomerSaveInput): Customer | undefined {
@@ -190,7 +225,83 @@ export class CustomerRepository {
       new Date().toISOString(),
       id,
     );
-    return result.changes ? this.get(id) : undefined;
+    if (!result.changes) return undefined;
+    if (input.addresses !== undefined) this.syncAddresses(id, input.addresses);
+    return this.get(id);
+  }
+
+  /** 下单时把当前收件信息存为常用地址。 */
+  addAddress(customerId: number, input: { label: string; addressText: string; isDefault: boolean }): CustomerAddress | undefined {
+    const addressText = input.addressText.trim();
+    if (!addressText) return undefined;
+    const count = Number(
+      (this.database.prepare('SELECT COUNT(*) AS n FROM customer_addresses WHERE customer_id = ?').get(customerId) as { n: number } | undefined)?.n ?? 0,
+    );
+    const makeDefault = input.isDefault || count === 0;
+    const timestamp = new Date().toISOString();
+    if (makeDefault) {
+      this.database.prepare('UPDATE customer_addresses SET is_default = 0 WHERE customer_id = ?').run(customerId);
+    }
+    const result = this.database.prepare(`
+      INSERT INTO customer_addresses (customer_id, label, address_text, is_default, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(customerId, input.label.trim(), addressText, makeDefault ? 1 : 0, timestamp, timestamp);
+    if (makeDefault) {
+      this.database.prepare('UPDATE customers SET shipping_info = ? WHERE id = ?').run(addressText, customerId);
+    }
+    return {
+      id: Number(result.lastInsertRowid),
+      label: input.label.trim(),
+      addressText,
+      isDefault: makeDefault,
+    };
+  }
+
+  /** 全量同步客户地址：保留带 id 的旧行、删除不在列表里的、插入新行；默认地址唯一并镜像到 shipping_info。 */
+  private syncAddresses(customerId: number, addresses: CustomerAddressInput[]): void {
+    const normalized = addresses
+      .map((address) => ({
+        id: address.id == null ? null : Number(address.id),
+        label: String(address.label ?? '').trim(),
+        addressText: String(address.addressText ?? '').trim(),
+        isDefault: Boolean(address.isDefault),
+      }))
+      .filter((address) => address.addressText);
+    if (normalized.length && !normalized.some((address) => address.isDefault)) normalized[0].isDefault = true;
+    let defaultTaken = false;
+    for (const address of normalized) {
+      if (!address.isDefault) continue;
+      if (defaultTaken) address.isDefault = false;
+      defaultTaken = true;
+    }
+
+    const existingIds = new Set(
+      (this.database.prepare('SELECT id FROM customer_addresses WHERE customer_id = ?').all(customerId) as Array<{ id: number }>)
+        .map((row) => Number(row.id)),
+    );
+    const timestamp = new Date().toISOString();
+    const update = this.database.prepare(
+      'UPDATE customer_addresses SET label = ?, address_text = ?, is_default = ?, updated_at = ? WHERE id = ? AND customer_id = ?',
+    );
+    const insert = this.database.prepare(
+      'INSERT INTO customer_addresses (customer_id, label, address_text, is_default, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    );
+    const remove = this.database.prepare('DELETE FROM customer_addresses WHERE id = ? AND customer_id = ?');
+    const keptIds = new Set<number>();
+    for (const address of normalized) {
+      const existingId = address.id != null && Number.isSafeInteger(address.id) && existingIds.has(address.id) ? address.id : null;
+      if (existingId != null) {
+        update.run(address.label, address.addressText, address.isDefault ? 1 : 0, timestamp, existingId, customerId);
+        keptIds.add(existingId);
+      } else {
+        insert.run(customerId, address.label, address.addressText, address.isDefault ? 1 : 0, timestamp, timestamp);
+      }
+    }
+    for (const id of existingIds) {
+      if (!keptIds.has(id)) remove.run(id, customerId);
+    }
+    const defaultAddress = normalized.find((address) => address.isDefault);
+    this.database.prepare('UPDATE customers SET shipping_info = ? WHERE id = ?').run(defaultAddress?.addressText ?? '', customerId);
   }
 
   setActive(id: number, isActive: boolean): Customer | undefined {

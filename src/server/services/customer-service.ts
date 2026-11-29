@@ -1,4 +1,4 @@
-import type { Customer, CustomerSaveInput } from '../../shared/customers.js';
+import type { Customer, CustomerAddress, CustomerSaveInput } from '../../shared/customers.js';
 import { normalizePaymentPolicy } from '../../shared/payment-policy.js';
 import {
   CustomerRepository,
@@ -56,6 +56,18 @@ export class CustomerService {
     return this.repository.update(id, normalized);
   }
 
+  /** 下单时把当前收件信息存为常用地址。 */
+  addAddress(id: number, input: { label?: unknown; addressText?: unknown; isDefault?: unknown }): CustomerAddress | undefined {
+    if (!this.repository.get(id)) return undefined;
+    const addressText = String(input.addressText ?? '').trim();
+    if (!addressText) throw new CustomerValidationError('收件地址不能为空', 'addresses');
+    return this.repository.addAddress(id, {
+      label: String(input.label ?? '').trim(),
+      addressText,
+      isDefault: input.isDefault === true,
+    });
+  }
+
   setActive(id: number, isActive: boolean): Customer | undefined {
     return this.repository.setActive(id, isActive);
   }
@@ -71,6 +83,12 @@ function normalizeCustomerInput(input: CustomerSaveInput): CustomerSaveInput {
     contactName: normalizeText(input.contactName, 'contactName', '联系人'),
     contactPhone: normalizeText(input.contactPhone, 'contactPhone', '联系电话'),
     shippingInfo: normalizeText(input.shippingInfo, 'shippingInfo', '常用收件信息'),
+    addresses: input.addresses === undefined ? undefined : input.addresses.map((address) => ({
+      id: address.id == null ? undefined : Number(address.id),
+      label: String(address.label ?? '').trim(),
+      addressText: String(address.addressText ?? '').trim(),
+      isDefault: Boolean(address.isDefault),
+    })),
     invoiceTitle: normalizeText(input.invoiceTitle, 'invoiceTitle', '开票抬头'),
     taxNo: normalizeText(input.taxNo, 'taxNo', '税号'),
     paymentPolicy: normalizePaymentPolicy(input.paymentPolicy),

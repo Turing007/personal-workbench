@@ -1,4 +1,4 @@
-import { Save } from 'lucide-react';
+import { Save, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { Customer, CustomerSaveInput } from '../../../shared/customers';
 import { PAYMENT_POLICY_OPTIONS, normalizePaymentPolicy, type PaymentPolicy } from '../../../shared/payment-policy';
@@ -27,9 +27,18 @@ const blank: CustomerSaveInput = {
   creditLimitCents: 0,
 };
 
+interface AddressDraft {
+  key: string;
+  id?: number;
+  label: string;
+  addressText: string;
+  isDefault: boolean;
+}
+
 export default function CustomerEditorModal({ open, customer, busy, onClose, onSave }: CustomerEditorModalProps) {
   const narrow = useIsNarrow();
   const [draft, setDraft] = useState<CustomerSaveInput>(blank);
+  const [addresses, setAddresses] = useState<AddressDraft[]>([]);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -46,8 +55,48 @@ export default function CustomerEditorModal({ open, customer, busy, onClose, onS
       creditDays: customer.creditDays,
       creditLimitCents: customer.creditLimitCents,
     } : blank);
+    const initialAddresses: AddressDraft[] = customer
+      ? (customer.addresses?.length
+        ? customer.addresses.map((address) => ({
+          key: `address-${address.id}`,
+          id: address.id,
+          label: address.label,
+          addressText: address.addressText,
+          isDefault: address.isDefault,
+        }))
+        : customer.shippingInfo.trim()
+          ? [{ key: 'address-legacy', label: '', addressText: customer.shippingInfo, isDefault: true }]
+          : [])
+      : [];
+    if (initialAddresses.length && !initialAddresses.some((address) => address.isDefault)) initialAddresses[0].isDefault = true;
+    setAddresses(initialAddresses);
     setError('');
   }, [customer, open]);
+
+  const addAddress = () => {
+    setAddresses((current) => [...current, {
+      key: `address-new-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      label: '',
+      addressText: '',
+      isDefault: current.length === 0,
+    }]);
+  };
+
+  const updateAddress = (key: string, patch: Partial<AddressDraft>) => {
+    setAddresses((current) => current.map((address) => address.key === key ? { ...address, ...patch } : address));
+  };
+
+  const removeAddress = (key: string) => {
+    setAddresses((current) => {
+      const next = current.filter((address) => address.key !== key);
+      if (next.length && !next.some((address) => address.isDefault)) next[0] = { ...next[0], isDefault: true };
+      return next;
+    });
+  };
+
+  const setDefaultAddress = (key: string) => {
+    setAddresses((current) => current.map((address) => ({ ...address, isDefault: address.key === key })));
+  };
 
   const update = <K extends keyof CustomerSaveInput>(key: K, value: CustomerSaveInput[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
@@ -59,12 +108,23 @@ export default function CustomerEditorModal({ open, customer, busy, onClose, onS
       return;
     }
     setError('');
+    const normalizedAddresses = addresses
+      .map((address) => ({
+        id: address.id,
+        label: address.label.trim(),
+        addressText: address.addressText.trim(),
+        isDefault: address.isDefault,
+      }))
+      .filter((address) => address.addressText);
+    if (normalizedAddresses.length && !normalizedAddresses.some((address) => address.isDefault)) normalizedAddresses[0].isDefault = true;
+    const defaultAddress = normalizedAddresses.find((address) => address.isDefault);
     try {
       await onSave({
         name: draft.name.trim(),
         contactName: draft.contactName.trim(),
         contactPhone: draft.contactPhone.trim(),
-        shippingInfo: draft.shippingInfo.trim(),
+        shippingInfo: defaultAddress?.addressText ?? '',
+        addresses: normalizedAddresses,
         invoiceTitle: draft.invoiceTitle.trim(),
         taxNo: draft.taxNo.trim(),
         paymentPolicy: normalizePaymentPolicy(draft.paymentPolicy),
@@ -96,7 +156,34 @@ export default function CustomerEditorModal({ open, customer, busy, onClose, onS
         <label className="customer-editor-field">联系人<input className="customer-editor-input" value={draft.contactName} onChange={(event) => update('contactName', event.target.value)} /></label>
         <label className="customer-editor-field">联系电话<input className="customer-editor-input" value={draft.contactPhone} onChange={(event) => update('contactPhone', event.target.value)} /></label>
       </div>
-      <label className="customer-editor-field">收件信息<textarea className="customer-editor-input customer-editor-textarea" rows={4} value={draft.shippingInfo} onChange={(event) => update('shippingInfo', event.target.value)} placeholder="收件人、地址、电话等统一记录" /></label>
+      <div className="customer-address-section">
+        <div className="customer-address-head">
+          <span>收件地址（可多条，下单时直接选）</span>
+          <button type="button" className="button button-secondary button-sm" onClick={addAddress}>添加地址</button>
+        </div>
+        {addresses.length === 0 && <div className="customer-address-empty">还没有收件地址，点「添加地址」新增。</div>}
+        {addresses.map((address, index) => <div className="customer-address-card" key={address.key}>
+          <div className="customer-address-card-head">
+            <input
+              className="customer-editor-input"
+              value={address.label}
+              onChange={(event) => updateAddress(address.key, { label: event.target.value })}
+              placeholder={`地址标签（选填，如 工厂 / 仓库）`}
+              aria-label={`地址 ${index + 1} 标签`}
+            />
+            <label className="customer-address-default"><input type="radio" name="customer-default-address" checked={address.isDefault} onChange={() => setDefaultAddress(address.key)} />默认地址</label>
+            <button type="button" className="icon-button danger" title="删除地址" aria-label={`删除地址 ${index + 1}`} onClick={() => removeAddress(address.key)}><Trash2 size={14} /></button>
+          </div>
+          <textarea
+            className="customer-editor-input customer-editor-textarea"
+            rows={3}
+            value={address.addressText}
+            onChange={(event) => updateAddress(address.key, { addressText: event.target.value })}
+            placeholder="收件人、电话、地址"
+            aria-label={`地址 ${index + 1} 收件信息`}
+          />
+        </div>)}
+      </div>
       <div className="customer-editor-row">
         <label className="customer-editor-field">开票抬头<input className="customer-editor-input" value={draft.invoiceTitle} onChange={(event) => update('invoiceTitle', event.target.value)} placeholder="开票时使用的单位抬头" /></label>
         <label className="customer-editor-field">税号<input className="customer-editor-input" value={draft.taxNo} onChange={(event) => update('taxNo', event.target.value)} placeholder="纳税人识别号" /></label>

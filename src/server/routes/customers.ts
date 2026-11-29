@@ -35,11 +35,15 @@ function parseCustomerInput(value: unknown): CustomerSaveInput {
   if (body.confirmDuplicateName !== undefined && typeof body.confirmDuplicateName !== 'boolean') {
     throw new ApiError(400, 'VALIDATION_ERROR', '同名确认必须是布尔值', 'confirmDuplicateName');
   }
+  if (body.addresses !== undefined && !Array.isArray(body.addresses)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '收件地址必须是数组', 'addresses');
+  }
   return {
     name: body.name as string,
     contactName: body.contactName as string,
     contactPhone: body.contactPhone as string,
     shippingInfo: body.shippingInfo as string,
+    addresses: body.addresses as CustomerSaveInput['addresses'],
     invoiceTitle: body.invoiceTitle as string,
     taxNo: body.taxNo as string,
     paymentPolicy: body.paymentPolicy as CustomerSaveInput['paymentPolicy'],
@@ -100,6 +104,20 @@ export async function registerCustomerRoutes(app: FastifyInstance, options: Cust
     const customer = options.service.update(parseId(request.params.id), parseCustomerInput(request.body));
     if (!customer) throw new ApiError(404, 'NOT_FOUND', '客户不存在');
     return sendSuccess(reply, customer);
+  }, reply));
+
+  app.post('/api/customers/:id/addresses', async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply,
+  ) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const address = options.service.addAddress(parseId(request.params.id), {
+      label: body.label,
+      addressText: body.addressText,
+      isDefault: body.isDefault,
+    });
+    if (!address) throw new ApiError(404, 'NOT_FOUND', '客户不存在');
+    return sendSuccess(reply, address, 201);
   }, reply));
 
   app.patch('/api/customers/:id/status', async (

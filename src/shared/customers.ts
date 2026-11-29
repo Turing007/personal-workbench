@@ -4,12 +4,29 @@ export type CustomerProductAttachmentCategory = 'label' | 'instruction' | 'packa
 
 import type { PaymentPolicy } from './payment-policy.js';
 
+/** 客户常用收件地址：一个客户可保存多条，下单时直接选。 */
+export interface CustomerAddress {
+  id: number;
+  label: string;
+  addressText: string;
+  isDefault: boolean;
+}
+
+export interface CustomerAddressInput {
+  id?: number | null;
+  label?: string;
+  addressText?: string;
+  isDefault?: boolean;
+}
+
 export interface Customer {
   id: number;
   name: string;
   contactName: string;
   contactPhone: string;
   shippingInfo: string;
+  /** 收件地址列表；shippingInfo 保留为默认地址的镜像，兼容老逻辑。 */
+  addresses: CustomerAddress[];
   invoiceTitle: string;
   taxNo: string;
   /** 付款方式：先款后货 / 发货前付清 / 账期。 */
@@ -32,6 +49,8 @@ export interface CustomerSaveInput {
   contactName: string;
   contactPhone: string;
   shippingInfo: string;
+  /** 收件地址列表；传 undefined 表示不改动现有地址。 */
+  addresses?: CustomerAddressInput[];
   invoiceTitle: string;
   taxNo: string;
   paymentPolicy?: PaymentPolicy;

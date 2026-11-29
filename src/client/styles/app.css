@@ -8095,3 +8095,22 @@ select {
 /* 客户产品编辑器：箱唛备注与备注同一行两列，窄屏堆叠 */
 .cpe-text-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; align-items: start; }
 @media (max-width: 640px) { .cpe-text-pair { grid-template-columns: 1fr; } }
+
+/* 客户收件地址（客户资料编辑器 + 订单表单地址胶囊） */
+.customer-address-section { display: grid; gap: 8px; }
+.customer-address-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--color-text-secondary); font-size: var(--text-xs); }
+.customer-address-card { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--color-border); border-radius: var(--radius-ui); background: var(--color-surface-subtle); }
+.customer-address-card-head { display: flex; align-items: center; gap: 8px; }
+.customer-address-card-head .customer-editor-input { flex: 1; min-width: 0; }
+.customer-address-default { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; color: var(--color-text-secondary); font-size: var(--text-xs); cursor: pointer; }
+.customer-address-empty { padding: 10px 12px; border: 1px dashed var(--color-border-control); border-radius: var(--radius-ui); color: var(--color-text-muted); font-size: var(--text-xs); }
+
+.order-address-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 2px; }
+.order-address-chip { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 4px 9px; border: 1px solid var(--color-border-control); border-radius: 999px; background: var(--color-surface); color: var(--color-text-secondary); font: inherit; font-size: 11px; cursor: pointer; }
+.order-address-chip:hover { border-color: var(--color-accent); color: var(--color-accent); }
+.order-address-chip.is-active { border-color: var(--color-accent); background: var(--color-accent-soft); color: var(--color-accent); }
+.order-address-chip em { flex: none; padding: 0 4px; border-radius: 999px; background: var(--color-success-soft); color: var(--color-success); font-style: normal; font-size: 9.5px; }
+.order-address-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.order-address-save { border: 0; background: none; padding: 0 2px; color: var(--color-accent); font: inherit; font-size: 11px; cursor: pointer; }
+.order-address-save:hover { text-decoration: underline; }
+.order-address-save:disabled { color: var(--color-text-muted); cursor: default; text-decoration: none; }

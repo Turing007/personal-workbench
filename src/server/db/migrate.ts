@@ -6,7 +6,7 @@ import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesT
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 53;
+const CURRENT_SCHEMA_VERSION = 54;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -1882,6 +1882,31 @@ function migrateVersionFiftyThree(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '53', now);
 }
 
+/** 客户多收件地址：一个客户可保存多条；老客户的收件信息自动迁移为默认地址。 */
+function migrateVersionFiftyFour(database: DatabaseSync, now: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS customer_addresses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+      label TEXT NOT NULL DEFAULT '',
+      address_text TEXT NOT NULL DEFAULT '',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_addresses_customer ON customer_addresses(customer_id, is_default DESC, id);
+  `);
+  // 老客户已有的收件信息变成默认地址；shipping_info 之后继续作为默认地址镜像。
+  database.prepare(`
+    INSERT INTO customer_addresses (customer_id, label, address_text, is_default, created_at, updated_at)
+    SELECT c.id, '', c.shipping_info, 1, ?, ?
+    FROM customers c
+    WHERE trim(c.shipping_info) <> ''
+      AND NOT EXISTS (SELECT 1 FROM customer_addresses a WHERE a.customer_id = c.id)
+  `).run(now, now);
+  upsertSetting(database, 'schema_version', '54', now);
+}
+
 function migrateVersionFortyEight(database: DatabaseSync, now: string): void {
   const customerColumns: Array<[string, string]> = [
     ['payment_policy', "TEXT NOT NULL DEFAULT 'before_ship'"],
@@ -2050,6 +2075,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftyOne(transactionDatabase, now);
     migrateVersionFiftyTwo(transactionDatabase, now);
     migrateVersionFiftyThree(transactionDatabase, now);
+    migrateVersionFiftyFour(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

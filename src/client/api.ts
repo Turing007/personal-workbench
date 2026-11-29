@@ -29,6 +29,7 @@ import type { PartialShipmentEntryInput, ShipmentRecord } from '../shared/shippi
 import type { LibraryCategory, LibrarySort } from '../shared/library';
 import type {
   Customer,
+  CustomerAddress,
   CustomerProduct as SharedCustomerProduct,
   CustomerProductAttachment,
   CustomerProductBatchSaveInput,
@@ -948,6 +949,11 @@ export function updateCustomer(id: number, input: CustomerSaveInput) {
 
 export function setCustomerActive(id: number, isActive: boolean) {
   return request<Customer>(`/api/customers/${id}/status`, { method: 'PATCH', body: JSON.stringify({ isActive }) });
+}
+
+/** 下单时把当前收件信息存为客户常用地址。 */
+export function addCustomerAddress(customerId: number | string, input: { label?: string; addressText: string; isDefault?: boolean }) {
+  return request<CustomerAddress>(`/api/customers/${customerId}/addresses`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 export function deleteCustomer(id: number) {

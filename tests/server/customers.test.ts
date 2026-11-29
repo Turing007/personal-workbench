@@ -165,6 +165,62 @@ describe('客户档案 API', () => {
     });
   });
 
+  it('客户可保存多条收件地址：默认唯一、镜像收件信息，并支持下单时追加', async () => {
+    const { app } = await testApp();
+    const created = await authInject(app, {
+      method: 'POST',
+      url: '/api/customers',
+      payload: {
+        ...customerPayload('多地址客户'),
+        addresses: [
+          { label: '工厂', addressText: '李四 13900001111 广东省佛山市顺德区', isDefault: false },
+          { label: '仓库', addressText: '王五 13700002222 浙江省金华市义乌市', isDefault: true },
+        ],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const customer = created.json().data;
+    expect(customer.addresses).toHaveLength(2);
+    expect(customer.addresses.find((address: { isDefault: boolean }) => address.isDefault)).toMatchObject({ label: '仓库' });
+    expect(customer.shippingInfo).toBe('王五 13700002222 浙江省金华市义乌市');
+
+    const customerId = Number(customer.id);
+    const factory = customer.addresses.find((address: { label: string }) => address.label === '工厂');
+    const updated = await authInject(app, {
+      method: 'PUT',
+      url: `/api/customers/${customerId}`,
+      payload: {
+        ...customerPayload('多地址客户'),
+        addresses: [{ id: factory.id, label: '工厂（改）', addressText: factory.addressText, isDefault: true }],
+      },
+    });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json().data.addresses).toHaveLength(1);
+    expect(updated.json().data.addresses[0]).toMatchObject({ label: '工厂（改）', isDefault: true });
+    expect(updated.json().data.shippingInfo).toBe(factory.addressText);
+
+    const appended = await authInject(app, {
+      method: 'POST',
+      url: `/api/customers/${customerId}/addresses`,
+      payload: { label: '新仓', addressText: '赵六 13600003333 江苏省苏州市' },
+    });
+    expect(appended.statusCode).toBe(201);
+    expect(appended.json().data).toMatchObject({ label: '新仓', isDefault: false });
+    const detail = await authInject(app, { method: 'GET', url: `/api/customers/${customerId}` });
+    expect(detail.json().data.addresses).toHaveLength(2);
+
+    const invalid = await authInject(app, {
+      method: 'POST',
+      url: `/api/customers/${customerId}/addresses`,
+      payload: { addressText: '   ' },
+    });
+    expect(invalid.statusCode).toBe(400);
+
+    const list = await authInject(app, { method: 'GET', url: '/api/customers' });
+    const listed = (list.json().data.items as Array<Record<string, unknown>>).find((item) => item.id === customerId);
+    expect(listed).toMatchObject({ addresses: expect.any(Array) });
+  });
+
   it('开票抬头与税号支持设置、读取和类型校验', async () => {
     const { app } = await testApp();
     const created = await createCustomer(app);
