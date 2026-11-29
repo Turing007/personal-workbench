@@ -76,7 +76,7 @@ test('订单展开的产品明细带产品图', async ({ page }) => {
       customerId: customer.id,
       recipientName: '图片收件人',
       recipientInfo: '图片收件人 13800000000 广东省深圳市南山区',
-      items: [{ customerProductId: customerProduct.id, name: '', sku: '', specification: '', quantity: 2, packCount: 1, unitPriceCents: 5000 }],
+      items: [{ customerProductId: customerProduct.id, name: '', sku: '', specification: '', quantity: 2, packCount: 1, unitPriceCents: 5000, labelRequirement: '外箱贴条码箱唛\n单边不超60cm' }],
     },
   });
   expect(createdOrder.ok()).toBe(true);
@@ -109,6 +109,8 @@ test('订单展开的产品明细带产品图', async ({ page }) => {
     await productCell.locator('.order-product-quick-list').click();
     const productDialog = page.getByRole('dialog', { name: /产品明细/ });
     await expect(productDialog).toContainText(`E2E展开带图${stamp}`);
+    await expect(productDialog.locator('.order-detail-card-label')).toContainText('外箱贴条码箱唛');
+    await expect(productDialog.locator('.order-detail-card-label')).toContainText('单边不超60cm');
     await expect(productDialog).not.toContainText('包装快照');
     expect(await productDialog.locator('.order-detail-cards').evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(' ').length)).toBe(2);
     // 产品大图改为悬停预览：不再点开弹窗，移开即关。
