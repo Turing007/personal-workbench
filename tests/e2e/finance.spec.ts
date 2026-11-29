@@ -134,6 +134,16 @@ test.describe('财务管理工作台', () => {
       await expect(dialog.getByText('客户水单', { exact: true })).toBeVisible();
       await expect(dialog.getByPlaceholder('交易流水号（可选）')).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeVisible();
+      // 财务弹窗必须一屏放下：退款行 5 个字段 + 按钮不能把内容撑出横向滚动。
+      const modalOverflow = await dialog.evaluate((root) => {
+        const body = root.querySelector('.modal-body') ?? root;
+        return { scrollWidth: body.scrollWidth, clientWidth: body.clientWidth };
+      });
+      expect(modalOverflow.scrollWidth).toBeLessThanOrEqual(modalOverflow.clientWidth + 1);
+      const refundRow = dialog.locator('.finance-refund-upload');
+      await expect(refundRow.getByRole('button', { name: '记一笔退款' })).toBeVisible();
+      const refundOverflow = await refundRow.evaluate((element) => ({ scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }));
+      expect(refundOverflow.scrollWidth).toBeLessThanOrEqual(refundOverflow.clientWidth + 1);
       // 仍停留在订单页，不跳财务模块
       await expect(page.locator('.orders-channel-tabs')).toBeVisible();
       await dialog.getByRole('button', { name: '保存', exact: true }).click();

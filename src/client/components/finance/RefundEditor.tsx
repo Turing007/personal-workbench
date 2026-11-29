@@ -149,7 +149,7 @@ export default function RefundEditor({ detail, onRefresh, onNotify }: RefundEdit
       <span>客户当前超收 <strong>{money(overpaidCents)}</strong>，可退还后把付款状态恢复为已付款。</span>
       <button className="button button-secondary" type="button" disabled={busy} onClick={fillOverpaid}><Undo2 size={14} />退还超收</button>
     </div>}
-    <div className="finance-proof-upload">
+    <div className="finance-proof-upload finance-refund-upload">
       <input type="date" value={refundedAt} aria-label="退款日期" onChange={(event) => setRefundedAt(event.target.value)} />
       <input ref={amountRef} type="number" min="0.01" max={maxAmount} step="0.01" placeholder="退款金额" value={amount} aria-label="退款金额" onChange={(event) => setAmount(event.target.value)} />
       <select value={paymentMethod} aria-label="退款方式" onChange={(event) => setPaymentMethod(event.target.value)}>{paymentMethods.map((method) => <option key={method}>{method}</option>)}</select>
