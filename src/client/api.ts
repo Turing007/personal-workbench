@@ -72,6 +72,7 @@ import type {
 } from '../shared/finance';
 import type {
   Company,
+  CompanyAttachment,
   CompanyReceiptBreakdownRow,
   CompanySaveInput,
   CompanyStatsRow,
@@ -1364,6 +1365,14 @@ export function updateCompany(id: number, input: CompanySaveInput) {
 }
 export function deleteCompany(id: number) {
   return request<{ id: number }>(`/api/finance/companies/${id}`, { method: 'DELETE' });
+}
+export async function uploadCompanyAttachment(id: number, file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  return request<CompanyAttachment>(`/api/finance/companies/${id}/attachments`, { method: 'POST', body: form });
+}
+export function deleteCompanyAttachment(id: number, attachmentId: number) {
+  return request<null>(`/api/finance/companies/${id}/attachments/${attachmentId}`, { method: 'DELETE' });
 }
 export function listCompanyStats(month?: string, channel?: string) {
   const query = new URLSearchParams();

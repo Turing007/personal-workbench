@@ -1,3 +1,15 @@
+/** 公司档案附件：营业执照、开户许可证、开票资料等，随公司保存。 */
+export interface CompanyAttachment {
+  id: number;
+  companyId: number;
+  relativePath: string;
+  originalName: string;
+  mimeType: string;
+  size: number;
+  createdAt: string;
+  url: string;
+}
+
 /** 收款/开票公司档案。公司由财务模块维护，订单引用后水单和发票自动带出。 */
 export interface Company {
   id: number;
@@ -12,6 +24,7 @@ export interface Company {
   remark: string;
   /** 可开票类目，如「电动工具」「电池」「充电器」，用于一键复制开票信息时发给客户。 */
   invoiceCategories: string[];
+  attachments: CompanyAttachment[];
   isActive: boolean;
   createdAt: string;
   updatedAt: string;

@@ -33,6 +33,7 @@ export type FileKind =
   | 'product-attachment'
   | 'product-video'
   | 'customer-product-attachment'
+  | 'company-attachment'
   | 'order-item-requirement'
   | 'finance-invoice'
   | 'supplier-catalog'
@@ -53,6 +54,7 @@ export type PublicFileDirectory =
   | 'product-attachments'
   | 'product-videos'
   | 'customer-product-attachments'
+  | 'company-attachments'
   | 'order-item-requirements'
   | 'finance-invoices'
   | 'supplier-catalogs'
@@ -168,6 +170,7 @@ const directoryByKind: Record<FileKind, PublicFileDirectory> = {
   'product-attachment': 'product-attachments',
   'product-video': 'product-videos',
   'customer-product-attachment': 'customer-product-attachments',
+  'company-attachment': 'company-attachments',
   'order-item-requirement': 'order-item-requirements',
   'finance-invoice': 'finance-invoices',
   'supplier-catalog': 'supplier-catalogs',
@@ -334,7 +337,7 @@ export class FileStore {
     originalName: string,
     mime: string,
   ): Promise<StagedFile> {
-    if (kind !== 'order-contract' && kind !== 'product-attachment' && kind !== 'product-video' && kind !== 'customer-product-attachment' && kind !== 'order-item-requirement' && kind !== 'finance-invoice' && kind !== 'supplier-catalog' && kind !== 'library') {
+    if (kind !== 'order-contract' && kind !== 'product-attachment' && kind !== 'product-video' && kind !== 'customer-product-attachment' && kind !== 'company-attachment' && kind !== 'order-item-requirement' && kind !== 'finance-invoice' && kind !== 'supplier-catalog' && kind !== 'library') {
       throw new FileStoreError('INVALID_FILE_PATH', '通用附件类型无效');
     }
     const safeOriginalName = normalizeOriginalName(originalName);

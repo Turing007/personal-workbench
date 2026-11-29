@@ -6,7 +6,7 @@ import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesT
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 55;
+const CURRENT_SCHEMA_VERSION = 56;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -1913,6 +1913,23 @@ function migrateVersionFiftyFive(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '55', now);
 }
 
+/** 公司档案附件：营业执照、开户许可证、开票资料等随公司保存。 */
+function migrateVersionFiftySix(database: DatabaseSync, now: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS company_attachments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      relative_path TEXT NOT NULL UNIQUE,
+      original_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT '',
+      size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_company_attachments_company ON company_attachments(company_id, created_at, id);
+  `);
+  upsertSetting(database, 'schema_version', '56', now);
+}
+
 function migrateVersionFortyEight(database: DatabaseSync, now: string): void {
   const customerColumns: Array<[string, string]> = [
     ['payment_policy', "TEXT NOT NULL DEFAULT 'before_ship'"],
@@ -2083,6 +2100,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftyThree(transactionDatabase, now);
     migrateVersionFiftyFour(transactionDatabase, now);
     migrateVersionFiftyFive(transactionDatabase, now);
+    migrateVersionFiftySix(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

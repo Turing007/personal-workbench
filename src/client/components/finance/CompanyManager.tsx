@@ -1,9 +1,10 @@
-import { Building2, Copy, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Building2, Copy, Paperclip, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import Modal from '../Modal';
 import { createCompany, deleteCompany, updateCompany } from '../../api';
 import { buildCompanyInvoiceInfoText, companyDisplayName, formatInvoiceCategories, normalizeInvoiceCategories, type Company, type CompanySaveInput } from '../../../shared/companies';
 import { copyText } from '../../copy-text';
+import CompanyAttachmentsModal from './CompanyAttachmentsModal';
 import { errorText } from './finance-format';
 
 export interface CompanyManagerProps {
@@ -50,6 +51,7 @@ export default function CompanyManager({ open, companies, onClose, onChanged, on
   /** 可开票类目单独保存输入框原文，避免边输入分隔符边被解析回数组导致光标跳动。 */
   const [categoriesText, setCategoriesText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [attachmentCompanyId, setAttachmentCompanyId] = useState<number | null>(null);
 
   const beginCreate = () => {
     setEditing('new');
@@ -146,12 +148,23 @@ export default function CompanyManager({ open, companies, onClose, onChanged, on
           <div><span className={(company.invoiceCategories?.length ?? 0) > 0 ? 'company-category-line' : 'company-category-empty'} title={company.invoiceCategories?.join('、')}>{company.invoiceCategories?.length ? company.invoiceCategories.join('、') : '未填写'}</span></div>
           <div><span className={company.isActive ? 'badge badge-success' : 'badge badge-neutral'}>{company.isActive ? '启用' : '已停用'}</span></div>
           <div className="company-row-actions">
+            <button className="icon-button company-attachment-button" type="button" title={`公司附件（${company.attachments?.length ?? 0} 个）：营业执照、开户许可证、开票资料等`} disabled={busy} onClick={() => setAttachmentCompanyId(company.id)}>
+              <Paperclip size={14} />
+              {(company.attachments?.length ?? 0) > 0 && <span className="company-attachment-count">{company.attachments.length}</span>}
+            </button>
             <button className="icon-button" type="button" title="复制开票信息（可直接发给客户）" disabled={busy} onClick={() => void copyInvoiceInfo(companyForm(company), companyDisplayName(company))}><Copy size={14} /></button>
             <button className="icon-button" type="button" title="编辑公司" disabled={busy} onClick={() => beginEdit(company)}><Pencil size={14} /></button>
             <button className="icon-button danger" type="button" title="删除公司（被引用时不可删除）" disabled={busy} onClick={() => void remove(company)}><Trash2 size={14} /></button>
           </div>
         </div>)}
       </div> : <div className="table-state">还没有公司档案。先新增一个公司，再到订单里选择它。</div>}
+      <CompanyAttachmentsModal
+        open={attachmentCompanyId != null}
+        company={companies.find((company) => company.id === attachmentCompanyId)}
+        onClose={() => setAttachmentCompanyId(null)}
+        onChanged={onChanged}
+        onNotify={onNotify}
+      />
     </div>
   </Modal>;
 }

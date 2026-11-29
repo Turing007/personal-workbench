@@ -233,7 +233,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     service: new FinanceService({ database: options.database, fileStore: options.fileStore }),
     fileStore: options.fileStore,
   });
-  await registerCompanyRoutes(app, { repository: companyRepository });
+  await registerCompanyRoutes(app, { repository: companyRepository, fileStore: options.fileStore });
   await registerReconciliationRoutes(app, { repositories, settingsRepository, fileStore: options.fileStore });
   await registerLabelRoutes(app, { repositories });
   await registerShippingRoutes(app, { repositories, settingsRepository, fileStore: options.fileStore });

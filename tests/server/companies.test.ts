@@ -278,6 +278,52 @@ describe('公司档案与水单收款', () => {
     database.close();
   });
 
+  it('公司档案可保存附件；删除公司时附件文件一并清理', async () => {
+    const { app, database, fileStore } = await setup();
+    const company = await createCompany(app, '附件公司');
+
+    const upload = async (fileName: string, mime: string) => {
+      const form = new FormData();
+      form.append('file', new Blob([Buffer.from(`file:${fileName}`)], { type: mime }), fileName);
+      return authInject(app, {
+        method: 'POST',
+        url: `/api/finance/companies/${company.id}/attachments`,
+        payload: form as unknown as BodyInit,
+        headers: Object.fromEntries(form.entries()),
+      });
+    };
+
+    const uploaded = await upload('营业执照.pdf', 'application/pdf');
+    expect(uploaded.statusCode).toBe(201);
+    const attachment = uploaded.json().data;
+    expect(attachment).toMatchObject({ companyId: company.id, originalName: '营业执照.pdf' });
+    expect(attachment.url).toMatch(/^\/files\/company-attachments\//);
+    expect((await fileStore.readFile(attachment.relativePath)).length).toBeGreaterThan(0);
+
+    const rejected = await upload('恶意程序.exe', 'application/octet-stream');
+    expect(rejected.statusCode).toBe(415);
+    expect(rejected.json().error.code).toBe('UNSUPPORTED_PRODUCT_ATTACHMENT_TYPE');
+
+    const list = await authInject(app, { method: 'GET', url: '/api/finance/companies?includeInactive=1' });
+    const listed = list.json().data.items.find((item: { id: number }) => item.id === company.id);
+    expect(listed.attachments).toEqual([expect.objectContaining({ id: attachment.id, originalName: '营业执照.pdf' })]);
+
+    const removed = await authInject(app, { method: 'DELETE', url: `/api/finance/companies/${company.id}/attachments/${attachment.id}` });
+    expect(removed.statusCode).toBe(200);
+    await expect(fileStore.readFile(attachment.relativePath)).rejects.toThrow();
+    const removedAgain = await authInject(app, { method: 'DELETE', url: `/api/finance/companies/${company.id}/attachments/${attachment.id}` });
+    expect(removedAgain.statusCode).toBe(404);
+
+    const second = await upload('开户许可证.png', 'image/png');
+    expect(second.statusCode).toBe(201);
+    const removeCompany = await authInject(app, { method: 'DELETE', url: `/api/finance/companies/${company.id}` });
+    expect(removeCompany.statusCode).toBe(200);
+    expect(database.prepare('SELECT COUNT(*) AS count FROM company_attachments WHERE company_id = ?').get(company.id)?.count).toBe(0);
+    await expect(fileStore.readFile(second.json().data.relativePath)).rejects.toThrow();
+    await app.close();
+    database.close();
+  });
+
   it('公司档案可维护可开票类目，新增/修改后随列表返回', async () => {
     const { app, database } = await setup();
     const created = await authInject(app, {
