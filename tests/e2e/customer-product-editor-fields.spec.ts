@@ -54,6 +54,9 @@ test('编辑客户产品：箱唛备注与备注两列并排，箱唛备注能�
       labelRequirement: '外箱贴条码箱唛',
       remark: '客户指定蓝色包装，出货前拍照确认',
     });
+    // 列表新增「箱唛备注」列并显示保存后的内容。
+    await expect(page.locator('.customer-products-table-desktop thead')).toContainText('箱唛备注');
+    await expect(row.locator('.customer-product-label-requirement-cell')).toHaveText('外箱贴条码箱唛');
 
     // 再次编辑时箱唛备注回显，不会丢。
     await row.getByRole('button', { name: '编辑客户产品' }).click();
