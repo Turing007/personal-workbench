@@ -46,8 +46,12 @@ test('系统产品选品器完整展示多张图片且不横向裁切', async ({
     await orderDialog.getByRole('button', { name: '填写订单详情' }).click();
     const detailDialog = page.getByRole('dialog', { name: '填写订单详情' });
     await detailDialog.getByRole('button', { name: '从系统产品库添加' }).click();
+    await expect(detailDialog.getByText('输入品名、SKU 或规格搜索产品')).toBeVisible();
+    await expect(detailDialog.locator('button[title="选择产品"]')).toHaveCount(0);
     await detailDialog.getByPlaceholder('筛选品名').fill(productName);
 
+    // 图片默认收起，点「选择图片」后才展开，避免一次挂载所有产品图片。
+    await detailDialog.getByRole('button', { name: /选择图片（30 张）/ }).first().click();
     const imageList = detailDialog.locator('.library-product-image-list').first();
     await expect(imageList).toBeVisible();
     await expect(imageList.getByRole('button')).toHaveCount(30);
