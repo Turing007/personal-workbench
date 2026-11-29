@@ -42,7 +42,7 @@ function parseOptionalNumber(value: unknown): unknown {
 function financeError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof FinanceServiceError) {
-    const notFound = new Set(['FINANCE_ORDER_NOT_FOUND', 'PROOF_NOT_FOUND', 'INVOICE_NOT_FOUND', 'REFUND_NOT_FOUND']);
+    const notFound = new Set(['FINANCE_ORDER_NOT_FOUND', 'PROOF_NOT_FOUND', 'INVOICE_NOT_FOUND', 'REFUND_NOT_FOUND', 'RECEIPT_NOT_FOUND']);
     const conflict = new Set([
       'PROOF_ALREADY_REVIEWED', 'PROOF_ALREADY_VOID', 'PROOF_TRANSACTION_EXISTS', 'RECEIPT_EXISTS',
       'RECEIPT_EXCEEDS_ORDER', 'REFUND_EXCEEDS_RECEIVED', 'REFUND_PREVENTS_VOID',
@@ -231,6 +231,18 @@ export async function registerFinanceRoutes(app: FastifyInstance, options: Finan
       proofs: detail.proofs.map(mapProof),
       invoices: detail.invoices.map(mapInvoice),
     }, 201);
+  }, reply));
+
+  app.delete('/api/finance/orders/:orderId/receipts/:receiptId', async (request: FastifyRequest<{ Params: OrderParams & { receiptId: string } }>, reply) => safeRoute(() => {
+    const detail = service.voidOnlineReceipt(
+      parseId(request.params.orderId, 'orderId'),
+      parseId(request.params.receiptId, 'receiptId'),
+    );
+    return sendSuccess(reply, {
+      ...detail,
+      proofs: detail.proofs.map(mapProof),
+      invoices: detail.invoices.map(mapInvoice),
+    });
   }, reply));
 
   app.get('/api/finance/proofs', async (request, reply) => safeRoute(() => {

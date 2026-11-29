@@ -102,8 +102,21 @@ test('线上新订单隐藏付款/结算/水单，填写收款金额直接计入
     await financeDialog.getByRole('button', { name: '记录收款' }).click();
     await expect(financeDialog.locator('.finance-detail-summary')).toContainText('¥80.00');
     await expect(financeDialog.getByText('线上订单直接收款').first()).toBeVisible();
+
+    // 线上直收可作废；作废最后一笔后订单不再被“已有收款”拦住，可以删除。
+    page.once('dialog', (dialog) => void dialog.accept());
+    await financeDialog.getByRole('button', { name: /作废收款 ¥30\.00/ }).click();
+    await expect(financeDialog.locator('.finance-detail-summary')).toContainText('¥50.00');
+    page.once('dialog', (dialog) => void dialog.accept());
+    await financeDialog.getByRole('button', { name: /作废收款 ¥50\.00/ }).click();
+    await expect(financeDialog.locator('.finance-detail-summary')).toContainText('¥0.00');
+    await expect(financeDialog.getByRole('button', { name: /作废收款/ })).toHaveCount(0);
     await financeDialog.getByRole('button', { name: '保存', exact: true }).click();
     await expect(financeDialog).toBeHidden();
+
+    const deleted = await page.request.delete(`/api/orders/${orderId}`);
+    expect(deleted.ok(), await deleted.text()).toBeTruthy();
+    orderId = undefined;
   } finally {
     if (orderId) await page.request.delete(`/api/orders/${orderId}`);
     await page.request.delete(`/api/customers/${customer.id}`);

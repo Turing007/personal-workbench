@@ -1460,6 +1460,10 @@ export function addFinanceOnlineReceipt(orderId: number | string, input: { recei
   return request<ApiFinanceDetail>(`/api/finance/orders/${orderId}/receipts`, { method: 'POST', body: JSON.stringify(input) });
 }
 
+export function voidFinanceOnlineReceipt(orderId: number | string, receiptId: number) {
+  return request<ApiFinanceDetail>(`/api/finance/orders/${orderId}/receipts/${receiptId}`, { method: 'DELETE' });
+}
+
 export function listFinanceRefunds(orderId: number | string) {
   return request<{ items: FinanceRefund[] }>(`/api/finance/orders/${orderId}/refunds`);
 }

@@ -7,6 +7,7 @@ import {
   rejectFinanceProof,
   updateFinanceProof,
   uploadFinanceProof,
+  voidFinanceOnlineReceipt,
   voidFinanceProof,
   type ApiFinanceDetail,
 } from '../../api';
@@ -180,6 +181,21 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
     }
   };
 
+  const voidDirectReceipt = async (receipt: { id: number; amountCents: number }) => {
+    if (directBusy) return;
+    if (!window.confirm(`作废这笔线上收款 ${money(receipt.amountCents)}？\n作废后会冲减订单已收，可继续删除订单。`)) return;
+    setDirectBusy(true);
+    try {
+      await voidFinanceOnlineReceipt(detail.finance.orderId, receipt.id);
+      await onRefresh();
+      onNotify?.('线上收款已作废，已收已冲减', 'success');
+    } catch (error) {
+      onNotify?.(errorText(error, '作废收款失败'), 'error');
+    } finally {
+      setDirectBusy(false);
+    }
+  };
+
   const recordOnlineReceipt = async (): Promise<boolean> => {
     if (directBusy) return false;
     const raw = directAmount.trim();
@@ -336,6 +352,7 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
     <div className="finance-receipt-list">{detail.receipts.length ? [...detail.receipts].sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).map((receipt) => <div className="finance-receipt-row" key={receipt.id}>
       <ReceiptText size={15} />
       <div className="finance-receipt-main"><strong>{money(receipt.amountCents)}</strong><span>{receipt.receivedAt} · {receipt.paymentMethod || '未填方式'}{receipt.payeeName ? ` · 收款人 ${receipt.payeeName}` : ''}{receipt.paymentProofId ? ` · 来自水单 #${receipt.paymentProofId}` : ' · 线上订单直接收款'}{receipt.note ? ` · ${receipt.note}` : ''}</span></div>
+      {isOnlineOrder && receipt.paymentProofId == null && <button className="icon-button danger" type="button" title="作废线上收款并冲减已收" aria-label={`作废收款 ${money(receipt.amountCents)}`} disabled={directBusy} onClick={() => { void voidDirectReceipt(receipt); }}><Trash2 size={14} /></button>}
     </div>) : <div className="finance-empty">暂无收款记录。水单审核通过或线上订单直接录入收款后会在这里记账。</div>}</div>
   </section>;
 });

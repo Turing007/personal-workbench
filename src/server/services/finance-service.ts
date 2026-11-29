@@ -57,6 +57,7 @@ export class FinanceServiceError extends Error {
       | 'PROOF_ORDER_MISMATCH'
       | 'RECEIPT_EXISTS'
       | 'RECEIPT_EXCEEDS_ORDER'
+      | 'RECEIPT_NOT_FOUND'
       | 'REFUND_NOT_FOUND'
       | 'REFUND_EXCEEDS_RECEIVED'
       | 'REFUND_PREVENTS_VOID'
@@ -204,6 +205,25 @@ export class FinanceService {
         createdAt: now(),
         updatedAt: now(),
       });
+      this.repository.recalculateOrderFinance(database, orderId);
+    });
+    return this.get(orderId)!;
+  }
+
+  /** 作废线上直收：删除收款记录并重算已收；水单生成的收款必须走水单作废。 */
+  voidOnlineReceipt(orderId: number, receiptId: number): FinanceDetail {
+    const order = this.repository.getOrder(orderId);
+    if (!order) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单不存在');
+    if (String(order.channel) !== 'online') throw new FinanceServiceError('VALIDATION_ERROR', '只有线上订单可以直接作废收款');
+    const receipt = this.repository.getReceipt(receiptId);
+    if (!receipt || receipt.orderId !== orderId) throw new FinanceServiceError('RECEIPT_NOT_FOUND', '收款记录不存在');
+    if (receipt.paymentProofId != null) throw new FinanceServiceError('VALIDATION_ERROR', '水单生成的收款请在客户水单里作废');
+    withTransaction(this.options.database, (database) => {
+      const netAfterVoid = this.repository.sumReceipts(database, orderId) - receipt.amountCents - this.repository.sumRefunds(database, orderId);
+      if (netAfterVoid < 0) {
+        throw new FinanceServiceError('REFUND_PREVENTS_VOID', '该收款已有退款，作废后已收会低于退款金额；请先删除或调整退款记录');
+      }
+      this.repository.deleteReceipt(database, receiptId);
       this.repository.recalculateOrderFinance(database, orderId);
     });
     return this.get(orderId)!;

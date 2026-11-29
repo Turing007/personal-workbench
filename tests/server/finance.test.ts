@@ -592,10 +592,17 @@ describe('财务列表按日期筛选', () => {
     expect(created.statusCode, created.body).toBe(201);
     expect(created.json().data.finance).toMatchObject({ receivedCents: 4000, outstandingCents: 6000, paymentStatus: 'partial' });
     expect(created.json().data.receipts[0]).toMatchObject({ amountCents: 4000, paymentMethod: '线上收款', paymentProofId: null });
+    const receiptId = Number(created.json().data.receipts[0].id);
 
     const over = await authInject(app, { method: 'POST', url: `/api/finance/orders/${orderId}/receipts`, payload: { receivedAt: '2026-08-21', amountCents: 6001 } });
     expect(over.statusCode).toBe(409);
     expect(over.body).toContain('收款金额不能超过当前未收');
+
+    const voided = await authInject(app, { method: 'DELETE', url: `/api/finance/orders/${orderId}/receipts/${receiptId}` });
+    expect(voided.statusCode, voided.body).toBe(200);
+    expect(voided.json().data.finance).toMatchObject({ receivedCents: 0, outstandingCents: 10000, paymentStatus: 'unpaid' });
+    const deleted = await authInject(app, { method: 'DELETE', url: `/api/orders/${orderId}` });
+    expect(deleted.statusCode, deleted.body).toBe(200);
 
     const offlineId = insertOrder(database, 10000, null, 'offline');
     const offline = await authInject(app, { method: 'POST', url: `/api/finance/orders/${offlineId}/receipts`, payload: { receivedAt: '2026-08-21', amountCents: 1000 } });

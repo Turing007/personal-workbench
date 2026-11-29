@@ -556,6 +556,15 @@ export class FinanceRepository {
     return (this.database.prepare('SELECT * FROM finance_receipts WHERE order_id = ? ORDER BY received_at DESC, id DESC').all(orderId) as SqlRow[]).map(mapReceipt);
   }
 
+  getReceipt(receiptId: number): FinanceReceipt | undefined {
+    const row = this.database.prepare('SELECT * FROM finance_receipts WHERE id = ?').get(receiptId) as SqlRow | undefined;
+    return row ? mapReceipt(row) : undefined;
+  }
+
+  deleteReceipt(database: DatabaseSync, receiptId: number): void {
+    database.prepare('DELETE FROM finance_receipts WHERE id = ?').run(receiptId);
+  }
+
   listRefunds(orderId: number): FinanceRefund[] {
     return (this.database.prepare('SELECT * FROM finance_refunds WHERE order_id = ? ORDER BY refunded_at DESC, id DESC').all(orderId) as SqlRow[]).map(mapRefund);
   }
