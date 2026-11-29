@@ -584,4 +584,24 @@ describe('财务列表按日期筛选', () => {
     expect(await orderIds('month=2026-08')).toEqual([day20, day21].sort((a, b) => a - b));
     database.close();
   });
+
+  it('线上订单可直接记录收款，金额不能超过未收，线下订单不允许', async () => {
+    const { database, app } = await setup();
+    const orderId = insertOrder(database, 10000, null, 'online');
+    const created = await authInject(app, { method: 'POST', url: `/api/finance/orders/${orderId}/receipts`, payload: { receivedAt: '2026-08-21', amountCents: 4000 } });
+    expect(created.statusCode, created.body).toBe(201);
+    expect(created.json().data.finance).toMatchObject({ receivedCents: 4000, outstandingCents: 6000, paymentStatus: 'partial' });
+    expect(created.json().data.receipts[0]).toMatchObject({ amountCents: 4000, paymentMethod: '线上收款', paymentProofId: null });
+
+    const over = await authInject(app, { method: 'POST', url: `/api/finance/orders/${orderId}/receipts`, payload: { receivedAt: '2026-08-21', amountCents: 6001 } });
+    expect(over.statusCode).toBe(409);
+    expect(over.body).toContain('收款金额不能超过当前未收');
+
+    const offlineId = insertOrder(database, 10000, null, 'offline');
+    const offline = await authInject(app, { method: 'POST', url: `/api/finance/orders/${offlineId}/receipts`, payload: { receivedAt: '2026-08-21', amountCents: 1000 } });
+    expect(offline.statusCode).toBe(400);
+    expect(offline.body).toContain('只有线上订单可以直接记录收款');
+    await app.close();
+    database.close();
+  });
 });

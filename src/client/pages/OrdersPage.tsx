@@ -859,7 +859,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
           <div><span>{financeDetail.finance.overpaidCents > 0 ? '超收金额' : '未收金额'}</span><strong className={financeDetail.finance.outstandingCents > 0 || financeDetail.finance.overpaidCents > 0 ? 'finance-warning' : 'finance-positive'}>{money(financeDetail.finance.overpaidCents > 0 ? financeDetail.finance.overpaidCents : financeDetail.finance.outstandingCents)}</strong>{financeDetail.finance.overpaidCents > 0 && <small>客户多付，可在下方退款</small>}</div>
           <div><span>付款状态</span><b className={badgeClass(financeDetail.finance.paymentStatus)}>{FINANCE_PAYMENT_STATUS_LABELS[financeDetail.finance.paymentStatus]}</b></div>
         </div>
-        {!isOrderPaymentCleared(financeDetail.finance.receivableCents, financeDetail.finance.receivedCents) && <div className="notice notice-warning">该订单尚未收齐全额货款；上传水单并审核通过后才能确认发货。</div>}
+        {!isOrderPaymentCleared(financeDetail.finance.receivableCents, financeDetail.finance.receivedCents) && <div className="notice notice-warning">{String(financeDetail.order.channel ?? '') === 'online' ? '该订单尚未收齐全额货款；记录线上收款并收齐全款后才能确认发货。' : '该订单尚未收齐全额货款；上传水单并审核通过后才能确认发货。'}</div>}
         <PaymentProofEditor ref={financeEditorRef} mode="order-modal" detail={financeDetail} onRefresh={refreshFinance} onNotify={onNotify} />
         <RefundEditor detail={financeDetail} onRefresh={refreshFinance} onNotify={onNotify} />
         <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>发票编辑请从订单详情的“打开财务详情”进入财务页。</p>

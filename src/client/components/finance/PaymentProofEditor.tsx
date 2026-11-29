@@ -1,6 +1,7 @@
 import { Check, ClipboardPaste, Pencil, Plus, ReceiptText, Save, Trash2, Upload, X } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
+  addFinanceOnlineReceipt,
   approveFinanceProof,
   deleteFinanceProof,
   rejectFinanceProof,
@@ -10,6 +11,7 @@ import {
   type ApiFinanceDetail,
 } from '../../api';
 import type { PaymentProofRecord } from '../../../shared/finance';
+import { dateInputValue } from '../../../shared/date-input';
 import { badgeClass, errorText, money } from './finance-format';
 import { thumbUrl } from '../../image-urls';
 
@@ -64,6 +66,10 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
   const amountRef = useRef<HTMLInputElement | null>(null);
   const [amount, setAmount] = useState('');
   const [paymentDate, setPaymentDate] = useState(new Date().toISOString().slice(0, 10));
+  const [directDate, setDirectDate] = useState(() => dateInputValue());
+  const [directAmount, setDirectAmount] = useState('');
+  const [directBusy, setDirectBusy] = useState(false);
+  const [directError, setDirectError] = useState('');
   const [paymentMethod, setPaymentMethod] = useState(paymentMethods[0]);
   const [transactionNo, setTransactionNo] = useState('');
   const [busy, setBusy] = useState(false);
@@ -76,6 +82,8 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
   const activeProof = action ? detail.proofs.find((proof) => proof.id === action.id) : undefined;
   const closeAction = () => setAction(undefined);
   const isOrderModal = mode === 'order-modal';
+  const isOnlineOrder = String(detail.order.channel ?? '') === 'online';
+  const outstandingCents = Math.max(0, Number(detail.finance.outstandingCents ?? 0));
 
   const setProofFile = (next: File | undefined) => {
     if (objectUrlRef.current) {
@@ -172,8 +180,38 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
     }
   };
 
+  const recordOnlineReceipt = async (): Promise<boolean> => {
+    if (directBusy) return false;
+    const raw = directAmount.trim();
+    const yuan = Number(raw);
+    if (!raw || !Number.isFinite(yuan) || yuan <= 0) { setDirectError('请输入大于 0 的收款金额'); return false; }
+    const amountCents = Math.round((yuan + Number.EPSILON) * 100);
+    if (amountCents > outstandingCents) {
+      setDirectError(`收款金额不能超过当前未收 ${money(outstandingCents)}`);
+      return false;
+    }
+    setDirectBusy(true);
+    setDirectError('');
+    try {
+      await addFinanceOnlineReceipt(detail.finance.orderId, { receivedAt: directDate, amountCents });
+      setDirectAmount('');
+      await onRefresh();
+      onNotify?.('线上收款已记录', 'success');
+      return true;
+    } catch (error) {
+      setDirectError(errorText(error, '记录收款失败'));
+      return false;
+    } finally {
+      setDirectBusy(false);
+    }
+  };
+
   const savePending = async (): Promise<boolean> => {
-    if (busy) return false;
+    if (busy || directBusy) return false;
+    if (isOnlineOrder) {
+      if (!directAmount.trim()) return true;
+      return recordOnlineReceipt();
+    }
     if (!file && !amount.trim()) return true;
     if (!file) { onNotify?.('请选择水单图片', 'error'); return false; }
     if (!amount.trim()) { onNotify?.('请填写付款金额', 'error'); amountRef.current?.focus(); return false; }
@@ -181,7 +219,7 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
     return uploadProof(false);
   };
 
-  useImperativeHandle(ref, () => ({ savePending }), [busy, file, amount, paymentDate, paymentMethod, transactionNo, isOrderModal]);
+  useImperativeHandle(ref, () => ({ savePending }), [busy, directAmount, directBusy, directDate, isOnlineOrder, outstandingCents, file, amount, paymentDate, paymentMethod, transactionNo, isOrderModal]);
 
   const saveEdit = (proof: PaymentProofRecord) => {
     const payload: Record<string, unknown> = {
@@ -214,6 +252,7 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
   };
 
   return <section className="finance-section">
+    {!isOnlineOrder && <>
     <div className="finance-section-heading"><div><strong>客户水单</strong><span>收款公司：{String(detail.order.company_name ?? '') || '未分配公司'} · 上传凭证不等于到账，每笔水单单独审核通过后才计入已收</span></div><span className="finance-section-count">{detail.proofs.length} 张</span></div>
     <div className={`finance-proof-upload${isOrderModal ? ' is-order-modal' : ''}`}>
       <div className="finance-proof-source">
@@ -281,11 +320,23 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
         </>}
       </div>}
     </div>) : <div className="finance-empty">暂无水单，上传客户付款截图后在这里逐笔核验。</div>}</div>
-    <div className="finance-section-heading"><div><strong>收款记录</strong><span>每笔审核通过的水单自动记一笔账，与水单一一对应</span></div><span className="finance-section-count">{detail.receipts.length} 笔</span></div>
+    </>}
+    {isOnlineOrder && <>
+      <div className="finance-section-heading"><div><strong>线上收款</strong><span>直接录入金额计入已收，不需要水单审核；当前最多可收 {money(outstandingCents)}</span></div></div>
+      <div className="finance-proof-upload finance-online-receipt">
+        <input type="date" value={directDate} aria-label="线上收款日期" onChange={(event) => setDirectDate(event.target.value)} />
+        <input type="number" min="0.01" step="0.01" placeholder="收款金额" aria-label="线上收款金额" value={directAmount} onChange={(event) => { setDirectAmount(event.target.value); if (directError) setDirectError(''); }} />
+        <button className="button button-primary" type="button" disabled={directBusy || !directAmount.trim() || outstandingCents <= 0} onClick={() => { void recordOnlineReceipt(); }}><ReceiptText size={14} />{directBusy ? '记录中…' : '记录收款'}</button>
+      </div>
+      {directError && <div className="finance-error-text" role="alert" style={{ fontSize: 12 }}>{directError}</div>}
+      {outstandingCents <= 0 && <div className="finance-empty">该订单当前已收齐，无需再记录线上收款。</div>}
+      {detail.proofs.length > 0 && <div className="finance-empty">该订单有 {detail.proofs.length} 张历史水单，可在「水单」页查看。</div>}
+    </>}
+    <div className="finance-section-heading"><div><strong>收款记录</strong><span>每笔审核通过的水单自动记一笔账；线上订单直接录入的收款也会显示在这里</span></div><span className="finance-section-count">{detail.receipts.length} 笔</span></div>
     <div className="finance-receipt-list">{detail.receipts.length ? [...detail.receipts].sort((a, b) => b.receivedAt.localeCompare(a.receivedAt)).map((receipt) => <div className="finance-receipt-row" key={receipt.id}>
       <ReceiptText size={15} />
-      <div className="finance-receipt-main"><strong>{money(receipt.amountCents)}</strong><span>{receipt.receivedAt} · {receipt.paymentMethod || '未填方式'}{receipt.payeeName ? ` · 收款人 ${receipt.payeeName}` : ''} · 来自水单 #{receipt.paymentProofId ?? '—'}{receipt.note ? ` · ${receipt.note}` : ''}</span></div>
-    </div>) : <div className="finance-empty">暂无收款记录。每笔水单审核通过后会在这里自动记账。</div>}</div>
+      <div className="finance-receipt-main"><strong>{money(receipt.amountCents)}</strong><span>{receipt.receivedAt} · {receipt.paymentMethod || '未填方式'}{receipt.payeeName ? ` · 收款人 ${receipt.payeeName}` : ''}{receipt.paymentProofId ? ` · 来自水单 #${receipt.paymentProofId}` : ' · 线上订单直接收款'}{receipt.note ? ` · ${receipt.note}` : ''}</span></div>
+    </div>) : <div className="finance-empty">暂无收款记录。水单审核通过或线上订单直接录入收款后会在这里记账。</div>}</div>
   </section>;
 });
 

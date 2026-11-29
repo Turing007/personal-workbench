@@ -162,6 +162,8 @@ export interface OrderDraft {
   labelPrintedAt?: string;
   /** 创建人用户名（服务端留痕，详情展示用）。 */
   createdBy?: string;
+  /** 线上新订单直接入账的收款金额（分）；仅新建线上订单使用。 */
+  initialReceivedCents?: number;
   financeSummary?: import('../../shared/finance').OrderFinanceLite | null;
 }
 
@@ -240,6 +242,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
   const [systemPickerOpen, setSystemPickerOpen] = useState(false);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   const [savingItemIds, setSavingItemIds] = useState<Set<string>>(() => new Set());
+  const [initialReceived, setInitialReceived] = useState('');
   /** 单价输入的本地编辑缓冲：允许 “”“12.”“12.3” 等中间态，失焦后再规范化。 */
   const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
   const calculatedTotalCents = calculateOrderTotalCents(draft.items.map((item) => ({ quantity: item.quantity, unitPriceCents: item.unitPriceCents ?? 0 })));
@@ -248,6 +251,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
   const productAmount = (calculatedTotalCents / 100).toFixed(2);
   const shippingAmount = (shippingCents / 100).toFixed(2);
   const calculatedAmount = ((calculatedTotalCents + shippingCents) / 100).toFixed(2);
+  const isOnlineNewOrder = !draft.id && (draft.channel ?? defaultChannel) === 'online';
   const objectUrls = useRef(new Set<string>());
   const autoPreviewRef = useRef('');
   /** 上次自动提取到的收件人名称；只覆盖这个值，用户手改过就不再动。 */
@@ -357,10 +361,10 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       customerShippingInfo: shippingInfo,
       recipientInfo,
       recipientName: parsed && canReplace ? parsed : current.recipientName,
-      // 付款方式跟随客户档案，换客户时重新带出；之后仍可在本单里改。
-      paymentPolicy: customer ? customer.paymentPolicy : 'before_ship',
-      depositPercent: customer ? customer.depositPercent : 0,
-      creditDays: customer ? customer.creditDays : 0,
+      // 线上新订单不显示付款方式，固定发货前付清；线下仍跟随客户档案。
+      paymentPolicy: isOnlineNewOrder ? 'before_ship' : customer ? customer.paymentPolicy : 'before_ship',
+      depositPercent: isOnlineNewOrder ? 0 : customer ? customer.depositPercent : 0,
+      creditDays: isOnlineNewOrder ? 0 : customer ? customer.creditDays : 0,
       items: customerId && customerId !== current.customerId
         ? current.items.map((item) => ({ ...item, customerProductId: null }))
         : current.items,
@@ -530,8 +534,34 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
     if (draft.items.some((item) => !item.name.trim() || item.quantity < 1 || item.packSize < 1)) return setError('产品信息或数量不完整');
     // 新建对公订单必须选公司；历史订单可能还没有公司，允继续编辑保存，避免卡住旧数据。
     if (!draft.id && (draft.settlementType ?? 'personal') !== 'personal' && draft.companyId == null) return setError('对公订单请选择收款/开票公司');
+    let initialReceivedCents: number | undefined;
+    if (isOnlineNewOrder) {
+      const raw = initialReceived.trim();
+      if (raw) {
+        const yuan = Number(raw);
+        if (!Number.isFinite(yuan) || yuan < 0) return setError('收款金额必须是大于等于 0 的数字');
+        initialReceivedCents = Math.round((yuan + Number.EPSILON) * 100);
+      }
+      const receivableCents = calculatedTotalCents + shippingCents;
+      if ((initialReceivedCents ?? 0) > receivableCents) {
+        return setError(`收款金额不能超过订单应收 ¥${(receivableCents / 100).toFixed(2)}`);
+      }
+    }
     setError('');
-    onSubmit({ ...draft, amount: calculatedAmount, shippingCents });
+    onSubmit({
+      ...draft,
+      amount: calculatedAmount,
+      shippingCents,
+      ...(isOnlineNewOrder ? {
+        settlementType: 'personal' as const,
+        companyId: null,
+        companyName: '',
+        paymentPolicy: 'before_ship' as const,
+        depositPercent: 0,
+        creditDays: 0,
+        ...(initialReceivedCents ? { initialReceivedCents } : {}),
+      } : {}),
+    });
   };
 
   // 存草稿：仅要求至少一行产品（可以是空行），其余字段允许暂缺。
@@ -550,7 +580,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
           <CustomerSelector value={draft.customerId ?? null} customers={customers} onChange={selectCustomer} onCreateCustomer={onCreateCustomer} temporaryName={draft.customerId == null ? (draft.customerName ?? '') : ''} onTemporaryNameChange={setTemporaryCustomerName} />
           <label style={labelStyle}>订单号<input style={controlStyle} value={draft.orderNo} disabled={itemsLocked} title={itemsLocked ? '已有发货记录，订单号已锁定' : undefined} onChange={(event) => { const orderNo = event.target.value; update('orderNo', orderNo); update('orderNoAuto', !orderNo.trim()); }} placeholder="自动生成，可手动修改" /></label>
           <label style={labelStyle}>下单时间<input type="date" style={{ ...controlStyle, minWidth: 0 }} value={draft.orderedAt} onChange={(event) => update('orderedAt', event.target.value)} /></label>
-          <label style={labelStyle}>结算方式<select aria-label="结算方式" style={controlStyle} value={draft.settlementType ?? 'personal'} onChange={(event) => {
+          {!isOnlineNewOrder && <label style={labelStyle}>结算方式<select aria-label="结算方式" style={controlStyle} value={draft.settlementType ?? 'personal'} onChange={(event) => {
             const settlementType = event.target.value === 'personal' ? 'personal' : 'corporate';
             if (settlementType === 'personal') {
               // 对私不需要开票公司：切过来时清掉，避免带着公司保存；再切回对公时允许重新自动带出。
@@ -562,7 +592,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
           }}>
             <option value="corporate">{ORDER_SETTLEMENT_LABELS.corporate}（需要开票）</option>
             <option value="personal">{ORDER_SETTLEMENT_LABELS.personal}（无需开票）</option>
-          </select></label>
+          </select></label>}
           <label style={labelStyle}>订单渠道<select aria-label="订单渠道" title={draft.id ? '改渠道只影响订单在线上/线下列表中的归类，不会改动财务数据' : '新建订单的渠道由当前页签决定'} style={controlStyle} value={draft.channel ?? defaultChannel} disabled={!draft.id} onChange={(event) => {
             const current = draft.channel ?? 'offline';
             const next: OrderChannel = event.target.value === 'online' ? 'online' : 'offline';
@@ -575,7 +605,12 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
             <option value="online">{ORDER_CHANNEL_LABELS.online}订单</option>
             <option value="offline">{ORDER_CHANNEL_LABELS.offline}订单</option>
           </select></label>
-          {(draft.settlementType ?? 'personal') !== 'personal' && <label style={labelStyle}>收款/开票公司<select aria-label="收款/开票公司" style={controlStyle} value={draft.companyId ?? ''} onChange={(event) => {
+          {isOnlineNewOrder && <label style={labelStyle}>收款金额（元）
+            <input type="number" min="0" step="0.01" inputMode="decimal" aria-label="收款金额" style={controlStyle} value={initialReceived} onChange={(event) => setInitialReceived(event.target.value)} placeholder="可留空，最多按应收填写" />
+            <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>直接计入已收，最多 ¥ {calculatedAmount}；线上订单按对私、发货前付清处理</span>
+          </label>}
+          {!isOnlineNewOrder && <>
+            {(draft.settlementType ?? 'personal') !== 'personal' && <label style={labelStyle}>收款/开票公司<select aria-label="收款/开票公司" style={controlStyle} value={draft.companyId ?? ''} onChange={(event) => {
             const companyId = event.target.value ? Number(event.target.value) : null;
             const company = companies.find((item) => item.id === companyId);
             update('companyId', companyId);
@@ -594,7 +629,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
             {(draft.paymentPolicy ?? 'before_ship') === 'prepay'
               ? ` · 定金 ¥${(depositCents(calculatedTotalCents + shippingCents, draft.depositPercent ?? 0) / 100).toFixed(2)}；收齐定金前只能存草稿，收齐全款后才能确认已备货`
               : (draft.paymentPolicy ?? 'before_ship') === 'credit' ? ' · 可先发货，按账期在财务「对账」里收款' : ' · 可先备货打包，发货前必须收齐全款'}
-          </div>
+          </div></>}
         </div>
         <div className="order-form-grid order-form-grid-recipient">
           <label style={labelStyle}>收件人名称<input style={controlStyle} value={draft.recipientName} onChange={(event) => { autoRecipientNameRef.current = ''; update('recipientName', event.target.value); }} placeholder="从收件信息自动提取，可修改" /></label>
@@ -618,8 +653,8 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
         {!draft.items.length && <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>尚未添加产品，点击“填写订单详情”选择客户产品并填写数量与单价。</span>}
       </section>
 
-      <div className="order-form-grid order-form-grid-attachments">
-        <ImagePasteUpload value={draft.paymentProofs} onChange={(proofs) => update('paymentProofs', proofs as PaymentProofDraft[])} />
+      <div className={`order-form-grid order-form-grid-attachments${isOnlineNewOrder ? ' is-single' : ''}`}>
+        {!isOnlineNewOrder && <ImagePasteUpload value={draft.paymentProofs} onChange={(proofs) => update('paymentProofs', proofs as PaymentProofDraft[])} />}
         <section onPaste={onContractPaste} tabIndex={0} className={contractDragging ? 'attachment-drop-section is-drop-target' : 'attachment-drop-section'} style={{ display: 'grid', gap: 6, padding: 8, border: '1px solid var(--color-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface-subtle)' }} {...contractDropHandlers}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><label style={{ color: 'var(--color-text-secondary)', fontSize: 12, fontWeight: 600 }}>订单附件</label><label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', padding: '6px 9px', color: 'var(--color-accent)', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }} onClick={openContractPicker}><Plus size={14} />选择附件<input ref={contractInputRef} type="file" multiple accept={contractAccept} aria-label="选择订单附件" onChange={(event) => { addContractFiles(Array.from(event.target.files ?? [])); event.target.value = ''; }} style={{ display: 'none' }} /></label></div>
           <div style={{ display: 'grid', gap: 5 }}>{(draft.contracts ?? []).map((contract) => <div key={contract.id} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '6px 8px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface)' }}>{isImageContract(contract) && contract.url ? <img src={contract.url} alt={contract.name} style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 'var(--radius-ui)' }} /> : <FileText size={22} color="var(--color-text-secondary)" />}<div style={{ minWidth: 0, flex: 1 }}><div title={contract.name} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-text)', fontSize: 12 }}>{contract.name}</div><span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>{formatFileSize(contract.size)}{contract.file ? ' · 待上传' : contract.createdAt ? ` · ${contract.createdAt.replace('T', ' ').slice(0, 16)}` : ''}</span></div><button type="button" title="移除附件" onClick={() => removeContract(contract)} style={{ display: 'inline-flex', border: 0, background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer' }}><Trash2 size={14} /></button></div>)}{customerProductAttachments.map((attachment) => <div key={`product-${attachment.id}`} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '6px 8px', border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-accent-soft)' }}><FileText size={18} color="var(--color-accent)" /><div style={{ minWidth: 0, flex: 1 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-text)', fontSize: 12 }}>{attachment.originalName}</div><span style={{ color: 'var(--color-accent)', fontSize: 11 }}>{customerAttachmentLabel(attachment.category)} · 保存订单后归档</span></div>{attachment.url && <a href={attachment.url} target="_blank" rel="noreferrer" title="打开客户产品附件" style={{ color: 'var(--color-accent)' }}><ExternalLink size={14} /></a>}<a href={attachment.url} download={attachment.originalName} title="下载客户产品附件" style={{ color: 'var(--color-text-secondary)' }}><Download size={14} /></a></div>)}{!(draft.contracts ?? []).length && !customerProductAttachments.length && <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>暂无订单附件；客户产品附件会在保存订单时归档到订单附件。也可直接 Ctrl+V 粘贴或把文件拖进来。</span>}</div>
@@ -627,7 +662,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       </div>
       <label style={labelStyle}>订单备注<textarea rows={2} style={{ ...controlStyle, resize: 'vertical' }} value={draft.remark} onChange={(event) => update('remark', event.target.value)} placeholder="付款阶段、特殊要求等" /></label>
       {draft.id && draft.status !== 'draft' && <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11, lineHeight: 1.5 }}>修改产品明细、数量、装箱数、箱唛备注或详情说明会按新明细重排箱唛；只改附件、金额不影响现有箱唛。</p>}
-      <div className="order-form-actions">{onSaveDraft && <button type="button" className="button button-secondary" onClick={submitDraft} title="保存为草稿，信息可暂不完整，稍后继续编辑">存草稿</button>}<button type="button" className="button button-secondary" onClick={onCancel}>取消</button><button type="button" className="button button-primary" onClick={(draft.paymentPolicy ?? 'before_ship') === 'prepay' && onSaveDraft ? submitDraft : submit}>{(draft.paymentPolicy ?? 'before_ship') === 'prepay' ? '存草稿（先款后货）' : submitLabel}</button></div>
+      <div className="order-form-actions">{onSaveDraft && <button type="button" className="button button-secondary" onClick={submitDraft} title="保存为草稿，信息可暂不完整，稍后继续编辑">存草稿</button>}<button type="button" className="button button-secondary" onClick={onCancel}>取消</button><button type="button" className="button button-primary" onClick={!isOnlineNewOrder && (draft.paymentPolicy ?? 'before_ship') === 'prepay' && onSaveDraft ? submitDraft : submit}>{!isOnlineNewOrder && (draft.paymentPolicy ?? 'before_ship') === 'prepay' ? '存草稿（先款后货）' : submitLabel}</button></div>
       <CustomerProductEditorModal open={newProductOpen} product={null} layer={40} onClose={() => setNewProductOpen(false)} onSave={saveNewProduct} />
       <Modal open={detailOpen} title="填写订单详情" onClose={() => setDetailOpen(false)} width={980}>
         <div style={{ display: 'grid', gap: 12 }}>

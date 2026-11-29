@@ -13,7 +13,7 @@ test.beforeEach(async ({ context }) => {
 });
 
 test.describe('订单对公/对私结算与开票状态', () => {
-  test('新建订单默认对私，对私订单在订单页与财务模块显示无需开票', async ({ page }) => {
+  test('新建线下订单默认对私，对私订单在订单页与财务模块显示无需开票', async ({ page }) => {
     const stamp = Date.now();
     const name = `E2E结算客户${stamp}`;
 
@@ -48,9 +48,12 @@ test.describe('订单对公/对私结算与开票状态', () => {
     const personalOrder = await createOrder('personal');
     const corporateOrder = await createOrder('corporate');
 
-    // 订单表单：新建订单默认对私（历史订单仍按各自已存的值显示）
+    // 线上新订单不再显示结算方式；线下新订单仍保留对公/对私选择。
     await page.goto('/');
     await page.getByRole('button', { name: '订单', exact: true }).click();
+    const offlineTab = page.getByRole('tab', { name: /线下订单/ });
+    await offlineTab.click();
+    await expect(offlineTab).toHaveAttribute('aria-selected', 'true');
     await page.getByRole('button', { name: '新建订单' }).click();
     const formDialog = page.getByRole('dialog', { name: '新建订单' });
     const settlement = formDialog.getByRole('combobox', { name: '结算方式' });
@@ -63,6 +66,8 @@ test.describe('订单对公/对私结算与开票状态', () => {
     await settlement.selectOption('personal');
     await expect(companySelect).toHaveCount(0);
     await formDialog.getByRole('button', { name: '取消' }).click();
+    // 上面用 API 造的两笔订单默认是线上渠道，切回线上页签再检查列表。
+    await page.getByRole('tab', { name: /线上订单/ }).click();
 
     // 订单页列表：开票状态与结算方式都不再展示（收进详情与财务模块），列表保持紧凑
     const personalRow = page.locator('tbody tr', { hasText: personalOrder.orderNo });

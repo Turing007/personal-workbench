@@ -562,7 +562,10 @@ export function draftToInput(draft: OrderDraft) {
     depositPercent: Math.max(0, Math.min(100, Math.trunc(draft.depositPercent ?? 0))),
     creditDays: Math.max(0, Math.trunc(draft.creditDays ?? 0)),
     items: draft.items.map((item) => ({ customerProductId: item.customerProductId ?? null, productId: item.productId ? Number(item.productId) : null, name: item.name.trim(), sku: item.sku.trim(), specification: item.specification.trim(), packCount: Math.max(1, Math.trunc(item.packSize)), quantity: Math.max(1, Math.trunc(item.quantity)), unitPriceCents: Math.max(0, Math.trunc(item.unitPriceCents ?? 0)), freightPerBoxCents: Math.max(0, Math.trunc(item.freightPerBoxCents ?? 0)), machineCostCents: item.machineCostCents ?? null, batteryCostCents: item.batteryCostCents ?? null, chargerCostCents: item.chargerCostCents ?? null, packagingCostCents: item.packagingCostCents ?? null, accessoryCostCents: item.accessoryCostCents ?? null, otherCostCents: item.otherCostCents ?? null, costConfirmed: Boolean(item.costConfirmed), packaging: item.packaging?.length ? item.packaging.map((pack) => ({ name: pack.name, innerSize: pack.innerSize, innerWeight: Number(pack.innerWeight) || 0, outerSize: pack.outerSize, outerWeight: Number(pack.outerWeight) || 0, packCount: Math.max(1, Math.trunc(pack.packSize)) })) : [{ name: '', packCount: Math.max(1, Math.trunc(item.packSize)) }], remark: item.remark, labelRequirement: (item.labelRequirement ?? '').trim() }))
-    , orderAttachments: draft.items.flatMap((item) => (item.customerProductAttachments ?? []).map((attachment) => ({ category: attachment.category, sourceCustomerProductId: item.customerProductId ?? null, relativePath: attachment.relativePath, originalName: attachment.originalName, mimeType: attachment.mimeType, size: attachment.size })))
+    , orderAttachments: draft.items.flatMap((item) => (item.customerProductAttachments ?? []).map((attachment) => ({ category: attachment.category, sourceCustomerProductId: item.customerProductId ?? null, relativePath: attachment.relativePath, originalName: attachment.originalName, mimeType: attachment.mimeType, size: attachment.size }))),
+    ...(!draft.id && (draft.channel ?? 'offline') === 'online' && draft.initialReceivedCents && draft.initialReceivedCents > 0
+      ? { receipts: [{ receivedAt: draft.orderedAt.slice(0, 10), amountCents: draft.initialReceivedCents, paymentMethod: '线上收款', note: '' }] }
+      : {}),
   };
 }
 
@@ -1451,6 +1454,10 @@ export function listFinanceOrders(params: FinanceListParams = {}) {
 
 export function getOrderFinance(orderId: number | string) {
   return request<ApiFinanceDetail>(`/api/finance/orders/${orderId}`);
+}
+
+export function addFinanceOnlineReceipt(orderId: number | string, input: { receivedAt: string; amountCents: number }) {
+  return request<ApiFinanceDetail>(`/api/finance/orders/${orderId}/receipts`, { method: 'POST', body: JSON.stringify(input) });
 }
 
 export function listFinanceRefunds(orderId: number | string) {

@@ -5683,6 +5683,7 @@ select {
 .finance-section-heading span { color: var(--color-text-muted); font-size: var(--text-2xs); }
 .finance-section-count { white-space: nowrap; }
 .finance-proof-upload, .finance-invoice-form { display: grid; grid-template-columns: minmax(150px, 1fr) 128px 120px 130px minmax(150px, 1fr) auto; gap: 7px; align-items: center; padding: 10px; border-radius: var(--radius-control); background: var(--color-surface-subtle); }
+.finance-proof-upload.finance-online-receipt { grid-template-columns: 160px minmax(160px, 1fr) auto; }
 .finance-proof-upload input, .finance-proof-upload select, .finance-invoice-form input { min-width: 0; width: 100%; height: var(--control-height-md); padding: 0 9px; border: 1px solid var(--color-border-control); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: var(--text-xs); }
 .finance-file-picker { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: var(--control-height-md); padding: 0 10px; border: 1px dashed var(--color-accent-border); border-radius: var(--radius-control); color: var(--color-accent); background: var(--color-accent-soft); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); }
 .finance-file-picker input { display: none; }
@@ -5728,6 +5729,8 @@ select {
   /* 统计卡不再按断点改列数：固定 6 列 + 跨列分组，始终是「金额卡一行 + 计数卡一行」 */
   .finance-proof-upload, .finance-invoice-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .finance-proof-upload .button, .finance-invoice-form .button { width: 100%; }
+  .finance-proof-upload.finance-online-receipt { grid-template-columns: 1fr; }
+  .finance-proof-upload.finance-online-receipt .button { width: 100%; }
   .finance-proof-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
@@ -5878,6 +5881,7 @@ select {
 .order-form-grid-main { grid-template-columns: minmax(240px, 1.4fr) minmax(150px, .9fr) minmax(130px, .7fr) minmax(140px, .8fr); }
 .order-form-grid-recipient { grid-template-columns: minmax(150px, .8fr) minmax(280px, 2fr) minmax(150px, .8fr); }
 .order-form-grid-attachments { grid-template-columns: minmax(240px, 1fr) minmax(320px, 1.25fr); align-items: start; }
+.order-form-grid-attachments.is-single { grid-template-columns: minmax(0, 1fr); }
 
 .order-items-head {
   position: sticky;

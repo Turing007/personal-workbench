@@ -220,6 +220,19 @@ export async function registerFinanceRoutes(app: FastifyInstance, options: Finan
     });
   }, reply));
 
+  app.post('/api/finance/orders/:orderId/receipts', async (request: FastifyRequest<{ Params: OrderParams }>, reply) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const detail = service.addOnlineReceipt(parseId(request.params.orderId, 'orderId'), {
+      receivedAt: body.receivedAt,
+      amountCents: body.amountCents,
+    });
+    return sendSuccess(reply, {
+      ...detail,
+      proofs: detail.proofs.map(mapProof),
+      invoices: detail.invoices.map(mapInvoice),
+    }, 201);
+  }, reply));
+
   app.get('/api/finance/proofs', async (request, reply) => safeRoute(() => {
     const query = request.query as Record<string, string | undefined>;
     return sendSuccess(reply, {

@@ -253,6 +253,9 @@ export class OrderService {
     try {
       withCustomerProducts = await this.validateCustomerProductReferences(normalized, true, undefined, { draft: isDraft });
       this.validateInput(withCustomerProducts, { allowEmptyOrderNo: true, draft: isDraft });
+      const receiptsTotal = (withCustomerProducts.receipts ?? []).reduce((sum, receipt) => sum + Math.max(0, Math.trunc(Number(receipt.amountCents) || 0)), 0);
+      const receivableCents = withCustomerProducts.amountCents ?? Math.round((withCustomerProducts.amount ?? 0) * 100);
+      if (receiptsTotal > receivableCents) throw new Error('收款金额不能超过订单应收金额');
       return this.repositories.createOrder(withCustomerProducts);
     } catch (error) {
       if (withCustomerProducts) await this.deleteCopiedRequirementFiles(withCustomerProducts);

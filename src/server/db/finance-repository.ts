@@ -88,7 +88,7 @@ export interface FinanceInvoiceFilePersistenceInput {
 
 export interface FinanceReceiptPersistenceInput {
   orderId: number;
-  paymentProofId: number;
+  paymentProofId: number | null;
   receivedAt: string;
   amountCents: number;
   paymentMethod: string;

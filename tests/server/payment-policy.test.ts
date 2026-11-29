@@ -156,3 +156,40 @@ describe('账期与额度', () => {
     database.close();
   });
 });
+
+describe('线上订单直接收款', () => {
+  it('新建订单可带一笔直接收款并计入已收，超过应收会被拒绝', async () => {
+    const { database, app } = await makeContext();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      payload: {
+        ...orderPayload('SO-ONLINE-PAID-1', 10000),
+        channel: 'online',
+        settlementType: 'personal',
+        paymentPolicy: 'before_ship',
+        receipts: [{ receivedAt: '2026-11-20', amountCents: 5000, paymentMethod: '线上收款' }],
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const orderId = Number(created.json().data.id);
+    const detail = (await app.inject({ method: 'GET', url: `/api/orders/${orderId}/detail` })).json().data;
+    expect(detail.status).toBe('pending_stock');
+    expect(detail.financeSummary).toMatchObject({ receivableCents: 10000, receivedCents: 5000, outstandingCents: 5000, paymentStatus: 'partial' });
+    const receipt = database.prepare('SELECT amount_cents, payment_method, payment_proof_id FROM finance_receipts WHERE order_id = ?').get(orderId);
+    expect(receipt).toEqual({ amount_cents: 5000, payment_method: '线上收款', payment_proof_id: null });
+
+    const over = await app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      payload: {
+        ...orderPayload('SO-ONLINE-PAID-2', 10000),
+        channel: 'online',
+        receipts: [{ receivedAt: '2026-11-20', amountCents: 10001, paymentMethod: '线上收款' }],
+      },
+    });
+    expect(over.statusCode).not.toBe(201);
+    expect(over.body).toContain('收款金额不能超过订单应收金额');
+    database.close();
+  });
+});

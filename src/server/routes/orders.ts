@@ -89,6 +89,24 @@ function optionalCents(value: unknown, field: string, label: string): number | u
   return value;
 }
 
+function parseOrderReceipts(value: unknown): CreateOrderInput['receipts'] {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new ApiError(400, 'VALIDATION_ERROR', '收款记录必须是数组', 'receipts');
+  return value.map((raw, index) => {
+    const item = asRecord(raw);
+    const prefix = `receipts[${index}]`;
+    const amountCents = optionalCents(item.amountCents, `${prefix}.amountCents`, '收款金额');
+    if (!amountCents) throw new ApiError(400, 'VALIDATION_ERROR', '收款金额必须大于 0', 'receipts');
+    return {
+      receivedAt: requiredText(item.receivedAt, `${prefix}.receivedAt`, '收款日期'),
+      amountCents,
+      paymentMethod: optionalText(item.paymentMethod, `${prefix}.paymentMethod`, '收款方式'),
+      payeeName: optionalText(item.payeeName, `${prefix}.payeeName`, '收款人'),
+      note: optionalText(item.note, `${prefix}.note`, '收款备注'),
+    };
+  });
+}
+
 function nullableCents(value: unknown, field: string, label: string): number | null | undefined {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
@@ -200,6 +218,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
     depositPercent: optionalNonNegativeInteger(body.depositPercent ?? body.deposit_percent, 'depositPercent', '定金比例'),
     creditDays: optionalNonNegativeInteger(body.creditDays ?? body.credit_days, 'creditDays', '账期天数'),
     orderAttachments: parseRequirementAttachments(body.orderAttachments, 'orderAttachments'),
+    receipts: parseOrderReceipts(body.receipts),
     items: body.items.map((raw, index) => {
       const item = asRecord(raw);
       const prefix = `items[${index}]`;

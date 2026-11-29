@@ -177,6 +177,38 @@ export class FinanceService {
     };
   }
 
+  /** 线上订单直接录入收款：不走水单审核，金额不得超过当前未收。 */
+  addOnlineReceipt(orderId: number, input: { receivedAt?: unknown; amountCents?: unknown }): FinanceDetail {
+    const order = this.repository.getOrder(orderId);
+    if (!order) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单不存在');
+    if (String(order.channel) !== 'online') throw new FinanceServiceError('VALIDATION_ERROR', '只有线上订单可以直接记录收款');
+    const amountCents = positiveCents(input.amountCents, '收款金额');
+    const finance = this.repository.getOrderFinance(orderId);
+    if (!finance) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单财务数据不存在');
+    const outstandingCents = Math.max(0, Number(finance.outstandingCents ?? 0));
+    if (amountCents > outstandingCents) {
+      throw new FinanceServiceError('RECEIPT_EXCEEDS_ORDER', `收款金额不能超过当前未收 ¥${(outstandingCents / 100).toFixed(2)}`);
+    }
+    const receivedAt = input.receivedAt == null || input.receivedAt === ''
+      ? new Date().toISOString().slice(0, 10)
+      : validDate(input.receivedAt);
+    withTransaction(this.options.database, (database) => {
+      this.repository.insertReceipt(database, {
+        orderId,
+        paymentProofId: null,
+        receivedAt,
+        amountCents,
+        paymentMethod: '线上收款',
+        payeeName: '',
+        note: '',
+        createdAt: now(),
+        updatedAt: now(),
+      });
+      this.repository.recalculateOrderFinance(database, orderId);
+    });
+    return this.get(orderId)!;
+  }
+
   async uploadProof(orderId: number, stream: Readable, originalName: string, mimeType: string, input: FinanceProofInput): Promise<PaymentProofRecord> {
     this.assertOrder(orderId);
     if (!this.fileStore) throw new FinanceServiceError('FILE_STORE_REQUIRED', '附件存储尚未配置');

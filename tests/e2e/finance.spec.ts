@@ -47,7 +47,7 @@ test.describe('财务管理工作台', () => {
     if (await financeButtons.count() > 0) {
       await financeButtons.first().click();
       await expect(page.getByRole('dialog', { name: /财务详情/ })).toBeVisible();
-      await expect(page.getByText('客户水单', { exact: true })).toBeVisible();
+      await expect(page.getByText('线上收款', { exact: true })).toBeVisible();
       await expect(page.getByText('发票跟踪', { exact: true })).toBeVisible();
     }
   });
@@ -131,7 +131,7 @@ test.describe('财务管理工作台', () => {
 
       const dialog = page.getByRole('dialog', { name: new RegExp(`财务与水单.*${order.order_no}`) });
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByText('客户水单', { exact: true })).toBeVisible();
+      await expect(dialog.getByText('线上收款', { exact: true })).toBeVisible();
       await expect(dialog.getByPlaceholder('交易流水号（可选）')).toHaveCount(0);
       await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeVisible();
       // 财务弹窗必须一屏放下：退款行 5 个字段 + 按钮不能把内容撑出横向滚动。
