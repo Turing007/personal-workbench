@@ -88,8 +88,32 @@ test('桌面端：标贴开关/每张数量即时保存，备注文字和图片�
     await attachmentDialog.locator('input[type="file"]').setInputFiles({ name: '说明书.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
     await expect(attachmentDialog.locator('.cpe-attachment-row')).toHaveCount(1);
     await expect(attachmentDialog.locator('.cpe-attachment-row')).toContainText('说明书.txt');
+
+    // 弹窗里点文件名行内改名，扩展名保持不变
+    const modalRename = page.waitForResponse((response) => response.url().includes('/api/attachment-files/customer_product_attachment/') && response.request().method() === 'PATCH');
+    await attachmentDialog.locator('.attachment-name-editor').click();
+    await attachmentDialog.locator('.attachment-name-editor-input').fill('说明书-弹窗');
+    await attachmentDialog.locator('.attachment-name-editor-input').press('Enter');
+    expect((await modalRename).ok()).toBeTruthy();
+    await expect(attachmentDialog.locator('.cpe-attachment-row')).toContainText('说明书-弹窗.txt');
+
     await attachmentDialog.locator(".modal-close").click();
     await expect(row.getByRole('button', { name: `管理附件：${productName}` })).toHaveText('1 个');
+
+    // 编辑客户产品弹窗里的附件列表同样可以改名，并刷新列表让“管理附件”读到新名字
+    await row.getByRole('button', { name: '编辑客户产品' }).click();
+    const editorDialog = page.getByRole('dialog', { name: '编辑客户产品' });
+    const editorRename = page.waitForResponse((response) => response.url().includes('/api/attachment-files/customer_product_attachment/') && response.request().method() === 'PATCH');
+    const listRefresh = page.waitForResponse((response) => response.url().includes(`/api/customers/${customerId}/products`) && response.request().method() === 'GET');
+    await editorDialog.locator('.attachment-name-editor', { hasText: '说明书-弹窗.txt' }).click();
+    await editorDialog.locator('.attachment-name-editor-input').fill('说明书-编辑器');
+    await editorDialog.locator('.attachment-name-editor-input').press('Enter');
+    expect((await editorRename).ok()).toBeTruthy();
+    await expect(editorDialog.locator('.attachment-name-editor', { hasText: '说明书-编辑器.txt' })).toBeVisible();
+    await listRefresh;
+    await editorDialog.getByRole('button', { name: '取消' }).click();
+    await row.getByRole('button', { name: `管理附件：${productName}` }).click();
+    await expect(page.getByRole('dialog', { name: /附件 ·/ }).locator('.cpe-attachment-row')).toContainText('说明书-编辑器.txt');
   } finally {
     await page.request.delete(`/api/customers/${customerId}`);
   }

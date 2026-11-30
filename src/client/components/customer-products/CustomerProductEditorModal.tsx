@@ -11,6 +11,7 @@ import ImagePasteUpload, { type ImageAttachment } from '../ImagePasteUpload';
 import Modal from '../Modal';
 import SystemProductOptionRow from '../SystemProductOptionRow';
 import PackagingTable from '../PackagingTable';
+import AttachmentNameEditor from '../AttachmentNameEditor';
 import { thumbUrl } from '../../image-urls';
 
 export interface CustomerProductEditorModalProps {
@@ -27,6 +28,8 @@ export interface CustomerProductEditorModalProps {
   onBatchSave?: (input: CustomerProductBatchSaveInput, imageFiles: Array<File | undefined>) => Promise<void> | void;
   enableAttachments?: boolean;
   layer?: number;
+  /** 附件行内改名成功后通知父级刷新列表，避免“管理附件”弹窗读到旧名字。 */
+  onAttachmentRenamed?: () => void;
 }
 
 interface BatchRowDraft {
@@ -99,7 +102,7 @@ function imagePathFromUrl(url: string | undefined): string | null {
   return index >= 0 ? decodeURIComponent(url.slice(index + marker.length)) : null;
 }
 
-export default function CustomerProductEditorModal({ open, product, copyMode = false, copyFromImageURL = null, systemProducts = [], onClose, onSave, onBatchSave, enableAttachments = false, layer = 40 }: CustomerProductEditorModalProps) {
+export default function CustomerProductEditorModal({ open, product, copyMode = false, copyFromImageURL = null, systemProducts = [], onClose, onSave, onBatchSave, enableAttachments = false, layer = 40, onAttachmentRenamed }: CustomerProductEditorModalProps) {
   const [systemProductId, setSystemProductId] = useState<number | null>(null);
   const [systemProductQuery, setSystemProductQuery] = useState('');
   const [systemProductPickerOpen, setSystemProductPickerOpen] = useState(false);
@@ -538,7 +541,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
             </div>
           </div>}
         </section>}
-        {enableAttachments && <CustomerProductAttachments value={attachments} onChange={setAttachments} />}
+        {enableAttachments && <CustomerProductAttachments value={attachments} onChange={setAttachments} onRenamed={onAttachmentRenamed} />}
       </>}
       {product?.latestQuoteCents != null && <div style={{ color: 'var(--color-text-secondary)', fontSize: 11 }}>最近报价：¥{(product.latestQuoteCents / 100).toFixed(2)}（只读）</div>}
     </div>
@@ -581,7 +584,7 @@ const attachmentCategoryOptions: Array<{ value: CustomerProductAttachmentCategor
   { value: 'remark', label: '备注图片' },
 ];
 
-function CustomerProductAttachments({ value, onChange }: { value: CustomerProductAttachmentDraft[]; onChange: (next: CustomerProductAttachmentDraft[]) => void }) {
+function CustomerProductAttachments({ value, onChange, onRenamed }: { value: CustomerProductAttachmentDraft[]; onChange: (next: CustomerProductAttachmentDraft[]) => void; onRenamed?: () => void }) {
   const [message, setMessage] = useState('');
   const appendFiles = (files: File[]) => {
     if (!files.length) return;
@@ -615,7 +618,7 @@ function CustomerProductAttachments({ value, onChange }: { value: CustomerProduc
 
   return <section className={dragging ? 'attachment-drop-section is-drop-target' : 'attachment-drop-section'} style={{ display: 'grid', gap: 8 }} onPaste={onPaste} tabIndex={0} {...handlers}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}><span style={{ fontSize: 12, fontWeight: 650, color: 'var(--color-text)' }}>客户产品附件</span><label className="button button-secondary" style={{ minHeight: 28, cursor: 'pointer' }}><FilePlus2 size={14} />添加附件<input type="file" multiple accept={ATTACHMENT_ACCEPT} hidden onChange={addFiles} /></label></div>
-    {value.length ? <div style={{ display: 'grid', gap: 6 }}>{value.map((attachment) => <div key={String(attachment.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '7px 9px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface-subtle)' }}><div style={{ minWidth: 0, flex: 1 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-text)', fontSize: 12 }} title={attachment.name}>{attachment.name}</div><span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>{formatFileSize(attachment.size)}{attachment.createdAt ? ` · ${attachment.createdAt.replace('T', ' ').slice(0, 16)}` : ''}</span></div><select aria-label={`${attachment.name}附件类型`} value={attachment.category} onChange={(event) => onChange(value.map((item) => item.id === attachment.id ? { ...item, category: event.target.value as CustomerProductAttachmentCategory } : item))} style={{ border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', padding: '5px 6px', color: 'var(--color-text-secondary)', fontSize: 11 }}>{attachmentCategoryOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{attachment.url && !attachment.file && <><a href={attachment.url} target="_blank" rel="noreferrer" title="打开附件" style={{ color: 'var(--color-accent)' }}><ExternalLink size={14} /></a><a href={attachment.url} download={attachment.name} title="下载附件" style={{ color: 'var(--color-text-secondary)' }}><Download size={14} /></a></>}{attachment.file && <span title="待保存" style={{ color: 'var(--color-accent)', fontSize: 11 }}>待上传</span>}<button type="button" className="icon-button danger" title="移除附件" onClick={() => onChange(value.filter((item) => item.id !== attachment.id))}><Trash2 size={14} /></button></div>)}</div> : <div style={{ padding: '10px 12px', border: '1px dashed var(--color-border-control)', borderRadius: 'var(--radius-ui)', color: 'var(--color-text-muted)', fontSize: 12 }}>暂无附件，可添加说明书、报价文件、包装资料或其他客户专用文件。</div>}
+    {value.length ? <div style={{ display: 'grid', gap: 6 }}>{value.map((attachment) => <div key={String(attachment.id)} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '7px 9px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface-subtle)' }}><div style={{ minWidth: 0, flex: 1 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-text)', fontSize: 12 }} title={attachment.name}>{!attachment.file && /^\d+$/.test(String(attachment.id)) ? <AttachmentNameEditor scope="customer_product_attachment" fileId={Number(attachment.id)} name={attachment.name} onRenamed={(next) => { onChange(value.map((item) => (item.id === attachment.id ? { ...item, name: next } : item))); onRenamed?.(); }} /> : attachment.name}</div><span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>{formatFileSize(attachment.size)}{attachment.createdAt ? ` · ${attachment.createdAt.replace('T', ' ').slice(0, 16)}` : ''}</span></div><select aria-label={`${attachment.name}附件类型`} value={attachment.category} onChange={(event) => onChange(value.map((item) => item.id === attachment.id ? { ...item, category: event.target.value as CustomerProductAttachmentCategory } : item))} style={{ border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', padding: '5px 6px', color: 'var(--color-text-secondary)', fontSize: 11 }}>{attachmentCategoryOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select>{attachment.url && !attachment.file && <><a href={attachment.url} target="_blank" rel="noreferrer" title="打开附件" style={{ color: 'var(--color-accent)' }}><ExternalLink size={14} /></a><a href={attachment.url} download={attachment.name} title="下载附件" style={{ color: 'var(--color-text-secondary)' }}><Download size={14} /></a></>}{attachment.file && <span title="待保存" style={{ color: 'var(--color-accent)', fontSize: 11 }}>待上传</span>}<button type="button" className="icon-button danger" title="移除附件" onClick={() => onChange(value.filter((item) => item.id !== attachment.id))}><Trash2 size={14} /></button></div>)}</div> : <div style={{ padding: '10px 12px', border: '1px dashed var(--color-border-control)', borderRadius: 'var(--radius-ui)', color: 'var(--color-text-muted)', fontSize: 12 }}>暂无附件，可添加说明书、报价文件、包装资料或其他客户专用文件。</div>}
     {message && <span role="status" aria-live="polite" style={{ color: 'var(--color-warning-text)', fontSize: 11 }}>{message}</span>}
     <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>支持 PDF、Office、图片、压缩包及常见设计源文件，单个附件不超过 20MB；也可直接 Ctrl+V 粘贴或把文件拖进来。</span>
   </section>;
