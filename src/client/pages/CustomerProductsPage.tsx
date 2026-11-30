@@ -432,6 +432,6 @@ export default function CustomerProductsPage({ customers, systemProducts, initia
     <CustomerProductRemarkModal open={Boolean(remarkProduct)} product={remarkProduct} onClose={() => setRemarkProduct(undefined)} onChanged={() => { void refreshProductsSilently(); }} onNotify={onNotify} />
     <CustomerProductAttachmentsModal open={Boolean(attachmentProduct)} product={attachmentProduct} onClose={() => setAttachmentProduct(undefined)} onChanged={() => { void refreshProductsSilently(); }} onNotify={onNotify} />
     <CustomerEditorModal open={customerEditorOpen} customer={editingCustomer} busy={customerBusy} onClose={() => { setCustomerEditorOpen(false); setEditingCustomer(null); }} onSave={saveCustomerProfile} />
-    <CustomerProductEditorModal open={productEditorOpen} product={editingProduct ?? copyDraft} copyMode={Boolean(copyDraft)} copyFromImageURL={copySource?.imageRelativePath ? `/files/${copySource.imageRelativePath}` : null} systemProducts={systemProducts} enableAttachments onClose={closeProductEditor} onSave={saveProduct} onBatchSave={saveProductsBatch} />
+    <CustomerProductEditorModal open={productEditorOpen} product={editingProduct ?? copyDraft} copyMode={Boolean(copyDraft)} copyFromImageURL={copySource?.imageRelativePath ? `/files/${copySource.imageRelativePath}` : null} systemProducts={systemProducts} enableAttachments onClose={closeProductEditor} onSave={saveProduct} onBatchSave={saveProductsBatch} onAttachmentRenamed={() => { void refreshProductsSilently(); }} />
   </div>;
 }
