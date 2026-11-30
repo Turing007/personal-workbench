@@ -48,8 +48,8 @@ export default function ShippingOrderTableRow({ order, selected = false, onToggl
   };
 
   return <tr className="orders-shipping-row">
-    <td className="order-check-cell"><input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={`选择发货中订单${order.orderNo}`} /></td>
-    <td className="strong-cell order-no-cell"><div className="order-no-stack"><span title={order.orderNo}>{order.orderNo}</span><span className="order-no-date">{order.orderedAt.replace('T', ' ')}</span></div></td>
+    <td className="order-check-cell"><input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={`选择发货中订单${order.orderNo}${order.splitChildIndex ? ` 子单 ${order.splitChildIndex}` : ''}`} /></td>
+    <td className="strong-cell order-no-cell"><div className="order-no-stack"><span className="order-no-value">{order.splitChildIndex ? <span className="split-child-badge">子单 {order.splitChildIndex}</span> : null}<span title={order.orderNo}>{order.orderNo}</span></span><span className="order-no-date">{order.orderedAt.replace('T', ' ')}</span></div></td>
     <td className="order-customer-cell"><div className="order-party">
       <strong className="order-party-customer" title={order.customerName || undefined}>{order.customerName || '未填客户'}{order.customerId == null && order.customerName?.trim() && <span className="badge badge-neutral" style={{ marginLeft: 5 }}>临时</span>}</strong>
       {onEditRecipient

@@ -243,7 +243,10 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     service: new StockPreparationService(new StockRepository(options.database), {
       confirmations: new StockConfirmationRepository(options.database),
       advanceOrder: (orderId) => { orderService.transition(orderId, 'stock_reported', 'manual'); },
-      orderNumber: (orderId) => String(options.database.prepare('SELECT order_no FROM orders WHERE id = ?').get(orderId)?.order_no ?? ''),
+      orderNumber: (orderId) => String(options.database.prepare(`
+        SELECT COALESCE((SELECT master.order_no FROM orders master WHERE master.id = o.split_from_order_id), o.order_no) AS order_no
+        FROM orders o WHERE o.id = ?
+      `).get(orderId)?.order_no ?? ''),
     }),
   });
 

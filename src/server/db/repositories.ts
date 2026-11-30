@@ -27,6 +27,19 @@ import {
 
 type SqlValue = string | number | null;
 
+/** 子单对外沿用主单单号；内部 order_no 仍保持唯一，供物流单/审计等底层记录使用。 */
+function orderDisplayNoSql(alias: string): string {
+  return `COALESCE(
+    (SELECT split_master.order_no FROM orders split_master WHERE split_master.id = ${alias}.split_from_order_id),
+    (SELECT finance_master.order_no FROM orders finance_master WHERE finance_master.id = ${alias}.finance_master_order_id),
+    ${alias}.order_no
+  )`;
+}
+
+function splitChildIndexSql(alias: string): string {
+  return `(SELECT COUNT(*) FROM orders split_sibling WHERE split_sibling.split_from_order_id = ${alias}.split_from_order_id AND split_sibling.id <= ${alias}.id)`;
+}
+
 export interface PackagingInput {
   id?: number | string;
   imageIds?: number[];
@@ -1619,19 +1632,21 @@ export class DatabaseRepositories {
     }
     if (query) {
       conditions.push(`(
-        o.order_no LIKE ? OR o.customer_name LIKE ? OR o.recipient_name LIKE ? OR
+        ${orderDisplayNoSql('o')} LIKE ? OR o.order_no LIKE ? OR o.customer_name LIKE ? OR o.recipient_name LIKE ? OR
         o.recipient_info LIKE ? OR o.tracking_no LIKE ? OR EXISTS (
           SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND
             (oi.name LIKE ? OR oi.sku LIKE ? OR oi.specification LIKE ?)
         )
       )`);
-      values.push(...Array(8).fill(`%${query}%`));
+      values.push(...Array(9).fill(`%${query}%`));
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const count = Number(this.database.prepare(`SELECT COUNT(*) AS count FROM orders o ${where}`).get(...values)?.count ?? 0);
     const rows = this.database
       .prepare(
         `SELECT o.*, COALESCE(NULLIF(c.full_name, ''), c.short_name) AS company_name,
+          ${orderDisplayNoSql('o')} AS display_order_no,
+          ${splitChildIndexSql('o')} AS split_child_index,
           (SELECT m.order_no FROM orders m WHERE m.id = o.finance_master_order_id) AS finance_master_order_no,
           (SELECT s.order_no FROM orders s WHERE s.id = o.split_from_order_id) AS split_from_order_no,
           (SELECT m.order_no FROM orders m WHERE m.id = o.merged_into_order_id) AS merged_into_order_no,
@@ -1647,7 +1662,15 @@ export class DatabaseRepositories {
          ORDER BY o.ordered_at DESC, o.id DESC LIMIT ? OFFSET ?`,
       )
       .all(...values, pageSize, (page - 1) * pageSize);
-    return { rows, total: count, page, pageSize };
+    return {
+      rows: (rows as Array<Record<string, unknown>>).map((row) => ({
+        ...row,
+        order_no: String(row.display_order_no ?? row.order_no ?? ''),
+      })),
+      total: count,
+      page,
+      pageSize,
+    };
   }
 
   /** 合并候选：同客户、同渠道、同收件信息，且没有发货/拆合关联的未归档订单。 */
@@ -1692,6 +1715,33 @@ export class DatabaseRepositories {
       WHERE ${conditions.join(' AND ')}
       ORDER BY o.ordered_at DESC, o.id DESC
     `).all(...values) as Array<Record<string, unknown>>;
+  }
+
+  /** 同一主单下的其他可合并子单：合并结果是回到主单，因此只列兄弟子单。 */
+  listSplitSiblingCandidates(orderId: number): Array<Record<string, unknown>> {
+    const source = this.database.prepare(`
+      SELECT split_from_order_id, finance_master_order_id FROM orders WHERE id = ?
+    `).get(orderId) as Record<string, unknown> | undefined;
+    const rootId = source?.split_from_order_id == null ? null : Number(source.split_from_order_id);
+    const financeMasterId = source?.finance_master_order_id == null ? null : Number(source.finance_master_order_id);
+    if (rootId == null || rootId !== financeMasterId) return [];
+    return this.database.prepare(`
+      SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, ${splitChildIndexSql('o')} AS split_child_index,
+        o.ordered_at, o.status, o.channel, o.customer_id, o.customer_name,
+        o.recipient_name, o.recipient_info, o.amount_cents, o.shipping_cents,
+        f.receivable_cents, f.received_cents,
+        (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+        COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_quantity,
+        COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
+      FROM orders o
+      LEFT JOIN order_finance f ON f.order_id = o.id
+      WHERE o.id <> ? AND o.split_from_order_id = ? AND o.finance_master_order_id = ?
+        AND o.status NOT IN ('merged', 'split', 'shipping', 'shipped')
+        AND o.merged_into_order_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)
+        AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.shipped_quantity, 0) > 0)
+      ORDER BY o.id
+    `).all(orderId, rootId, rootId) as Array<Record<string, unknown>>;
   }
 
   /**
@@ -1754,6 +1804,8 @@ export class DatabaseRepositories {
   getOrderDetail(orderId: number) {
     const order = this.database.prepare(`
       SELECT o.*, COALESCE(NULLIF(c.full_name, ''), c.short_name) AS company_name,
+        ${orderDisplayNoSql('o')} AS display_order_no,
+        ${splitChildIndexSql('o')} AS split_child_index,
         (SELECT m.order_no FROM orders m WHERE m.id = o.finance_master_order_id) AS finance_master_order_no,
         (SELECT s.order_no FROM orders s WHERE s.id = o.split_from_order_id) AS split_from_order_no,
         (SELECT m.order_no FROM orders m WHERE m.id = o.merged_into_order_id) AS merged_into_order_no,
@@ -1795,12 +1847,24 @@ export class DatabaseRepositories {
     const contracts = this.listOrderContracts(orderId);
     const orderDetailImages = this.listOrderDetailImages(orderId);
     const splitChildren = this.database.prepare(`
-      SELECT o.id, o.order_no, o.status, o.amount_cents, o.created_at,
+      SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, ${splitChildIndexSql('o')} AS split_child_index,
+        o.status, o.amount_cents, o.created_at,
         (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
         COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_quantity
       FROM orders o WHERE o.split_from_order_id = ? ORDER BY o.id
     `).all(orderId);
-    return { ...order, items, labels, paymentProofs: proofs, contracts, orderDetailImages, splitChildren };
+    const displayOrderNo = String(order.display_order_no ?? order.order_no ?? '');
+    return {
+      ...order,
+      internal_order_no: String(order.order_no ?? ''),
+      order_no: displayOrderNo,
+      items,
+      labels,
+      paymentProofs: proofs,
+      contracts,
+      orderDetailImages,
+      splitChildren,
+    };
   }
 
   getOrderItemImages(orderId: number): Record<number, Array<{ url: string; name: string; mimeType: string }>> {
@@ -1858,9 +1922,9 @@ export class DatabaseRepositories {
   /** 列出某临时客户名称下尚未挂接正式客户的订单（含草稿，不分创建人），供转正预览与挂接。 */
   listTemporaryOrdersByName(name: string): Array<{ id: number; orderNo: string; customerName: string; status: string }> {
     const rows = this.database.prepare(`
-      SELECT id, order_no, customer_name, status FROM orders
-      WHERE customer_id IS NULL AND lower(trim(customer_name)) = lower(trim(?))
-      ORDER BY ordered_at DESC, id DESC
+      SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, o.customer_name, o.status FROM orders o
+      WHERE o.customer_id IS NULL AND lower(trim(o.customer_name)) = lower(trim(?))
+      ORDER BY o.ordered_at DESC, o.id DESC
     `).all(name) as Array<Record<string, unknown>>;
     return rows.map((row) => ({
       id: Number(row.id),
@@ -2113,7 +2177,7 @@ export class DatabaseRepositories {
     const orders = this.database
       .prepare(
         `SELECT sbo.id AS batch_order_id, sbo.order_id, sbo.tracking_no, sbo.sort_order,
-            o.order_no, o.status, o.recipient_info,
+            ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info,
             COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
          FROM shipment_batch_orders sbo JOIN orders o ON o.id = sbo.order_id
          WHERE sbo.batch_id = ? ORDER BY sbo.sort_order, sbo.id`,
@@ -2331,7 +2395,7 @@ export class DatabaseRepositories {
       if (!batch) throw new Error('发货批次不存在');
       const orders = database
         .prepare(
-          `SELECT sbo.*, o.id, o.order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
+          `SELECT sbo.*, o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
             f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents,
             COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
            FROM shipment_batch_orders sbo JOIN orders o ON o.id = sbo.order_id
@@ -2367,7 +2431,7 @@ export class DatabaseRepositories {
           .run(`BATCH-${timestamp.replace(/[-:TZ.]/g, '').slice(0, 14)}-${randomUUID().slice(0, 8)}`, timestamp),
       );
       const selectOrder = database.prepare(
-        `SELECT o.id, o.order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
+        `SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
           f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents,
           COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
          FROM orders o LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id) WHERE o.id = ?`,
@@ -2437,7 +2501,7 @@ export class DatabaseRepositories {
   listOrderShipments(orderId: number): ShipmentRecord[] {
     const rows = this.database
       .prepare(`
-        SELECT s.*, o.order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
+        SELECT s.*, ${orderDisplayNoSql('o')} AS order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
           sb.batch_no,
           COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
         FROM shipments s
@@ -2454,7 +2518,7 @@ export class DatabaseRepositories {
   getShipment(shipmentId: number): ShipmentRecord | undefined {
     const row = this.database
       .prepare(`
-        SELECT s.*, o.order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
+        SELECT s.*, ${orderDisplayNoSql('o')} AS order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
           sb.batch_no,
           COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
         FROM shipments s
@@ -2470,7 +2534,7 @@ export class DatabaseRepositories {
   listBatchShipments(batchId: number): ShipmentRecord[] {
     const rows = this.database
       .prepare(`
-        SELECT s.*, o.order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
+        SELECT s.*, ${orderDisplayNoSql('o')} AS order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
           sb.batch_no,
           COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
         FROM shipments s
@@ -2491,7 +2555,7 @@ export class DatabaseRepositories {
     options: { trackingNo: string; shippedAt: string },
   ): ShipmentRecord | undefined {
     const order = this.database.prepare(`
-      SELECT o.order_no, o.status, o.customer_name, o.recipient_name, o.recipient_info,
+      SELECT ${orderDisplayNoSql('o')} AS order_no, o.status, o.customer_name, o.recipient_name, o.recipient_info,
         COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
       FROM orders o LEFT JOIN companies c ON c.id = o.company_id WHERE o.id = ?
     `).get(orderId) as Record<string, unknown> | undefined;
@@ -2557,7 +2621,8 @@ export class DatabaseRepositories {
         database.prepare("INSERT INTO shipment_batches (batch_no, status, created_at) VALUES (?, 'draft', ?)").run(batchNo, timestamp),
       );
       const selectOrder = database.prepare(`
-        SELECT o.id, o.order_no, o.status, o.customer_name, o.recipient_name, o.recipient_info, o.amount_cents,
+        SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, ${splitChildIndexSql('o')} AS split_child_index,
+          o.status, o.customer_name, o.recipient_name, o.recipient_info, o.amount_cents,
           o.payment_policy, o.customer_id,
           f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents
         FROM orders o LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id) WHERE o.id = ?
@@ -2616,7 +2681,7 @@ export class DatabaseRepositories {
           totalBoxes,
           String(order.recipient_info ?? ''),
           batchId,
-          `${String(order.order_no ?? entry.orderId)}-FH${previousShipments + 1}`,
+          `${String(order.order_no ?? entry.orderId)}${Number(order.split_child_index ?? 0) > 0 ? `-子单${order.split_child_index}` : ''}-FH${previousShipments + 1}`,
           String(order.customer_name ?? ''),
           String(order.recipient_name ?? ''),
         ));

@@ -13,6 +13,7 @@ import { CustomerProductRepository } from '../../src/server/db/customer-product-
 import { registerOrderRoutes } from '../../src/server/routes/orders';
 import { registerFinanceRoutes } from '../../src/server/routes/finance';
 import { FinanceService } from '../../src/server/services/finance-service';
+import { LabelService } from '../../src/server/services/label-service';
 import { FileStore } from '../../src/server/files/file-store';
 
 const directories: string[] = [];
@@ -40,7 +41,7 @@ async function makeContext() {
   });
   await registerFinanceRoutes(app, { service: new FinanceService({ database, fileStore }), fileStore });
   apps.push(app);
-  return { database, repositories, app, fileStore };
+  return { database, repositories, app, fileStore, labelService: new LabelService({ repositories }) };
 }
 
 function insertCustomer(database: ReturnType<typeof openDatabase>, name: string): number {
@@ -124,8 +125,8 @@ function insertStickerTransaction(
 }
 
 describe('订单拆分', () => {
-  it('一次拆成两张子单，主单不再保留产品但保留原应收，子单财务读主单', async () => {
-    const { app, database } = await makeContext();
+  it('一次拆成两张子单，主单不再保留产品但保留原应收，子单沿用主单单号', async () => {
+    const { app, database, labelService } = await makeContext();
     const created = await createOrder(app, {
       shippingCents: 1500,
       items: [
@@ -164,6 +165,10 @@ describe('订单拆分', () => {
     }
     expect(data.splitOrders[0].items.map((item: Record<string, unknown>) => [item.sku, item.quantity])).toEqual([['A-001', 4]]);
     expect(data.splitOrders[1].items.map((item: Record<string, unknown>) => [item.sku, item.quantity])).toEqual([['A-001', 6], ['B-001', 5]]);
+    // 子单对外沿用主单单号，内部仍保留唯一 order_no；序号用于区分。
+    expect(data.splitOrders.map((order: Record<string, unknown>) => order.order_no)).toEqual([created.order_no, created.order_no]);
+    expect(data.splitOrders.map((order: Record<string, unknown>) => order.split_child_index)).toEqual([1, 2]);
+    expect(data.splitOrders.map((order: Record<string, unknown>) => order.internal_order_no)).not.toContain(created.order_no);
 
     // 主单财务保留原应收/已收；子单 order_finance 清零。
     expect(database.prepare('SELECT receivable_cents, received_cents FROM order_finance WHERE order_id = ?').get(orderId))
@@ -176,6 +181,12 @@ describe('订单拆分', () => {
     const childId = data.splitOrderIds[0];
     const splitDetail = await app.inject({ method: 'GET', url: `/api/orders/${childId}/detail` });
     expect(splitDetail.json().data.financeSummary).toMatchObject({ orderId, receivableCents: 21500, receivedCents: 5000 });
+    expect(splitDetail.json().data).toMatchObject({ order_no: created.order_no, split_child_index: 1 });
+    expect(splitDetail.json().data.internal_order_no).not.toBe(created.order_no);
+    const childLabels = labelService.getOrderLabels(childId);
+    expect(childLabels?.[0]?.orderNo).toBe(created.order_no);
+    const searched = await app.inject({ method: 'GET', url: `/api/orders?channel=online&q=${encodeURIComponent(created.order_no)}&pageSize=50` });
+    expect(searched.json().data.rows.map((row: Record<string, unknown>) => row.id)).toEqual(expect.arrayContaining(data.splitOrderIds));
 
     const splitFinance = await app.inject({ method: 'GET', url: `/api/finance/orders/${childId}` });
     expect(splitFinance.statusCode).toBe(200);
@@ -184,6 +195,8 @@ describe('订单拆分', () => {
 
     const masterDetail = await app.inject({ method: 'GET', url: `/api/orders/${orderId}/detail` });
     expect(masterDetail.json().data.splitChildren.map((child: Record<string, unknown>) => child.id)).toEqual(data.splitOrderIds);
+    expect(masterDetail.json().data.splitChildren.map((child: Record<string, unknown>) => [child.order_no, child.split_child_index]))
+      .toEqual([[created.order_no, 1], [created.order_no, 2]]);
     database.close();
   });
 
@@ -223,6 +236,69 @@ describe('订单拆分', () => {
     });
     expect(splitAgain.statusCode).toBe(400);
     expect(splitAgain.json().error.message).toContain('子单');
+    database.close();
+  });
+
+  it('同一主单下的子单可以合并回主单，财务仍挂在原主单', async () => {
+    const { app, database } = await makeContext();
+    const created = await createOrder(app, {
+      shippingCents: 1500,
+      items: [
+        { name: '产品A', sku: 'MA-001', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 10, unitPriceCents: 1000 },
+        { name: '产品B', sku: 'MB-001', specification: '大号', packagingName: '纸箱', packCount: 5, quantity: 5, unitPriceCents: 2000 },
+      ],
+    });
+    markPaid(database, created.id, 5000);
+    const itemA = created.items.find((item) => item.sku === 'MA-001')!;
+    const itemB = created.items.find((item) => item.sku === 'MB-001')!;
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${created.id}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: itemA.id, quantity: 4 }] },
+        { items: [{ orderItemId: itemA.id, quantity: 6 }, { orderItemId: itemB.id, quantity: 5 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+    const [firstChildId, secondChildId] = split.json().data.splitOrderIds as number[];
+
+    const candidates = await app.inject({ method: 'GET', url: `/api/orders/${firstChildId}/merge-candidates` });
+    expect(candidates.statusCode).toBe(200);
+    expect(candidates.json().data).toMatchObject({ canMerge: true });
+    expect(candidates.json().data.candidates.map((row: Record<string, unknown>) => row.id)).toEqual([secondChildId]);
+    expect(candidates.json().data.candidates[0]).toMatchObject({ order_no: created.order_no, split_child_index: 2 });
+
+    const merged = await app.inject({
+      method: 'POST',
+      url: '/api/orders/merge',
+      payload: { orderIds: [firstChildId, secondChildId], masterOrderId: created.id },
+    });
+    expect(merged.statusCode).toBe(200);
+    const master = merged.json().data;
+    expect(master).toMatchObject({
+      id: created.id,
+      order_no: created.order_no,
+      status: 'pending_stock',
+      amount_cents: created.amount_cents,
+      split_child_count: 0,
+    });
+    expect(master.items.map((item: Record<string, unknown>) => [item.sku, item.quantity])).toEqual([['MA-001', 4], ['MA-001', 6], ['MB-001', 5]]);
+    expect(database.prepare('SELECT receivable_cents, received_cents FROM order_finance WHERE order_id = ?').get(created.id))
+      .toMatchObject({ receivable_cents: 21500, received_cents: 5000 });
+
+    for (const childId of [firstChildId, secondChildId]) {
+      expect(database.prepare('SELECT status, merged_into_order_id, finance_master_order_id, split_from_order_id FROM orders WHERE id = ?').get(childId))
+        .toMatchObject({
+          status: 'merged',
+          merged_into_order_id: created.id,
+          finance_master_order_id: created.id,
+          split_from_order_id: null,
+        });
+      expect(database.prepare('SELECT receivable_cents, received_cents FROM order_finance WHERE order_id = ?').get(childId))
+        .toMatchObject({ receivable_cents: 0, received_cents: 0 });
+      const detail = await app.inject({ method: 'GET', url: `/api/orders/${childId}/detail` });
+      expect(detail.json().data.order_no).toBe(created.order_no);
+    }
     database.close();
   });
 
@@ -455,7 +531,7 @@ describe('拆合归档保护', () => {
     const masterCandidates = await app.inject({ method: 'GET', url: `/api/orders/${created.id}/merge-candidates` });
     expect(masterCandidates.json().data).toMatchObject({ canMerge: false });
     const childCandidates = await app.inject({ method: 'GET', url: `/api/orders/${splitOrderId}/merge-candidates` });
-    expect(childCandidates.json().data).toMatchObject({ canMerge: false });
+    expect(childCandidates.json().data).toMatchObject({ canMerge: true });
     const mergeChild = await app.inject({
       method: 'POST',
       url: '/api/orders/merge',

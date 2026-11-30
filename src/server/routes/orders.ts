@@ -206,12 +206,10 @@ function parseSplitGroups(value: unknown): SplitOrderGroupInput[] {
 }
 
 function parseMergeOrderIds(value: unknown): number[] {
-  if (!Array.isArray(value) || value.length < 2) {
-    throw new ApiError(400, 'VALIDATION_ERROR', '合并至少需要选择两张订单', 'orderIds');
+  if (!Array.isArray(value) || value.length < 1) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '至少选择一张订单', 'orderIds');
   }
-  const ids = value.map((id, index) => positiveInteger(id, `orderIds[${index}]`, '订单 ID'));
-  if (new Set(ids).size < 2) throw new ApiError(400, 'VALIDATION_ERROR', '合并至少需要选择两张不同的订单', 'orderIds');
-  return ids;
+  return value.map((id, index) => positiveInteger(id, `orderIds[${index}]`, '订单 ID'));
 }
 
 function queryPositiveInteger(value: string | undefined, field: string, label: string): number | undefined {

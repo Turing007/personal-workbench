@@ -162,6 +162,11 @@ function isSplitChildOrder(order: OrderDraft): boolean {
   return order.splitFromOrderId != null;
 }
 
+/** 子单沿用主单单号，无障碍名称和确认文案用“子单 N”补充区分。 */
+function orderRef(order: OrderDraft): string {
+  return `${order.orderNo}${order.splitChildIndex ? ` 子单 ${order.splitChildIndex}` : ''}`;
+}
+
 const paymentBadgeClass: Record<FinancePaymentStatus, string> = {
   unpaid: 'badge badge-neutral',
   partial: 'badge badge-warning',
@@ -379,8 +384,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     if (!splitTarget?.id) return false;
     try {
       const result = await splitOrder(splitTarget.id, groups);
-      const orderNos = result.splitOrders.map((child) => child.order_no).join('、');
-      onNotify?.(`已把 ${splitTarget.orderNo} 拆成 ${groups.length} 张子单：${orderNos}；子单已回到待备货`, 'success');
+      onNotify?.(`已把 ${splitTarget.orderNo} 拆成 ${groups.length} 张子单，均沿用主单单号；子单已回到待备货`, 'success');
       setDetailOrder(undefined);
       setSplitTarget(undefined);
       setMergeTarget(undefined);
@@ -393,9 +397,18 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   };
 
   const confirmMerge = async (orderIds: number[], masterOrderId: number) => {
+    const findOrder = (id: number) => orders.find((item) => Number(item.id) === id)
+      ?? bulkMergeOrders?.find((item) => Number(item.id) === id)
+      ?? (Number(mergeTarget?.id) === id ? mergeTarget : undefined);
+    const mergeChildrenToMaster = orderIds.every((id) => {
+      const found = findOrder(id);
+      return found?.splitFromOrderId != null && Number(found.financeMasterOrderId) === masterOrderId;
+    });
     try {
       const order = await mergeOrders(orderIds, masterOrderId);
-      onNotify?.(`已合并 ${orderIds.length} 张订单，财务汇总到主单 ${String(order.order_no ?? '')}`, 'success');
+      onNotify?.(mergeChildrenToMaster
+        ? `已把 ${orderIds.length} 张子单合并回主单 ${String(order.order_no ?? '')}，主单已回到待备货`
+        : `已合并 ${orderIds.length} 张订单，财务汇总到主单 ${String(order.order_no ?? '')}`, 'success');
       setDetailOrder(undefined);
       setSplitTarget(undefined);
       setMergeTarget(undefined);
@@ -412,6 +425,24 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const openBulkMerge = () => {
     if (selectedOrders.length < 2) {
       onNotify?.('至少选择两张订单才能合并', 'info');
+      return;
+    }
+    const childSelections = selectedOrders.filter((order) => isSplitChildOrder(order));
+    if (childSelections.length > 0) {
+      if (childSelections.length !== selectedOrders.length) {
+        onNotify?.('拆分子单只能和同一主单下的其他子单合并', 'error');
+        return;
+      }
+      const roots = new Set(selectedOrders.map((order) => order.financeMasterOrderId == null ? null : Number(order.financeMasterOrderId)));
+      if (roots.size !== 1 || roots.has(null)) {
+        onNotify?.('只能合并同一主单下的子单', 'error');
+        return;
+      }
+      if (selectedOrders.some((order) => order.status === 'shipping' || order.status === 'shipped')) {
+        onNotify?.('发货中或已发货的子单不能合并', 'error');
+        return;
+      }
+      setBulkMergeOrders(selectedOrders);
       return;
     }
     const first = selectedOrders[0];
@@ -845,25 +876,26 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
               costConfirmed: order.costConfirmed,
             });
             return <tr key={id} className={`${depth > 0 ? 'is-split-child' : ''}${childCount > 0 ? ' is-split-master' : ''}`}>
-                <td className="order-check-cell"><input type="checkbox" disabled={!isUnshippedOrder(order) || isDraftOrder(order)} checked={isUnshippedOrder(order) && !isDraftOrder(order) && selectedIds.includes(id)} onChange={() => setSelectedIds((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])} aria-label={`选择订单${order.orderNo}`} /></td>
+                <td className="order-check-cell">{canExpand
+                  ? <button type="button" className="split-expand-button" aria-label={expanded ? `收起 ${order.orderNo} 的子单` : `展开 ${order.orderNo} 的子单`} title={expanded ? '收起子单' : '展开子单'} onClick={() => toggleSplitMaster(Number(order.id))}>{expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
+                  : <input type="checkbox" disabled={!isUnshippedOrder(order) || isDraftOrder(order)} checked={isUnshippedOrder(order) && !isDraftOrder(order) && selectedIds.includes(id)} onChange={() => setSelectedIds((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])} aria-label={`选择订单${orderRef(order)}`} />}</td>
                 <td className="strong-cell order-no-cell"><div className="order-no-stack">
                   <span className="order-no-value">
-                    {canExpand && <button type="button" className="split-expand-button" aria-label={expanded ? `收起 ${order.orderNo} 的子单` : `展开 ${order.orderNo} 的子单`} title={expanded ? '收起子单' : '展开子单'} onClick={() => toggleSplitMaster(Number(order.id))}>{expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>}
-                    {splitChild && <span className="split-child-badge">子单</span>}
+                    {splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}
                     <span title={order.orderNo}>{order.orderNo}</span>
                   </span>
-                  <span className="order-no-date" title={splitChild && order.splitFromOrderNo ? `${order.orderedAt} · 主单 ${order.splitFromOrderNo}` : undefined}>{splitChild && order.splitFromOrderNo ? `主单 ${order.splitFromOrderNo}` : `${order.orderedAt.replace('T', ' ')}${childCount > 0 ? ` · ${childCount} 张子单` : ''}`}</span>
+                  <span className="order-no-date" title={order.orderedAt ? `下单时间：${order.orderedAt}` : undefined}>{order.orderedAt.replace('T', ' ')}{childCount > 0 ? ` · ${childCount} 张子单` : ''}</span>
                 </div></td>
                 <td className="order-customer-cell"><div className="order-party"><strong className="order-party-customer" title={order.customerName || undefined}>{order.customerName || '未填客户'}{order.customerId == null && order.customerName?.trim() && <span className="badge badge-neutral" style={{ marginLeft: 5 }}>临时</span>}</strong>{order.status === 'shipped' || archived ? <span className="order-party-recipient" title={order.recipientName || undefined}>收件人：{order.recipientName || '—'}</span> : <button type="button" className="order-party-recipient order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>收件人：{order.recipientName || '未填'}</button>}</div></td>
                 <td className="order-product-cell">{order.items.length > 0 ? <OrderProductQuickList order={order} onOpen={() => setProductsOrder(order)} /> : splitChildCount > 0 ? <span className="order-split-products-note">产品已拆分到 {splitChildCount} 张子单</span> : null}</td>
-                <td className="order-box-cell">{archived ? <span title="已归档订单的箱唛不再参与打印">{boxCount}</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${order.orderNo}箱唛`} onClick={() => openLabels(order)}>{boxCount}</button>}</td>
+                <td className="order-box-cell">{archived ? <span title="已归档订单的箱唛不再参与打印">{boxCount}</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount}</button>}</td>
                 {showAttachmentColumn && <td className="order-attachment-cell">{((order.contracts?.length ?? 0) > 0 || (order.stickerAttachments?.length ?? 0) > 0) && <OrderAttachmentLinks order={order} />}</td>}
-                <td className="order-remark-cell">{archived ? <span className="order-remark-full" title={order.remark?.trim() || undefined}>{order.remark?.trim() || '—'}</span> : <button type="button" className={`order-remark-full order-remark-edit${order.remark?.trim() ? '' : ' is-empty'}`} title={order.remark?.trim() ? order.remark : '点击添加备注'} aria-label={`编辑订单${order.orderNo}备注`} onClick={() => openRemarkModal(order)}>{order.remark?.trim() || '点击添加'}</button>}</td>
-                <td className="amount order-amount-cell"><button type="button" className="order-amount-link" title={financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${order.orderNo}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>{financeOnMaster
+                <td className="order-remark-cell">{archived ? <span className="order-remark-full" title={order.remark?.trim() || undefined}>{order.remark?.trim() || '—'}</span> : <button type="button" className={`order-remark-full order-remark-edit${order.remark?.trim() ? '' : ' is-empty'}`} title={order.remark?.trim() ? order.remark : '点击添加备注'} aria-label={`编辑订单${orderRef(order)}备注`} onClick={() => openRemarkModal(order)}>{order.remark?.trim() || '点击添加'}</button>}</td>
+                <td className="amount order-amount-cell"><button type="button" className="order-amount-link" title={financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${orderRef(order)}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>{financeOnMaster
                   ? <div className="payment-sub" style={{ color: 'var(--tone-text-soft)' }} title={`财务挂主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}`}>财务挂主单</div>
                   : <div className="payment-sub" style={{ color: paymentCleared ? 'var(--color-success)' : 'var(--color-danger)' }}>已收 {money(receivedCents)}</div>}{splitChildCount > 0 ? null : archived
                   ? <span className={`order-profit-sub ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'is-loss' : 'is-profit' : 'is-pending'}`} title="已归档订单的成本只读">{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</span>
-                  : <button type="button" className={`order-profit-sub ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'is-loss' : 'is-profit' : 'is-pending'}`} title={profit.costComplete ? `毛利 ${(profit.profitCents ?? 0) / 100} · 毛利率 ${profit.marginPercent ?? '—'}%（点击调整成本）` : `成本待补：${profit.missingItemCount} 行产品未确认（点击补录成本）`} aria-label={`补录或调整订单${order.orderNo}成本`} onClick={() => openCostModal(order)}>{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</button>}</td>
+                  : <button type="button" className={`order-profit-sub ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'is-loss' : 'is-profit' : 'is-pending'}`} title={profit.costComplete ? `毛利 ${(profit.profitCents ?? 0) / 100} · 毛利率 ${profit.marginPercent ?? '—'}%（点击调整成本）` : `成本待补：${profit.missingItemCount} 行产品未确认（点击补录成本）`} aria-label={`补录或调整订单${orderRef(order)}成本`} onClick={() => openCostModal(order)}>{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</button>}</td>
                 <td className="order-status-cell"><span className={statusBadgeClass(order.status)}>{order.status ? statusLabels[order.status] : '-'}</span>{order.status !== 'shipped' && (isArchivedOrderStatus(order.status)
                   ? <div className="status-sub is-printed" title={order.financeMasterOrderId != null ? `财务挂主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : '拆合归档订单'}>{order.status === 'split' ? ((order.splitChildCount ?? 0) > 0 ? `拆分主单 · ${order.splitChildCount} 张子单` : '财务主单') : '已并入主单'}{order.status !== 'split' && order.financeMasterOrderId != null && order.financeMasterOrderId !== Number(order.id) ? ` ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : ''}</div>
                   : <div className={`status-sub ${order.labelPrintedAt ? 'is-printed' : 'is-pending'}`} title={order.labelPrintedAt ? `箱唛打印时间：${formatDateTime(order.labelPrintedAt)}` : undefined}>{order.status === 'draft' ? '草稿订单，发布后进入流程' : order.labelPrintedAt ? '已打印箱唛' : '箱唛待打印'}</div>)}</td>
@@ -892,18 +924,18 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         });
         return <article key={orderKey(order)} className={`order-card${depth > 0 ? ' is-split-child' : ''}${childCount > 0 ? ' is-split-master' : ''}`}>
           <div className="order-card-head">
-            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单</span>}{order.orderNo}</strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · {order.orderedAt.replace('T', ' ')}{splitChild && order.splitFromOrderNo ? ` · 主单 ${order.splitFromOrderNo}` : childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
-            {archived ? <span className="order-box-link" title="已归档订单的箱唛不再参与打印">{boxCount} 箱</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${order.orderNo}箱唛`} onClick={() => openLabels(order)}>{boxCount} 箱</button>}
+            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}{order.orderNo}</strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · {order.orderedAt.replace('T', ' ')}{childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
+            {archived ? <span className="order-box-link" title="已归档订单的箱唛不再参与打印">{boxCount} 箱</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount} 箱</button>}
             {renderCardStatus(order)}
           </div>
           <div className="order-card-mid">
             {order.items.length > 0 ? <OrderProductQuickList order={order} className="order-card-products" onOpen={() => setProductsOrder(order)} /> : splitChildCount > 0 ? <span className="order-split-products-note">产品已拆分到 {splitChildCount} 张子单</span> : null}
             <div className="order-card-money">
-              <button type="button" className="order-card-amount" title={financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${order.orderNo}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>
+              <button type="button" className="order-card-amount" title={financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${orderRef(order)}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>
               <span className="order-card-payment" style={{ color: financeOnMaster ? 'var(--tone-text-soft)' : paymentCleared ? 'var(--color-success)' : 'var(--color-danger)' }}>{financeOnMaster ? '财务挂主单' : `已收 ${money(receivedCents)}`}</span>
               {splitChildCount > 0 ? null : archived
                 ? <span className={`order-card-profit-link ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'finance-warning' : 'finance-positive' : 'finance-warning'}`} title="已归档订单的成本只读">{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</span>
-                : <button type="button" className={`order-card-profit-link ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'finance-warning' : 'finance-positive' : 'finance-warning'}`} title={profit.costComplete ? '点击调整成本' : '点击补录成本'} aria-label={`补录或调整订单${order.orderNo}成本`} onClick={() => openCostModal(order)}>{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</button>}
+                : <button type="button" className={`order-card-profit-link ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'finance-warning' : 'finance-positive' : 'finance-warning'}`} title={profit.costComplete ? '点击调整成本' : '点击补录成本'} aria-label={`补录或调整订单${orderRef(order)}成本`} onClick={() => openCostModal(order)}>{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</button>}
             </div>
           </div>
           {order.status !== 'shipped' && <div className="order-card-meta">
@@ -919,7 +951,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
               <span className="order-extra-label">备注</span>
               {archived
                 ? <span className="order-remark-full" title={order.remark?.trim() || undefined}>{order.remark?.trim() || '—'}</span>
-                : <button type="button" className={`order-remark-full order-remark-edit${order.remark?.trim() ? '' : ' is-empty'}`} title={order.remark?.trim() ? order.remark : '点击添加备注'} aria-label={`编辑订单${order.orderNo}备注`} onClick={() => openRemarkModal(order)}>{order.remark?.trim() || '点击添加'}</button>}
+                : <button type="button" className={`order-remark-full order-remark-edit${order.remark?.trim() ? '' : ' is-empty'}`} title={order.remark?.trim() ? order.remark : '点击添加备注'} aria-label={`编辑订单${orderRef(order)}备注`} onClick={() => openRemarkModal(order)}>{order.remark?.trim() || '点击添加'}</button>}
             </div>
           </div>
           {renderOrderActions(order, { hideNextAction: true })}

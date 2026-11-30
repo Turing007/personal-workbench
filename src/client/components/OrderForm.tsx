@@ -178,7 +178,9 @@ export interface OrderDraft {
   financeMasterOrderNo?: string | null;
   /** 主单下的子单数量与摘要。 */
   splitChildCount?: number;
-  splitChildren?: Array<{ id: number; orderNo: string; status: string; amountCents: number; itemCount: number; totalQuantity: number }>;
+  /** 当前订单是第几张子单（从 1 开始）；主单为 0。 */
+  splitChildIndex?: number;
+  splitChildren?: Array<{ id: number; orderNo: string; splitChildIndex?: number; status: string; amountCents: number; itemCount: number; totalQuantity: number }>;
   financeSummary?: import('../../shared/finance').OrderFinanceLite | null;
 }
 

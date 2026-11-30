@@ -164,6 +164,7 @@ export interface ApiOrderRow {
   merged_into_order_no?: string | null;
   finance_master_order_no?: string | null;
   split_child_count?: number;
+  split_child_index?: number;
   payment_note?: string;
   order_detail?: string;
   remark?: string;
@@ -182,6 +183,7 @@ export interface ApiOrderRow {
 export interface ApiSplitChild {
   id: number;
   order_no: string;
+  split_child_index?: number;
   status: AnyOrderStatus;
   amount_cents: number;
   item_count: number;
@@ -632,6 +634,7 @@ export function getOrderDetail(id: number | string) { return request<ApiOrderDet
 export interface ApiMergeCandidate {
   id: number;
   order_no: string;
+  split_child_index?: number;
   ordered_at: string;
   status: AnyOrderStatus;
   channel?: string;

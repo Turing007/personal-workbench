@@ -109,13 +109,13 @@ export default function OrderDetailModal({
   const splitChildren = order.splitChildren ?? [];
   const splitChildCount = splitChildren.length || order.splitChildCount || 0;
   const canSplit = !archived && !shippingInProgress && order.status !== 'shipped' && order.status !== 'draft' && !hasShipments && !splitChild && order.items.length > 0;
-  const canMerge = !archived && !shippingInProgress && order.status !== 'shipped' && !hasShipments && !splitChild;
+  const canMerge = !archived && !shippingInProgress && order.status !== 'shipped' && !hasShipments;
   const currentOrderId = Number(order.id);
   const financeOnMaster = order.financeMasterOrderId != null && order.financeMasterOrderId !== currentOrderId;
   const relationLabel = (relatedId: number, fallback?: string | null) => fallback?.trim() || relatedOrders?.[String(relatedId)]?.orderNo || `#${relatedId}`;
   const relationLinks: Array<{ key: string; text: string; orderId: number }> = [];
   if (order.splitFromOrderId != null) {
-    relationLinks.push({ key: 'split-from', text: `主单 ${relationLabel(order.splitFromOrderId, order.splitFromOrderNo)} 的子单，财务挂主单`, orderId: order.splitFromOrderId });
+    relationLinks.push({ key: 'split-from', text: `主单 ${relationLabel(order.splitFromOrderId, order.splitFromOrderNo)} 的子单${order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}，财务挂主单`, orderId: order.splitFromOrderId });
   }
   if (order.mergedIntoOrderId != null) {
     relationLinks.push({ key: 'merged-into', text: `已合并到主单 ${relationLabel(order.mergedIntoOrderId, order.mergedIntoOrderNo)}，财务挂该主单`, orderId: order.mergedIntoOrderId });
@@ -148,7 +148,7 @@ export default function OrderDetailModal({
   };
 
   return (
-    <Modal open={open} title={`订单详情 · ${order.orderNo}`} onClose={onClose} width={760} variant="drawer" className="order-detail-drawer">
+    <Modal open={open} title={`订单详情 · ${order.orderNo}${order.splitChildIndex ? ` · 子单 ${order.splitChildIndex}` : ''}`} onClose={onClose} width={760} variant="drawer" className="order-detail-drawer">
       <div style={{ display: 'grid', gap: 16 }}>
         <div className="order-detail-summary">
           <div style={detailStyle}><span style={labelStyle}>订单状态</span><strong style={{ color: order.status === 'draft' ? 'var(--tone-text-soft)' : shippingInProgress ? 'var(--status-shipping)' : 'var(--tone-accent-text)', fontSize: 13 }}>{order.status ? statusLabels[order.status] : '未设置'}</strong><span style={{ color: archived ? 'var(--tone-text-soft)' : shippingInProgress ? 'var(--status-shipping)' : order.status === 'draft' ? 'var(--tone-text-soft)' : order.labelPrintedAt ? 'var(--tone-accent-text)' : 'var(--color-warning-text)', fontSize: 11 }}>{archived ? (order.status === 'split' ? (splitChildCount > 0 ? `拆分主单 · ${splitChildCount} 张子单` : '已归档，保留为财务主单') : '已归档，财务挂主单') : shippingInProgress ? `已发 ${fulfillment.shippedQuantity}/${fulfillment.totalQuantity} 件 · 剩余 ${fulfillment.remainingQuantity} 件` : order.status === 'draft' ? '草稿订单，发布后进入正式流程' : order.labelPrintedAt ? `箱唛已打印 · ${formatDateTime(order.labelPrintedAt)}` : '箱唛待打印（不影响流程）'}</span></div>
@@ -170,8 +170,8 @@ export default function OrderDetailModal({
         {splitChildren.length > 0 && <section className="order-split-children">
           <div className="order-split-children-head"><Package size={15} /><strong>子订单（{splitChildren.length}）</strong><span>主单只保留财务；产品、箱唛和发货都在子单完成</span></div>
           <div className="order-split-children-list">
-            {splitChildren.map((child) => <div key={child.id} className="order-split-child-row">
-              <div className="order-split-child-main"><strong>{child.orderNo}</strong><span>{statusLabels[child.status as OrderStatus] ?? child.status} · {child.itemCount} 行 / {child.totalQuantity} 件</span></div>
+            {splitChildren.map((child, index) => <div key={child.id} className="order-split-child-row">
+              <div className="order-split-child-main"><strong>子单 {child.splitChildIndex || index + 1} · {child.orderNo}</strong><span>{statusLabels[child.status as OrderStatus] ?? child.status} · {child.itemCount} 行 / {child.totalQuantity} 件</span></div>
               <span>¥ {(child.amountCents / 100).toFixed(2)}</span>
               {onOpenRelatedOrder && <button type="button" className="link-button" onClick={() => onOpenRelatedOrder(child.id)}>查看子单</button>}
             </div>)}
@@ -248,7 +248,7 @@ export default function OrderDetailModal({
         <div className="order-detail-actions">
           {onEditOrder && !archived && !splitChild && <button type="button" onClick={() => onEditOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}>编辑订单</button>}
           {onSplitOrder && canSplit && <button type="button" title="把全部产品自由分到两张以上子单" onClick={() => onSplitOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Scissors size={14} />拆分订单</button>}
-          {onMergeOrder && canMerge && <button type="button" title="合并同客户、同渠道、同收件信息的其他未发货订单" onClick={() => onMergeOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Merge size={14} />合并订单</button>}
+          {onMergeOrder && canMerge && <button type="button" title={splitChild ? '把同一主单下的子单合并回主单' : '合并同客户、同渠道、同收件信息的其他未发货订单'} onClick={() => onMergeOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Merge size={14} />{splitChild ? '合并子单' : '合并订单'}</button>}
           {onPromoteCustomer && !archived && !splitChild && order.customerId == null && order.customerName?.trim() && <button type="button" title="把临时客户转成正式客户档案，并挂接同名历史订单" onClick={() => onPromoteCustomer(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: 'pointer', fontSize: 12 }}><UserRound size={14} />转正为客户</button>}
           {order.status === 'draft'
             ? onPublishOrder && <button type="button" title="校验并发布草稿订单，进入正式流程" onClick={() => { if (window.confirm(`确定发布草稿订单“${order.orderNo}”吗？发布后将进入待备货流程。`)) onPublishOrder(order); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: 0, borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-fill)', color: '#fff', cursor: 'pointer', fontSize: 12 }}><Truck size={14} />发布订单</button>
