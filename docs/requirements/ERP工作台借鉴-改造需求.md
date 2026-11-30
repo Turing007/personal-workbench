@@ -415,3 +415,8 @@
 - 数据库 `schema_version=42`，本次未新增迁移；抽查订单 44 条正常。
 - 部署前快照：`data/backups/部署前快照-20261113T114738Z.sqlite`。
 - 容器 workbench / caddy 均 running，启动日志无报错。
+
+## 十六、遗留（2026-11-30 核对）
+
+- **二期 FilterRail 浮层已被移除且未恢复**：`cb4775a feat(orders): 精简订单工作台并完善附件备注展示` 删掉了 `src/client/components/FilterRail.tsx`（128 行）、`src/client/filter-views.ts`（124 行），以及 `tests/e2e/finance-filter-rail.spec.ts`、`tests/e2e/orders-filter-rail.spec.ts`；当前 `git ls-files` 里已无这两个源文件。§十四 记录的筛选栏浮层（订单/财务/水单）现在都不在了，需要恢复时按 §十四 的口径重做。
+- 订单行内展开产品图（同一次调整的第二项）不受影响，仍在线上。
