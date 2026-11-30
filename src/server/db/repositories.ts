@@ -1621,7 +1621,8 @@ export class DatabaseRepositories {
     const statuses = (filters.statuses?.length ? filters.statuses : filters.status ? [filters.status] : [])
       .filter((status): status is string => typeof status === 'string' && status.length > 0);
     const values: SqlValue[] = [];
-    const conditions: string[] = [];
+    // 合并回主单的原子单只保留审计记录，不再出现在订单列表和统计里。
+    const conditions: string[] = ["o.status NOT IN ('merged', 'merged_back')"];
     if (statuses.length) {
       conditions.push(`o.status IN (${statuses.map(() => '?').join(', ')})`);
       values.push(...statuses);
@@ -1755,7 +1756,7 @@ export class DatabaseRepositories {
 
     const counts: Record<string, number> = { all: 0 };
     const statusRows = this.database
-      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE 1 = 1${channelCondition} GROUP BY o.status`)
+      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back')${channelCondition} GROUP BY o.status`)
       .all(...channelValues);
     for (const row of statusRows) {
       const status = String(row.status ?? '');
@@ -1767,7 +1768,7 @@ export class DatabaseRepositories {
 
     const channelCounts: Record<string, number> = { online: 0, offline: 0 };
     const channelRows = this.database
-      .prepare('SELECT o.channel AS channel, COUNT(*) AS count FROM orders o GROUP BY o.channel')
+      .prepare("SELECT o.channel AS channel, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back') GROUP BY o.channel")
       .all();
     for (const row of channelRows) {
       const value = String(row.channel ?? '');
@@ -1780,14 +1781,14 @@ export class DatabaseRepositories {
         `SELECT COUNT(*) AS count,
           COALESCE(SUM(COALESCE(o.amount_cents, CAST(ROUND(o.amount * 100) AS INTEGER))), 0) AS cents
          FROM orders o
-         WHERE o.status <> 'draft' AND date(o.ordered_at, '+8 hours') = date('now', '+8 hours')${channelCondition}`,
+         WHERE o.status NOT IN ('draft', 'merged', 'merged_back') AND date(o.ordered_at, '+8 hours') = date('now', '+8 hours')${channelCondition}`,
       )
       .get(...channelValues);
 
     const unassignedRow = this.database
       .prepare(
         `SELECT COUNT(*) AS count FROM orders o
-         WHERE o.status <> 'draft' AND COALESCE(o.settlement_type, 'corporate') <> 'personal'
+         WHERE o.status NOT IN ('draft', 'merged', 'merged_back') AND COALESCE(o.settlement_type, 'corporate') <> 'personal'
            AND o.company_id IS NULL${channelCondition}`,
       )
       .get(...channelValues);
@@ -1810,6 +1811,7 @@ export class DatabaseRepositories {
         (SELECT s.order_no FROM orders s WHERE s.id = o.split_from_order_id) AS split_from_order_no,
         (SELECT m.order_no FROM orders m WHERE m.id = o.merged_into_order_id) AS merged_into_order_no,
         (SELECT COUNT(*) FROM orders child WHERE child.split_from_order_id = o.id) AS split_child_count,
+        COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes,
         (SELECT COUNT(*) FROM sticker_transactions st WHERE st.order_id = o.id AND st.kind = 'consume') AS sticker_consumed_count,
         (SELECT json_group_array(json_object('customerProductId', cp.id, 'name', cp.name, 'file', COALESCE((SELECT cpa.relative_path FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), cp.sticker_file_relative_path), 'fileName', COALESCE((SELECT cpa.original_name FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), ''), 'remaining', COALESCE((SELECT SUM(st.quantity) FROM sticker_transactions st WHERE st.customer_product_id = cp.id), 0), 'required', oi.quantity))
           FROM order_items oi JOIN customer_products cp ON cp.id = oi.customer_product_id
@@ -1923,7 +1925,7 @@ export class DatabaseRepositories {
   listTemporaryOrdersByName(name: string): Array<{ id: number; orderNo: string; customerName: string; status: string }> {
     const rows = this.database.prepare(`
       SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, o.customer_name, o.status FROM orders o
-      WHERE o.customer_id IS NULL AND lower(trim(o.customer_name)) = lower(trim(?))
+      WHERE o.customer_id IS NULL AND o.status NOT IN ('merged', 'merged_back') AND lower(trim(o.customer_name)) = lower(trim(?))
       ORDER BY o.ordered_at DESC, o.id DESC
     `).all(name) as Array<Record<string, unknown>>;
     return rows.map((row) => ({

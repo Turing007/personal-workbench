@@ -77,7 +77,7 @@ import {
 } from './api';
 import type { ApiOrderDetail, ApiOrderRow, AuthUser, OrderListStats } from './api';
 import type { PaymentProofStatus } from '../shared/finance';
-import { normalizeOrderChannel, type OrderChannel } from '../shared/domain';
+import { isArchivedOrderStatus, normalizeOrderChannel, type OrderChannel } from '../shared/domain';
 import type { PartialShipmentEntryInput } from '../shared/shipping';
 
 function createId(prefix: string) { return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`; }
@@ -800,7 +800,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
   };
   // advance 只处理正式流程推进；草稿订单走 publishOrderDraft。
   const advance = async (order: OrderDraft, status: OrderStatus) => {
-    if (status === 'draft' || status === 'merged' || status === 'split' || order.status === 'draft' || order.status === 'merged' || order.status === 'split') return;
+    if (status === 'draft' || isArchivedOrderStatus(status) || order.status === 'draft' || isArchivedOrderStatus(order.status)) return;
     const enteringStock = (order.status === 'label_pending' && status === 'pending_stock') || (order.status === 'pending_stock' && status === 'stock_reported');
     if (enteringStock && !order.labelPrintedAt) {
       const targetLabel = status === 'pending_stock' ? '待备货' : '已备货';
@@ -856,7 +856,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     for (const { order, steps } of plan.targets) {
       try {
         for (const step of steps) {
-          if (step === 'merged' || step === 'split') continue;
+          if (isArchivedOrderStatus(step)) continue;
           await advanceOrderStatus(Number(order.id), step);
         }
         advanced += 1;
@@ -878,6 +878,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
       const result = await saveLabels(Number(order.id), labels);
       const savedLabels = Array.isArray((result as { labels?: unknown[] }).labels) ? (result as { labels: unknown[] }).labels.map((label) => labelFromApi(label as Record<string, unknown>, order)) : labels;
       setLabelsByOrderId((current) => ({ ...current, [orderKey(order)]: savedLabels }));
+      await loadOrders();
       notify('箱唛修改已保存', 'success');
       return savedLabels;
     } catch (error) { notify((error as { message?: string }).message ?? '箱唛保存失败', 'error'); throw error; }
@@ -887,6 +888,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
       const result = await mergeLabels(Number(order.id), labelIds);
       const next = result.labels.map((label) => labelFromApi(label, order));
       setLabelsByOrderId((current) => ({ ...current, [orderKey(order)]: next }));
+      await loadOrders();
       notify('箱唛已合并并重新编号', 'success');
       return next;
     } catch (error) {
@@ -900,6 +902,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
       const result = await saveLabels(Number(order.id), next);
       const saved = Array.isArray((result as { labels?: unknown[] }).labels) ? (result as { labels: unknown[] }).labels.map((label) => labelFromApi(label as Record<string, unknown>, order)) : next;
       setLabelsByOrderId((current) => ({ ...current, [orderKey(order)]: saved }));
+      await loadOrders();
       notify('已恢复自动装箱方案', 'success');
       return saved;
     } catch (error) {
@@ -1010,7 +1013,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     {active === 'dashboard' && <DashboardPage onOpenOrders={openOrdersPage} onOpenFinance={(channel) => { setFinanceInitialChannel(channel); navigate('finance'); }} onOpenWaterSlips={(status, channel) => { setWaterInitialStatus(status); setWaterInitialChannel(channel); navigate('water-slips'); }} onNewOrder={(channel) => { setOrdersStartCreate(true); openOrdersPage(undefined, channel); }} onNewQuotation={() => { setQuotationStartCreate(true); navigate('quotations'); }} onNewProduct={() => { setProductStartCreate(true); navigate('products'); }} />}
     {active === 'finance' && <FinancePage onNotify={notify} initialOrderId={financeInitialOrderId} initialChannel={financeInitialChannel} returnOrderId={financeReturnOrderId} customers={customers} companies={companies} onCompaniesChanged={loadCompanies} onReturnToOrder={(orderId) => { setOrdersInitialOrderId(orderId); setFinanceReturnOrderId(undefined); navigate('orders'); }} />}
     {active === 'water-slips' && <WaterSlipPage onNotify={notify} initialStatus={waterInitialStatus} initialChannel={waterInitialChannel} onInitialFiltersConsumed={() => setWaterInitialStatus(undefined)} onOpenOrder={(orderId) => { setOrdersInitialOrderId(orderId); navigate('orders'); }} onOpenFinance={(orderId, channel) => { setFinanceInitialOrderId(orderId); setFinanceReturnOrderId(orderId); setFinanceInitialChannel(channel); navigate('finance'); }} />}
-    {active === 'orders' && <OrdersPage orders={orders} ordersQuery={ordersQuery} ordersTotal={ordersTotal} ordersLoading={ordersLoading} orderStats={orderStats} onOrdersQueryChange={changeOrdersQuery} fetchOrderById={fetchOrderById} customers={customers} companies={companies} labelsByOrderId={labelsByOrderId} initialOrderId={ordersInitialOrderId} initialStatus={ordersInitialStatus} onInitialStatusConsumed={() => setOrdersInitialStatus(undefined)} initialChannel={ordersInitialChannel} onInitialChannelConsumed={() => setOrdersInitialChannel(undefined)} startCreate={ordersStartCreate} onStartCreateConsumed={() => setOrdersStartCreate(false)} onSaveOrder={(draft) => { void saveOrderDraft(draft); }} onSaveDraft={(draft) => { void saveOrderAsDraft(draft); }} onPublishOrder={(order) => { void publishOrderDraft(order); }} onDeleteOrder={(order) => { void removeOrder(order); }} onSaveCustomerProduct={saveOrderCustomerProduct} onCreateCustomer={createCustomerProfile} onGetNextOrderNumber={previewNextOrderNumber} onDeleteContract={removeOrderContract} onGenerateContract={generateContract} onAdvanceStatus={(order, status) => { void advance(order, status); }} onRollbackStatus={(order, status) => { void rollback(order, status); }} onBatchAdvance={(orders, action) => { void batchAdvance(orders, action); }} onSaveTracking={saveShippingTracking} onConfirmShipping={confirmShipping} onOpenFinance={(order) => { setFinanceInitialOrderId(Number(order.id)); setFinanceReturnOrderId(Number(order.id)); setFinanceInitialChannel(order.channel); navigate('finance'); }} onSaveLabels={(order, labels) => { void saveOrderLabels(order, labels); }} onMergeLabels={mergeOrderLabels} onRestoreAutoLabels={restoreAutoLabels} onPrintHistory={(labels) => recordHistory(labels).catch(() => undefined)} onRefreshOrders={async () => { await Promise.all([loadOrders(), loadCustomers()]); }} onNotify={notify} />}
+    {active === 'orders' && <OrdersPage orders={orders} ordersQuery={ordersQuery} ordersTotal={ordersTotal} ordersLoading={ordersLoading} orderStats={orderStats} onOrdersQueryChange={changeOrdersQuery} fetchOrderById={fetchOrderById} customers={customers} companies={companies} labelsByOrderId={labelsByOrderId} initialOrderId={ordersInitialOrderId} initialStatus={ordersInitialStatus} onInitialStatusConsumed={() => setOrdersInitialStatus(undefined)} initialChannel={ordersInitialChannel} onInitialChannelConsumed={() => setOrdersInitialChannel(undefined)} startCreate={ordersStartCreate} onStartCreateConsumed={() => setOrdersStartCreate(false)} onSaveOrder={(draft) => { void saveOrderDraft(draft); }} onSaveDraft={(draft) => { void saveOrderAsDraft(draft); }} onPublishOrder={(order) => { void publishOrderDraft(order); }} onDeleteOrder={(order) => { void removeOrder(order); }} onSaveCustomerProduct={saveOrderCustomerProduct} onCreateCustomer={createCustomerProfile} onGetNextOrderNumber={previewNextOrderNumber} onDeleteContract={removeOrderContract} onGenerateContract={generateContract} onAdvanceStatus={(order, status) => { void advance(order, status); }} onRollbackStatus={(order, status) => { void rollback(order, status); }} onBatchAdvance={(orders, action) => { void batchAdvance(orders, action); }} onSaveTracking={saveShippingTracking} onConfirmShipping={confirmShipping} onOpenFinance={(order) => { setFinanceInitialOrderId(Number(order.id)); setFinanceReturnOrderId(Number(order.id)); setFinanceInitialChannel(order.channel); navigate('finance'); }} onSaveLabels={saveOrderLabels} onMergeLabels={mergeOrderLabels} onRestoreAutoLabels={restoreAutoLabels} onPrintHistory={(labels) => recordHistory(labels).catch(() => undefined)} onRefreshOrders={async () => { await Promise.all([loadOrders(), loadCustomers()]); }} onNotify={notify} />}
     {active === 'stock' && <StockPage onNotify={notify} systemProducts={products} />}
     {active === 'quotations' && <QuotationPage onNotify={notify} startCreate={quotationStartCreate} onStartCreateConsumed={() => setQuotationStartCreate(false)} onOpenSalesDocument={() => navigate('sales-documents')} onOpenCustomerProducts={(customerId) => { setCustomerProductsInitialCustomerId(customerId); navigate('customer-products'); }} onSaveCustomerProduct={saveOrderCustomerProduct} onCreateCustomer={createCustomerProfile} />}
     {active === 'sales-documents' && <SalesDocumentsPage customers={customers} onNotify={notify} onSaveCustomerProduct={saveOrderCustomerProduct} onCreateCustomer={createCustomerProfile} onOpenOrder={(orderId) => { setOrdersInitialOrderId(orderId); navigate('orders'); }} />}

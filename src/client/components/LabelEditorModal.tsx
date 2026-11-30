@@ -29,21 +29,47 @@ export default function LabelEditorModal({ open, order, labels, onClose, onSave,
   const [draftLabels, setDraftLabels] = useState(labels);
   const [selectedId, setSelectedId] = useState(labels[0]?.id ?? '');
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [merging, setMerging] = useState(false);
   const current = useMemo(() => draftLabels.find((label) => label.id === selectedId) ?? draftLabels[0], [draftLabels, selectedId]);
   useEffect(() => {
     setDraftLabels(labels);
-    if (!labels.some((label) => label.id === selectedId)) setSelectedId(labels[0]?.id ?? '');
+    setDirty(false);
+    setSelectedId((currentId) => labels.some((label) => label.id === currentId) ? currentId : labels[0]?.id ?? '');
     setCheckedIds((ids) => ids.filter((id) => labels.some((label) => label.id === id)));
-  }, [labels, selectedId]);
-  const updateCurrent = (next: CartonLabel) => setDraftLabels((currentLabels) => currentLabels.map((label) => label.id === next.id ? next : label));
+  }, [labels]);
+  const updateCurrent = (next: CartonLabel) => {
+    setDirty(true);
+    setDraftLabels((currentLabels) => currentLabels.map((label) => label.id === next.id ? next : label));
+  };
   const saveDraft = async () => {
     const saved = await onSave(draftLabels);
+    const next = saved ?? draftLabels;
     if (saved?.length) setDraftLabels(saved);
-    return saved ?? draftLabels;
+    setDirty(false);
+    return next;
   };
   const printDraft = async () => {
     const saved = await saveDraft();
     await onPrint?.(saved);
+  };
+  const mergeChecked = async () => {
+    if (merging || checkedIds.length < 2 || !onMerge) return;
+    setMerging(true);
+    try {
+      let mergeIds = checkedIds;
+      if (dirty) {
+        // 合箱前先把当前编辑落盘；保存会重建箱唛 ID，用箱号把选中的箱子映射到新 ID。
+        const selectedCartonNos = new Set(draftLabels.filter((label) => checkedIds.includes(label.id)).map((label) => label.cartonNo));
+        const saved = await saveDraft();
+        mergeIds = saved.filter((label) => selectedCartonNos.has(label.cartonNo)).map((label) => label.id);
+      }
+      await onMerge(mergeIds);
+    } catch {
+      // 保存/合箱失败已由上层提示，保持当前编辑内容不丢失。
+    } finally {
+      setMerging(false);
+    }
   };
   if (!order) return null;
   return <Modal open={open} title={`箱唛编辑 · ${order.orderNo}`} onClose={onClose} width={1100} footer={<><button type="button" className="button button-secondary" onClick={() => { void onRestoreAuto?.(); }}><RotateCcw size={14} />恢复自动方案</button><button type="button" className="button button-secondary" onClick={() => { void saveDraft(); }}><Save size={14} />保存修改</button>{onPrint && <button type="button" className="button button-primary" onClick={() => { void printDraft(); }}>预览并打印</button>}</>}>
@@ -54,7 +80,7 @@ export default function LabelEditorModal({ open, order, labels, onClose, onSave,
           <input type="checkbox" checked={checkedIds.includes(label.id)} onChange={() => setCheckedIds((ids) => ids.includes(label.id) ? ids.filter((id) => id !== label.id) : [...ids, label.id])} />
           <button type="button" onClick={() => setSelectedId(label.id)}>{label.cartonNo} / {label.totalCartons}{label.isTail ? <small>尾数</small> : null}{label.manuallyEdited ? <small>已改</small> : null}</button>
         </div>)}
-        <button type="button" className="button button-secondary label-editor-merge" disabled={checkedIds.length < 2} onClick={() => { void onMerge?.(checkedIds); }}><Merge size={14} />手动合箱</button>
+        <button type="button" className="button button-secondary label-editor-merge" disabled={checkedIds.length < 2 || merging} title="选中至少两个箱唛后合并；当前修改会先自动保存" onClick={() => { void mergeChecked(); }}><Merge size={14} />{merging ? '正在合箱…' : '手动合箱'}</button>
       </div>
       <div className="label-editor-preview">{current ? <CartonLabelView label={current} mode="preview" /> : <span className="label-editor-empty">没有箱唛</span>}</div>
       <div className="label-editor-fields">{current && <>

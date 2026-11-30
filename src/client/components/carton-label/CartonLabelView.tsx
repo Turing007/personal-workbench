@@ -61,7 +61,7 @@ export default function CartonLabelView({ label, mode = 'preview' }: CartonLabel
     <div className={`carton-label-view carton-label-view-${mode}${label.isTail ? ' carton-label-view-tail' : ''}`} style={labelStyle}>
       <div className="carton-label-view-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, borderBottom: print ? '0.04cm solid #111827' : '1.5px solid #111827', paddingBottom: print ? '0.12cm' : 6 }}>
         <div style={{ textAlign: 'center', flex: 1, fontWeight: 800, fontSize: print ? '0.48cm' : 19, letterSpacing: print ? '0.1cm' : 3 }}>箱 唛 <span style={{ fontSize: print ? '0.28cm' : 11, letterSpacing: print ? '0.02cm' : 1 }}>／ BOX LABEL</span></div>
-        {label.isTail && <span style={{ flexShrink: 0, padding: print ? '0.03cm 0.1cm' : '2px 5px', borderRadius: 3, background: '#e67e22', color: '#111827', fontSize: print ? '0.18cm' : 9, fontWeight: 700 }}>尾数箱</span>}
+        {label.isTail && <span style={{ flexShrink: 0, padding: print ? '0.04cm 0.1cm' : '2px 6px', borderRadius: 3, background: '#e67e22', color: '#111827', fontSize: print ? '0.48cm' : 19, fontWeight: 800, lineHeight: 1.1 }}>尾数箱</span>}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: print ? '0.08cm' : 5, fontSize: print ? '0.28cm' : 11, minWidth: 0 }}>
         <span style={{ overflowWrap: 'anywhere', fontSize: print ? '0.42cm' : 16, fontWeight: 800 }}>收件人：<strong>{text(label.recipientName)}</strong></span>

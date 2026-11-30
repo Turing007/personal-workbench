@@ -1,5 +1,6 @@
 import type { CreateOrderInput, DatabaseRepositories, OrderItemInput } from '../db/repositories.js';
 import { calculateLineAmountCents } from '../../shared/money.js';
+import { isArchivedOrderStatus } from '../../shared/domain.js';
 import type { OrderFinanceSnapshot } from '../db/order-finance-group.js';
 import type { FileStore } from '../files/file-store.js';
 
@@ -34,7 +35,7 @@ const SPLIT_SOURCE_STATUSES = new Set([
 ]);
 
 /** 合并只拒绝已归档、发货中和已发货；其余未发货状态允许重排。 */
-const MERGE_REJECTED_STATUSES = new Set(['merged', 'split', 'shipping', 'shipped']);
+const MERGE_REJECTED_STATUSES = new Set(['merged', 'merged_back', 'split', 'shipping', 'shipped']);
 
 type OrderDetail = Record<string, unknown>;
 type OrderItemRow = Record<string, unknown>;
@@ -335,7 +336,7 @@ export class OrderSplitMergeService {
     if (master.merged_into_order_id != null || master.finance_master_order_id != null) {
       throw new Error('主单已关联拆分/合并单，不能接收子单');
     }
-    if (masterStatus === 'merged' || masterStatus === 'shipping' || masterStatus === 'shipped') {
+    if (masterStatus === 'merged' || masterStatus === 'merged_back' || masterStatus === 'shipping' || masterStatus === 'shipped') {
       throw new Error('主单当前状态不能接收子单；请先撤销发货');
     }
     this.assertNoShipment(masterId, itemsOf(master), '合并');
@@ -384,7 +385,7 @@ export class OrderSplitMergeService {
         financeMasterOrderId: masterId,
         splitFromOrderId: null,
       });
-      this.repositories.updateOrderStatus(childId, 'merged');
+      this.repositories.updateOrderStatus(childId, 'merged_back');
     }
     this.repositories.clearOrderLabelPrintedAt([masterId, ...childIds]);
     return this.getDetail(masterId) as OrderDetail;
@@ -401,7 +402,7 @@ export class OrderSplitMergeService {
     if (!detail) return undefined;
     const status = text(detail.status);
     let reason = '';
-    if (status === 'merged' || status === 'split') reason = '已合并或已拆分的订单已归档，不能参与新的合并';
+    if (isArchivedOrderStatus(status)) reason = '已合并或已拆分的订单已归档，不能参与新的合并';
     else if (status === 'shipping') reason = '发货中的订单不能合并；请先撤销发货记录';
     else if (status === 'shipped') reason = '已发货订单不能合并';
     else if (this.repositories.hasOrderShipments(orderId) || itemsOf(detail).some((row) => numberValue(row.shipped_quantity) > 0)) {

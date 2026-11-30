@@ -281,6 +281,7 @@ describe('订单拆分', () => {
       status: 'pending_stock',
       amount_cents: created.amount_cents,
       split_child_count: 0,
+      total_boxes: 2,
     });
     expect(master.items.map((item: Record<string, unknown>) => [item.sku, item.quantity])).toEqual([['MA-001', 4], ['MA-001', 6], ['MB-001', 5]]);
     expect(database.prepare('SELECT receivable_cents, received_cents FROM order_finance WHERE order_id = ?').get(created.id))
@@ -289,7 +290,7 @@ describe('订单拆分', () => {
     for (const childId of [firstChildId, secondChildId]) {
       expect(database.prepare('SELECT status, merged_into_order_id, finance_master_order_id, split_from_order_id FROM orders WHERE id = ?').get(childId))
         .toMatchObject({
-          status: 'merged',
+          status: 'merged_back',
           merged_into_order_id: created.id,
           finance_master_order_id: created.id,
           split_from_order_id: null,
@@ -299,6 +300,12 @@ describe('订单拆分', () => {
       const detail = await app.inject({ method: 'GET', url: `/api/orders/${childId}/detail` });
       expect(detail.json().data.order_no).toBe(created.order_no);
     }
+
+    const list = await app.inject({ method: 'GET', url: '/api/orders?channel=online&pageSize=50' });
+    const listedIds = list.json().data.rows.map((row: Record<string, unknown>) => row.id);
+    expect(listedIds).toContain(created.id);
+    expect(listedIds).not.toContain(firstChildId);
+    expect(listedIds).not.toContain(secondChildId);
     database.close();
   });
 
