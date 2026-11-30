@@ -1,4 +1,4 @@
-import type { OrderChannel, OrderStatus } from '../shared/domain';
+import type { AnyOrderStatus, OrderChannel, OrderStatus } from '../shared/domain';
 import type { WorkbenchEnvironment } from '../shared/environment';
 import { calculateOrderAmountCents } from '../shared/order-prices';
 import { normalizeProductImageCategory } from '../shared/product-image-categories';
@@ -157,13 +157,20 @@ export interface ApiOrderRow {
   other_cost_note?: string;
   cost_confirmed?: number;
   tracking_no: string;
+  split_from_order_id?: number | null;
+  merged_into_order_id?: number | null;
+  finance_master_order_id?: number | null;
+  split_from_order_no?: string | null;
+  merged_into_order_no?: string | null;
+  finance_master_order_no?: string | null;
+  split_child_count?: number;
   payment_note?: string;
   order_detail?: string;
   remark?: string;
   created_at?: string;
   updated_at?: string;
   /** 含 draft（草稿）在内的全部订单状态。 */
-  status: OrderStatus | 'draft';
+  status: AnyOrderStatus;
   /** 收款/开票公司；历史订单可能为空 */
   company_id?: number | null;
   company_name?: string;
@@ -172,7 +179,18 @@ export interface ApiOrderRow {
   total_quantity: number;
 }
 
+export interface ApiSplitChild {
+  id: number;
+  order_no: string;
+  status: AnyOrderStatus;
+  amount_cents: number;
+  item_count: number;
+  total_quantity: number;
+  created_at: string;
+}
+
 export interface ApiOrderDetail extends ApiOrderRow {
+  splitChildren?: ApiSplitChild[];
   payment_note: string;
   remark: string;
   items: ApiOrderItemDetail[];
@@ -572,7 +590,7 @@ export function draftToInput(draft: OrderDraft) {
   };
 }
 
-export type OrderListStatus = OrderStatus | 'draft';
+export type OrderListStatus = AnyOrderStatus;
 
 export interface OrderListStats {
   /** 当前渠道下的状态计数（含 draft），all 为该渠道总数。 */
@@ -610,6 +628,46 @@ export function getOrderStats(params: { channel?: OrderChannel } = {}) {
 }
 
 export function getOrderDetail(id: number | string) { return request<ApiOrderDetail>(`/api/orders/${id}/detail`); }
+
+export interface ApiMergeCandidate {
+  id: number;
+  order_no: string;
+  ordered_at: string;
+  status: AnyOrderStatus;
+  channel?: string;
+  customer_id?: number | null;
+  customer_name?: string;
+  recipient_name: string;
+  recipient_info: string;
+  amount_cents: number;
+  shipping_cents: number;
+  receivable_cents?: number;
+  received_cents?: number;
+  item_count: number;
+  total_quantity: number;
+  total_boxes: number;
+}
+
+export interface ApiMergeCandidatesResult {
+  orderId: number;
+  canMerge: boolean;
+  reason: string;
+  candidates: ApiMergeCandidate[];
+}
+
+/** 拆分：把全部产品分到两张以上子单，主单只保留财务。 */
+export function splitOrder(id: number | string, groups: Array<{ items: Array<{ orderItemId: number; quantity: number }> }>) {
+  return request<{ orderId: number; splitOrderIds: number[]; order: ApiOrderDetail; splitOrders: ApiOrderDetail[] }>(`/api/orders/${id}/split`, { method: 'POST', body: JSON.stringify({ groups }) });
+}
+
+/** 合并：把所选未发货订单并入主单。 */
+export function mergeOrders(orderIds: number[], masterOrderId: number) {
+  return request<ApiOrderDetail>('/api/orders/merge', { method: 'POST', body: JSON.stringify({ orderIds, masterOrderId }) });
+}
+
+export function getOrderMergeCandidates(id: number | string) {
+  return request<ApiMergeCandidatesResult>(`/api/orders/${id}/merge-candidates`);
+}
 export function getNextOrderNumber() { return request<{ number: string; date: string }>('/api/orders/next-number'); }
 export function getOrderItemImages(orderId: number | string) {
   return request<{ itemImages: Record<number, Array<{ url: string; name: string; mimeType: string }>> }>(`/api/orders/${orderId}/items-images`);

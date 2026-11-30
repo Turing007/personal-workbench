@@ -15,6 +15,7 @@ import {
   ORDER_STATUS_SEQUENCE,
   canTransition,
   getTransitionError,
+  isArchivedOrderStatus,
   isDraftStatus,
   normalizeOrderChannel,
   type OrderStatus,
@@ -266,6 +267,12 @@ export class OrderService {
   async update(orderId: number, input: UpdateOrderInput) {
     if (!this.repositories.getOrderDetail(orderId)) return undefined;
     const previous = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
+    if (isArchivedOrderStatus(previous?.status)) {
+      throw new Error('已合并或已拆分的订单已归档，不能修改；如需调整请以财务主单为准');
+    }
+    if (previous?.finance_master_order_id != null) {
+      throw new Error('拆分子单不能修改订单内容；产品与金额以主单拆分为准');
+    }
     const wasDraft = isDraftStatus(previous?.status);
     const isDraft = input.isDraft === undefined ? wasDraft : Boolean(input.isDraft);
     const previousCompanyId = previous?.company_id == null ? null : Number(previous.company_id);
@@ -353,6 +360,9 @@ export class OrderService {
   async delete(orderId: number): Promise<boolean> {
     const order = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
     if (!order) return false;
+    if (isArchivedOrderStatus(order.status)) throw new Error('已合并或已拆分的订单已归档，不能删除');
+    if (order.finance_master_order_id != null) throw new Error('拆分子单不能删除；如需调整请以主单为准');
+    if (this.repositories.hasFinanceChildren(orderId)) throw new Error('订单存在拆分/合并关联，不能删除；请先处理关联订单');
     if (order.status === 'shipped') throw new Error('已发货订单不能删除；请先撤销发货');
     const items = Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [];
     if (items.some((item) => Number(item.shipped_quantity ?? 0) > 0) || this.repositories.hasOrderShipments(orderId)) {
@@ -470,6 +480,9 @@ export class OrderService {
       tracking_no?: unknown;
     }) | undefined;
     if (!order) return undefined;
+    if (isArchivedOrderStatus(order.status)) {
+      throw new Error('已合并或已拆分的订单已归档，不能再推进状态');
+    }
 
     const from = normalizeOrderStatus(order.status);
     const to = normalizeOrderStatus(toValue);

@@ -158,11 +158,13 @@ export class FinanceService {
   }
 
   get(orderId: number): FinanceDetail | undefined {
-    const order = this.repository.getOrder(orderId);
+    // 拆分单/被合并单统一展示财务主单：详情里的记录仍保留各自原订单 ID，可直接操作。
+    const masterOrderId = this.repository.resolveFinanceMasterOrderId(orderId);
+    const order = this.repository.getOrder(masterOrderId);
     if (!order) return undefined;
-    const finance = this.repository.getOrderFinance(orderId)
-      ?? this.repository.ensureOrderFinance(orderId, Number(order.amount_cents ?? 0));
-    const detail = this.repository.getOrderDetail(orderId);
+    const finance = this.repository.getOrderFinance(masterOrderId)
+      ?? this.repository.ensureOrderFinance(masterOrderId, Number(order.amount_cents ?? 0));
+    const detail = this.repository.getOrderDetail(masterOrderId);
     if (!detail) return undefined;
     return {
       order,
@@ -180,11 +182,12 @@ export class FinanceService {
 
   /** 线上订单直接录入收款：不走水单审核，金额不得超过当前未收。 */
   addOnlineReceipt(orderId: number, input: { receivedAt?: unknown; amountCents?: unknown }): FinanceDetail {
-    const order = this.repository.getOrder(orderId);
+    const masterOrderId = this.repository.resolveFinanceMasterOrderId(orderId);
+    const order = this.repository.getOrder(masterOrderId);
     if (!order) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单不存在');
     if (String(order.channel) !== 'online') throw new FinanceServiceError('VALIDATION_ERROR', '只有线上订单可以直接记录收款');
     const amountCents = positiveCents(input.amountCents, '收款金额');
-    const finance = this.repository.getOrderFinance(orderId);
+    const finance = this.repository.getOrderFinance(masterOrderId);
     if (!finance) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单财务数据不存在');
     const outstandingCents = Math.max(0, Number(finance.outstandingCents ?? 0));
     if (amountCents > outstandingCents) {
@@ -195,7 +198,7 @@ export class FinanceService {
       : validDate(input.receivedAt);
     withTransaction(this.options.database, (database) => {
       this.repository.insertReceipt(database, {
-        orderId,
+        orderId: masterOrderId,
         paymentProofId: null,
         receivedAt,
         amountCents,
@@ -205,36 +208,41 @@ export class FinanceService {
         createdAt: now(),
         updatedAt: now(),
       });
-      this.repository.recalculateOrderFinance(database, orderId);
+      this.repository.recalculateOrderFinanceGroup(database, masterOrderId);
     });
-    return this.get(orderId)!;
+    return this.get(masterOrderId)!;
   }
 
   /** 作废线上直收：删除收款记录并重算已收；水单生成的收款必须走水单作废。 */
   voidOnlineReceipt(orderId: number, receiptId: number): FinanceDetail {
-    const order = this.repository.getOrder(orderId);
+    const masterOrderId = this.repository.resolveFinanceMasterOrderId(orderId);
+    const order = this.repository.getOrder(masterOrderId);
     if (!order) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单不存在');
     if (String(order.channel) !== 'online') throw new FinanceServiceError('VALIDATION_ERROR', '只有线上订单可以直接作废收款');
     const receipt = this.repository.getReceipt(receiptId);
-    if (!receipt || receipt.orderId !== orderId) throw new FinanceServiceError('RECEIPT_NOT_FOUND', '收款记录不存在');
+    const groupOrderIds = this.repository.listFinanceGroupOrderIds(masterOrderId);
+    if (!receipt || !groupOrderIds.includes(receipt.orderId)) throw new FinanceServiceError('RECEIPT_NOT_FOUND', '收款记录不存在');
     if (receipt.paymentProofId != null) throw new FinanceServiceError('VALIDATION_ERROR', '水单生成的收款请在客户水单里作废');
     withTransaction(this.options.database, (database) => {
-      const netAfterVoid = this.repository.sumReceipts(database, orderId) - receipt.amountCents - this.repository.sumRefunds(database, orderId);
+      const netAfterVoid = this.repository.sumReceiptsForOrderGroup(database, masterOrderId)
+        - receipt.amountCents
+        - this.repository.sumRefundsForOrderGroup(database, masterOrderId);
       if (netAfterVoid < 0) {
         throw new FinanceServiceError('REFUND_PREVENTS_VOID', '该收款已有退款，作废后已收会低于退款金额；请先删除或调整退款记录');
       }
       this.repository.deleteReceipt(database, receiptId);
-      this.repository.recalculateOrderFinance(database, orderId);
+      this.repository.recalculateOrderFinanceGroup(database, masterOrderId);
     });
-    return this.get(orderId)!;
+    return this.get(masterOrderId)!;
   }
 
   async uploadProof(orderId: number, stream: Readable, originalName: string, mimeType: string, input: FinanceProofInput): Promise<PaymentProofRecord> {
-    this.assertOrder(orderId);
+    // 拆分单不新增财务记录：新水单一律挂到财务主单。
+    const masterOrderId = this.assertFinanceOrder(orderId).masterOrderId;
     if (!this.fileStore) throw new FinanceServiceError('FILE_STORE_REQUIRED', '附件存储尚未配置');
     const stored = await this.fileStore.saveImage(stream, 'payment', originalName, mimeType);
     try {
-      const proof = this.repository.addProof(orderId, {
+      const proof = this.repository.addProof(masterOrderId, {
         ...stored,
         note: normalizeText(input.note),
         paymentDate: input.paymentDate == null || input.paymentDate === '' ? null : validDate(input.paymentDate),
@@ -243,7 +251,7 @@ export class FinanceService {
         payerName: normalizeText(input.payerName),
         transactionNo: normalizeText(input.transactionNo),
       });
-      this.repository.recalculateOrderFinanceAtomic(orderId);
+      this.repository.recalculateOrderFinanceGroupAtomic(masterOrderId);
       return proof;
     } catch (error) {
       await this.fileStore.deleteFile(stored.relativePath).catch(() => undefined);
@@ -268,7 +276,7 @@ export class FinanceService {
     try {
       const updated = this.repository.updateProof(proofId, payload);
       if (!updated) throw new FinanceServiceError('PROOF_NOT_FOUND', '水单不存在');
-      this.repository.recalculateOrderFinanceAtomic(proof.orderId);
+      this.repository.recalculateOrderFinanceGroupAtomic(proof.orderId);
       return updated;
     } catch (error) {
       if (/UNIQUE constraint failed.*payment_proofs/i.test(String(error))) throw new FinanceServiceError('PROOF_TRANSACTION_EXISTS', '该流水号已在此订单使用');
@@ -295,7 +303,7 @@ export class FinanceService {
           });
         }
         this.repository.setProofReview(database, proofId, 'approved', '', now());
-        this.repository.recalculateOrderFinance(database, Number(current.order_id));
+        this.repository.recalculateOrderFinanceGroup(database, Number(current.order_id));
       });
     } catch (error) {
       if (/UNIQUE constraint failed.*finance_receipts/i.test(String(error))) throw new FinanceServiceError('RECEIPT_EXISTS', '该水单已生成收款记录');
@@ -313,7 +321,7 @@ export class FinanceService {
     if (!reviewNote) throw new FinanceServiceError('VALIDATION_ERROR', '驳回原因不能为空');
     withTransaction(this.options.database, (database) => {
       this.repository.setProofReview(database, proofId, 'rejected', reviewNote, now());
-      this.repository.recalculateOrderFinance(database, proof.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, proof.orderId);
     });
     return this.get(proof.orderId)!;
   }
@@ -325,35 +333,42 @@ export class FinanceService {
     withTransaction(this.options.database, (database) => {
       const receipt = this.repository.findReceiptByProof(database, proofId);
       if (receipt) {
-        const netAfterVoid = this.repository.sumReceipts(database, proof.orderId) - receipt.amountCents - this.repository.sumRefunds(database, proof.orderId);
+        // 退款可能记在组内其他订单上，按整组净额校验，避免拆合后误判。
+        const netAfterVoid = this.repository.sumReceiptsForOrderGroup(database, proof.orderId)
+          - receipt.amountCents
+          - this.repository.sumRefundsForOrderGroup(database, proof.orderId);
         if (netAfterVoid < 0) throw new FinanceServiceError('REFUND_PREVENTS_VOID', '该水单对应的收款已有退款，作废后已收会低于退款金额；请先删除或调整退款记录');
       }
       this.repository.deleteReceiptByProof(database, proofId);
       this.repository.setProofReview(database, proofId, 'void', normalizeText(note), now());
-      this.repository.recalculateOrderFinance(database, proof.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, proof.orderId);
     });
     return this.get(proof.orderId)!;
   }
 
   listRefunds(orderId: number): FinanceRefund[] {
-    this.assertOrder(orderId);
-    return this.repository.listRefunds(orderId);
+    const { masterOrderId } = this.assertFinanceOrder(orderId);
+    const groupOrderIds = this.repository.listFinanceGroupOrderIds(masterOrderId);
+    return groupOrderIds
+      .flatMap((id) => this.repository.listRefunds(id))
+      .sort((left, right) => right.refundedAt.localeCompare(left.refundedAt) || right.id - left.id);
   }
 
   createRefund(orderId: number, input: FinanceRefundInput, createdBy = ''): FinanceRefund {
-    this.assertOrder(orderId);
+    // 新退款挂财务主单，拆分单/被合并单原有退款记录仍留在各自原订单。
+    const { masterOrderId } = this.assertFinanceOrder(orderId);
     const amountCents = positiveCents(input.amountCents, '退款金额');
     if (input.refundedAt == null || input.refundedAt === '') throw new FinanceServiceError('VALIDATION_ERROR', '退款日期不能为空');
     const refundedAt = validDate(input.refundedAt);
     return withTransaction(this.options.database, (database) => {
-      const finance = this.repository.getOrderFinance(orderId);
+      const finance = this.repository.getOrderFinance(masterOrderId);
       const receivedCents = finance?.receivedCents ?? 0;
       if (amountCents > receivedCents) {
         throw new FinanceServiceError('REFUND_EXCEEDS_RECEIVED', `退款金额不能超过当前已收 ¥${(receivedCents / 100).toFixed(2)}`);
       }
       const timestamp = now();
       const refund = this.repository.insertRefund(database, {
-        orderId,
+        orderId: masterOrderId,
         refundedAt,
         amountCents,
         paymentMethod: normalizeText(input.paymentMethod),
@@ -363,7 +378,7 @@ export class FinanceService {
         createdAt: timestamp,
         updatedAt: timestamp,
       });
-      this.repository.recalculateOrderFinance(database, orderId);
+      this.repository.recalculateOrderFinanceGroup(database, masterOrderId);
       return refund;
     });
   }
@@ -378,8 +393,8 @@ export class FinanceService {
       ? refund.refundedAt
       : validDate(input.refundedAt);
     return withTransaction(this.options.database, (database) => {
-      const receivedBeforeUpdate = this.repository.sumReceipts(database, refund.orderId)
-        - (this.repository.sumRefunds(database, refund.orderId) - refund.amountCents);
+      const receivedBeforeUpdate = this.repository.sumReceiptsForOrderGroup(database, refund.orderId)
+        - (this.repository.sumRefundsForOrderGroup(database, refund.orderId) - refund.amountCents);
       if (amountCents > receivedBeforeUpdate) {
         throw new FinanceServiceError('REFUND_EXCEEDS_RECEIVED', `退款金额不能超过当前已收 ¥${(receivedBeforeUpdate / 100).toFixed(2)}`);
       }
@@ -392,7 +407,7 @@ export class FinanceService {
         updatedAt: now(),
       });
       if (!updated) throw new FinanceServiceError('REFUND_NOT_FOUND', '退款记录不存在');
-      this.repository.recalculateOrderFinance(database, refund.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, refund.orderId);
       return updated;
     });
   }
@@ -403,7 +418,7 @@ export class FinanceService {
     return withTransaction(this.options.database, (database) => {
       const deleted = this.repository.deleteRefund(database, refundId);
       if (!deleted) throw new FinanceServiceError('REFUND_NOT_FOUND', '退款记录不存在');
-      this.repository.recalculateOrderFinance(database, refund.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, refund.orderId);
       return deleted;
     });
   }
@@ -415,23 +430,24 @@ export class FinanceService {
     const deleted = this.repository.deleteProof(proofId);
     if (!deleted) throw new FinanceServiceError('PROOF_NOT_FOUND', '水单不存在');
     if (this.fileStore) await this.fileStore.deleteFile(deleted.relativePath).catch(() => undefined);
-    this.repository.recalculateOrderFinanceAtomic(proof.orderId);
+    this.repository.recalculateOrderFinanceGroupAtomic(proof.orderId);
     return proof;
   }
 
   createInvoice(orderId: number, input: FinanceInvoiceInput): FinanceInvoice {
-    const order = this.assertOrder(orderId);
+    const { order, masterOrderId } = this.assertFinanceOrder(orderId);
     if (Number(order.personal_invoice ?? 0) === 1) {
       throw new FinanceServiceError('VALIDATION_ERROR', '对私开普票仅做标记，不生成发票记录');
     }
     if (String(order.settlement_type ?? 'corporate') !== 'personal' && order.company_id == null) {
       throw new FinanceServiceError('COMPANY_REQUIRED', '请先为订单分配收款/开票公司，再创建开票申请');
     }
-    const payload = this.normalizeInvoice(orderId, input, 'incomplete');
-    this.assertInvoiceAmount(orderId, payload.amountCents);
+    // 拆分单不新增发票记录：新申请统一挂在财务主单上。
+    const payload = this.normalizeInvoice(masterOrderId, input, 'incomplete');
+    this.assertInvoiceAmount(masterOrderId, payload.amountCents);
     return withTransaction(this.options.database, (database) => {
       const invoice = this.repository.insertInvoice(database, payload);
-      this.repository.recalculateOrderFinance(database, orderId);
+      this.repository.recalculateOrderFinanceGroup(database, masterOrderId);
       return invoice;
     });
   }
@@ -444,7 +460,7 @@ export class FinanceService {
     this.assertInvoiceAmount(invoice.orderId, payload.amountCents, invoiceId);
     const updated = withTransaction(this.options.database, (database) => {
       if (!this.repository.updateInvoice(database, invoiceId, payload)) throw new FinanceServiceError('INVOICE_NOT_FOUND', '发票记录不存在');
-      this.repository.recalculateOrderFinance(database, invoice.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, invoice.orderId);
       return this.repository.getInvoice(invoiceId)!;
     });
     return updated;
@@ -467,7 +483,7 @@ export class FinanceService {
     if (!normalizeText(payload.invoiceNo)) throw new FinanceServiceError('VALIDATION_ERROR', '发票号码不能为空');
     return withTransaction(this.options.database, (database) => {
       if (!this.repository.updateInvoice(database, invoiceId, payload)) throw new FinanceServiceError('INVOICE_NOT_FOUND', '发票记录不存在');
-      this.repository.recalculateOrderFinance(database, invoice.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, invoice.orderId);
       return this.repository.getInvoice(invoiceId)!;
     });
   }
@@ -485,7 +501,7 @@ export class FinanceService {
     return withTransaction(this.options.database, (database) => {
       const payload = this.invoicePersistence(invoice.orderId, invoice, 'void', { voidedAt: now(), remark: normalizeText(note) || invoice.remark });
       this.repository.updateInvoice(database, invoiceId, payload);
-      this.repository.recalculateOrderFinance(database, invoice.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, invoice.orderId);
       return this.repository.getInvoice(invoiceId)!;
     });
   }
@@ -515,11 +531,15 @@ export class FinanceService {
     return deleted;
   }
 
-  private assertOrder(orderId: number): Record<string, unknown> {
-    const order = this.repository.getOrder(orderId);
+  /** 解析财务主单：拆分单/被合并单的财务操作都归口到主单。 */
+  private assertFinanceOrder(orderId: number): { order: Record<string, unknown>; masterOrderId: number } {
+    const masterOrderId = this.repository.resolveFinanceMasterOrderId(orderId);
+    const order = this.repository.getOrder(masterOrderId);
     if (!order) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单不存在');
-    if (!this.repository.getOrderFinance(orderId)) this.repository.ensureOrderFinance(orderId, Number(order.amount_cents ?? 0));
-    return order;
+    if (!this.repository.getOrderFinance(masterOrderId)) {
+      this.repository.ensureOrderFinance(masterOrderId, Number(order.amount_cents ?? 0));
+    }
+    return { order, masterOrderId };
   }
 
   private requireInvoice(invoiceId: number): FinanceInvoice {
@@ -529,8 +549,14 @@ export class FinanceService {
   }
 
   private assertInvoiceAmount(orderId: number, amountCents: number, excludeInvoiceId?: number): void {
-    const finance = this.repository.getOrderFinance(orderId) ?? this.repository.ensureOrderFinance(orderId, Number(this.repository.getOrder(orderId)?.amount_cents ?? 0));
-    const current = this.repository.listInvoices(orderId).filter((invoice) => invoice.status !== 'void' && invoice.id !== excludeInvoiceId).reduce((sum, invoice) => sum + invoice.amountCents, 0);
+    const { masterOrderId } = this.assertFinanceOrder(orderId);
+    const finance = this.repository.getOrderFinance(masterOrderId)
+      ?? this.repository.ensureOrderFinance(masterOrderId, Number(this.repository.getOrder(masterOrderId)?.amount_cents ?? 0));
+    // 同组发票合计，避免拆分单/合并单的发票架空主单应收。
+    const current = this.repository.listFinanceGroupOrderIds(masterOrderId)
+      .flatMap((id) => this.repository.listInvoices(id))
+      .filter((invoice) => invoice.status !== 'void' && invoice.id !== excludeInvoiceId)
+      .reduce((sum, invoice) => sum + invoice.amountCents, 0);
     if (current + amountCents > finance.receivableCents) throw new FinanceServiceError('INVOICE_AMOUNT_EXCEEDS_ORDER', '有效发票金额不能超过订单应收金额');
   }
 
@@ -551,7 +577,7 @@ export class FinanceService {
   private changeInvoiceStatus(invoice: FinanceInvoice, status: FinanceInvoice['status']): FinanceInvoice {
     return withTransaction(this.options.database, (database) => {
       this.repository.updateInvoice(database, invoice.id, this.invoicePersistence(invoice.orderId, invoice, status, { sentAt: status === 'sent' ? now() : invoice.sentAt }));
-      this.repository.recalculateOrderFinance(database, invoice.orderId);
+      this.repository.recalculateOrderFinanceGroup(database, invoice.orderId);
       return this.repository.getInvoice(invoice.id)!;
     });
   }

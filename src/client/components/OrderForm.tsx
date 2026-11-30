@@ -167,6 +167,18 @@ export interface OrderDraft {
   createdBy?: string;
   /** 线上新订单直接入账的收款金额（分）；仅新建线上订单使用。 */
   initialReceivedCents?: number;
+  /** 拆分单来源订单。 */
+  splitFromOrderId?: number | null;
+  splitFromOrderNo?: string | null;
+  /** 被合并订单的去向主单。 */
+  mergedIntoOrderId?: number | null;
+  mergedIntoOrderNo?: string | null;
+  /** 财务主单；拆分单和合并单的收款/发票读取该订单。 */
+  financeMasterOrderId?: number | null;
+  financeMasterOrderNo?: string | null;
+  /** 主单下的子单数量与摘要。 */
+  splitChildCount?: number;
+  splitChildren?: Array<{ id: number; orderNo: string; status: string; amountCents: number; itemCount: number; totalQuantity: number }>;
   financeSummary?: import('../../shared/finance').OrderFinanceLite | null;
 }
 
