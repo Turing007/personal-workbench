@@ -28,8 +28,8 @@ export type OrderStatus = (typeof ORDER_STATUS_SEQUENCE)[number];
  */
 export const ORDER_DRAFT_STATUS = 'draft' as const;
 
-/** 全量订单状态（含草稿），供类型与展示标签使用。 */
-export type AnyOrderStatus = OrderStatus | typeof ORDER_DRAFT_STATUS;
+/** 全量订单状态（含草稿和拆合归档状态），供类型与展示标签使用。 */
+export type AnyOrderStatus = OrderStatus | typeof ORDER_DRAFT_STATUS | 'merged' | 'merged_back' | 'split';
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   label_pending: '待打印箱唛',
@@ -44,14 +44,24 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
 export const ORDER_STATUS_LABELS_WITH_DRAFT: Record<AnyOrderStatus, string> = {
   ...ORDER_STATUS_LABELS,
   [ORDER_DRAFT_STATUS]: '草稿',
+  merged: '已合并',
+  merged_back: '已并入主单',
+  split: '已拆分',
 };
 
+export type ArchivedOrderStatus = 'merged' | 'merged_back' | 'split';
+
+/** 拆合归档状态：保留历史与财务关联，但不再参与备货/发货流程。 */
+export function isArchivedOrderStatus(status: unknown): status is ArchivedOrderStatus {
+  return status === 'merged' || status === 'merged_back' || status === 'split';
+}
+
 /**
- * 未发货状态：草稿不算（信息可能不全），已发货排除。
+ * 未发货状态：草稿、拆合归档不算，已发货排除。
  * 发货中仍属于未发完，允许继续处理和打印箱唛。
  */
 export function isUnshippedStatus(status: unknown): boolean {
-  return status !== ORDER_DRAFT_STATUS && status !== 'shipped';
+  return status !== ORDER_DRAFT_STATUS && status !== 'shipped' && !isArchivedOrderStatus(status);
 }
 
 export function isDraftStatus(status: unknown): status is typeof ORDER_DRAFT_STATUS {

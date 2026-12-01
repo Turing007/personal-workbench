@@ -49,9 +49,9 @@ export default function ShippingOrderMobileCard({ order, selected = false, onTog
 
   return <article className="order-card orders-shipping-mobile-card" aria-label={`发货中订单 ${order.orderNo}`}>
     <div className="order-card-head">
-      <input type="checkbox" className="orders-shipping-mobile-check" checked={selected} onChange={onToggleSelect} aria-label={`选择发货中订单${order.orderNo}`} />
+      <input type="checkbox" className="orders-shipping-mobile-check" checked={selected} onChange={onToggleSelect} aria-label={`选择发货中订单${order.orderNo}${order.splitChildIndex ? ` 子单 ${order.splitChildIndex}` : ''}`} />
       <div className="order-card-title">
-        <strong>{order.orderNo}</strong>
+        <strong>{order.splitChildIndex ? <span className="split-child-badge">子单 {order.splitChildIndex}</span> : null}{order.orderNo}</strong>
         <span>
           {order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · {order.orderedAt.replace('T', ' ')} ·{' '}
           {onEditRecipient

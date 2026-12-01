@@ -13,8 +13,32 @@ import { normalizeProductStatus, type ProductStatus } from '../../shared/product
 import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror } from '../../shared/product-purchase-quotes.js';
 import { cartonLabelRequirement } from '../../shared/customers.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
+import {
+  aggregateOrderFinanceForMerge,
+  getFinanceMasterSummaryRow,
+  getOrderFinanceSnapshot,
+  getFinanceGroupContext,
+  refreshGroupFinanceFromTransactions,
+  resolveFinanceMasterOrderId,
+  restoreOrderFinanceSnapshot,
+  zeroOrderFinance,
+  type OrderFinanceSnapshot,
+} from './order-finance-group.js';
 
 type SqlValue = string | number | null;
+
+/** 子单对外沿用主单单号；内部 order_no 仍保持唯一，供物流单/审计等底层记录使用。 */
+function orderDisplayNoSql(alias: string): string {
+  return `COALESCE(
+    (SELECT split_master.order_no FROM orders split_master WHERE split_master.id = ${alias}.split_from_order_id),
+    (SELECT finance_master.order_no FROM orders finance_master WHERE finance_master.id = ${alias}.finance_master_order_id),
+    ${alias}.order_no
+  )`;
+}
+
+function splitChildIndexSql(alias: string): string {
+  return `(SELECT COUNT(*) FROM orders split_sibling WHERE split_sibling.split_from_order_id = ${alias}.split_from_order_id AND split_sibling.id <= ${alias}.id)`;
+}
 
 export interface PackagingInput {
   id?: number | string;
@@ -1079,7 +1103,8 @@ export class DatabaseRepositories {
       const existing = database.prepare(`SELECT id, customer_id, customer_name, customer_contact_name, customer_contact_phone,
         customer_shipping_info, recipient_name, recipient_info, shipping_cents, tracking_no, payment_note, order_detail, remark,
         channel, settlement_type, company_id, payment_policy, deposit_percent, credit_days,
-        logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed
+        logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed,
+        finance_master_order_id
         FROM orders WHERE id = ?`).get(orderId) as Record<string, unknown> | undefined;
       if (!existing) return undefined;
       // 更新接口允许旧客户端只提交部分字段：字段缺失时沿用原值，不能用默认值把已有数据清空。
@@ -1148,14 +1173,26 @@ export class DatabaseRepositories {
           orderId,
         );
 
-      // 订单金额变动时同步财务快照，保证应收/未收/付款状态与订单实时一致
+      // 订单金额变动时同步财务快照，保证应收/未收/付款状态与订单实时一致。
+      // 已是财务主单（有拆分单/合并单挂着）时，应收是整组口径，不能按单个订单金额覆盖；
+      // 只按整组实际收款/退款重算已收与状态，非主单 finance 继续保持清零。
       const financeRow = database.prepare('SELECT received_cents FROM order_finance WHERE order_id = ?').get(orderId) as { received_cents?: unknown } | undefined;
       if (financeRow) {
-        const receivedCents = Number(financeRow.received_cents ?? 0);
-        database.prepare(`
-          UPDATE order_finance SET receivable_cents = ?, outstanding_cents = ?, payment_status = ?, updated_at = ?
-          WHERE order_id = ?
-        `).run(amountCents, calculateOutstandingCents(amountCents, receivedCents), deriveFinancePaymentStatus(amountCents, receivedCents), timestamp, orderId);
+        if (existing.finance_master_order_id != null) {
+          // 拆分单/被合并单的财务挂在主单上，编辑自身不能重新长出应收。
+          zeroOrderFinance(database, orderId);
+        } else {
+          const hasFinanceChildren = database.prepare('SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? LIMIT 1').get(orderId) !== undefined;
+          if (hasFinanceChildren) {
+            refreshGroupFinanceFromTransactions(database, orderId);
+          } else {
+            const receivedCents = Number(financeRow.received_cents ?? 0);
+            database.prepare(`
+              UPDATE order_finance SET receivable_cents = ?, outstanding_cents = ?, payment_status = ?, updated_at = ?
+              WHERE order_id = ?
+            `).run(amountCents, calculateOutstandingCents(amountCents, receivedCents), deriveFinancePaymentStatus(amountCents, receivedCents), timestamp, orderId);
+          }
+        }
       }
 
       if (options.preserveItems) {
@@ -1324,6 +1361,21 @@ export class DatabaseRepositories {
     });
   }
 
+  /**
+   * 拆分把全部产品行移出后原单没有明细：清空行和箱唛，只保留订单头与运费金额。
+   * 不走 updateOrder（自动箱唛要求至少一行产品），财务由拆分服务恢复原快照。
+   */
+  clearOrderItemsAndSetAmount(orderId: number, amountCents: number): boolean {
+    return withTransaction(this.database, (database) => {
+      database.prepare('DELETE FROM carton_labels WHERE order_id = ?').run(orderId);
+      database.prepare('DELETE FROM order_items WHERE order_id = ?').run(orderId);
+      const result = database
+        .prepare('UPDATE orders SET amount = ?, amount_cents = ?, updated_at = ? WHERE id = ?')
+        .run(amountCents / 100, amountCents, now(), orderId);
+      return Number(result.changes ?? 0) > 0;
+    });
+  }
+
   deleteOrder(orderId: number): { deleted: boolean; filePaths: string[] } {
     return withTransaction(this.database, (database) => {
       const filePaths = [
@@ -1354,13 +1406,16 @@ export class DatabaseRepositories {
 
   /** 订单详情用的轻量财务摘要，避免详情页加载全部水单/发票附件。 */
   getOrderFinanceLocks(orderId: number): { hasReceipt: boolean; hasValidInvoice: boolean; hasPendingProof: boolean; validInvoiceCents: number } {
+    // 拆分/合并后水单、收款、发票可能仍在同组其他订单上，编辑主单时要按整组判断锁定。
+    const orderIds = getFinanceGroupContext(this.database, orderId).orderIds;
+    const placeholders = orderIds.map(() => '?').join(', ');
     const row = this.database.prepare(`
       SELECT
-        EXISTS(SELECT 1 FROM finance_receipts WHERE order_id = ?) AS has_receipt,
-        EXISTS(SELECT 1 FROM finance_invoices WHERE order_id = ? AND status <> 'void') AS has_valid_invoice,
-        EXISTS(SELECT 1 FROM payment_proofs WHERE order_id = ? AND status = 'pending') AS has_pending_proof,
-        COALESCE((SELECT SUM(amount_cents) FROM finance_invoices WHERE order_id = ? AND status <> 'void'), 0) AS valid_invoice_cents
-    `).get(orderId, orderId, orderId, orderId);
+        EXISTS(SELECT 1 FROM finance_receipts WHERE order_id IN (${placeholders})) AS has_receipt,
+        EXISTS(SELECT 1 FROM finance_invoices WHERE order_id IN (${placeholders}) AND status <> 'void') AS has_valid_invoice,
+        EXISTS(SELECT 1 FROM payment_proofs WHERE order_id IN (${placeholders}) AND status = 'pending') AS has_pending_proof,
+        COALESCE((SELECT SUM(amount_cents) FROM finance_invoices WHERE order_id IN (${placeholders}) AND status <> 'void'), 0) AS valid_invoice_cents
+    `).get(...orderIds, ...orderIds, ...orderIds, ...orderIds);
     return {
       hasReceipt: Number(row?.has_receipt ?? 0) === 1,
       hasValidInvoice: Number(row?.has_valid_invoice ?? 0) === 1,
@@ -1370,12 +1425,87 @@ export class DatabaseRepositories {
   }
 
   getOrderFinanceSummary(orderId: number) {
-    return this.database.prepare(`
-      SELECT order_id, receivable_cents, received_cents, outstanding_cents, refunded_cents,
-        CASE WHEN received_cents > receivable_cents THEN received_cents - receivable_cents ELSE 0 END AS overpaid_cents,
-        payment_status, proof_status, invoice_status, updated_at
-      FROM order_finance WHERE order_id = ?
-    `).get(orderId);
+    // 拆分单/被合并单不再单独持有财务：详情、发货门槛统一读财务主单摘要。
+    return getFinanceMasterSummaryRow(this.database, orderId);
+  }
+
+  getOrderFinanceRecord(orderId: number): OrderFinanceSnapshot | undefined {
+    return getOrderFinanceSnapshot(this.database, orderId);
+  }
+
+  /** 拆分原单保留原应收与全部财务记录：updateOrder 重算后再恢复快照。 */
+  restoreOrderFinance(orderId: number, snapshot: OrderFinanceSnapshot): void {
+    restoreOrderFinanceSnapshot(this.database, orderId, snapshot);
+  }
+
+  zeroOrderFinance(orderId: number): void {
+    zeroOrderFinance(this.database, orderId);
+  }
+
+  /** 合并：把所选订单的 order_finance 汇总写回主单，并清零非主单。 */
+  aggregateOrderFinance(masterOrderId: number, snapshots: readonly OrderFinanceSnapshot[]): void {
+    aggregateOrderFinanceForMerge(this.database, masterOrderId, snapshots);
+  }
+
+  resolveFinanceMasterOrderId(orderId: number): number {
+    return resolveFinanceMasterOrderId(this.database, orderId);
+  }
+
+  listFinanceGroupOrderIds(orderId: number): number[] {
+    return getFinanceGroupContext(this.database, orderId).orderIds;
+  }
+
+  hasFinanceChildren(orderId: number): boolean {
+    return this.database.prepare('SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? LIMIT 1').get(orderId) !== undefined;
+  }
+
+  /** 设置拆分来源、合并去向和财务主单；null 明确清空，undefined 保持原值。 */
+  setOrderArchiveLinks(
+    orderId: number,
+    links: { splitFromOrderId?: number | null; mergedIntoOrderId?: number | null; financeMasterOrderId?: number | null },
+  ): void {
+    const assignments: string[] = [];
+    const values: SqlValue[] = [];
+    if (links.splitFromOrderId !== undefined) {
+      assignments.push('split_from_order_id = ?');
+      values.push(links.splitFromOrderId);
+    }
+    if (links.mergedIntoOrderId !== undefined) {
+      assignments.push('merged_into_order_id = ?');
+      values.push(links.mergedIntoOrderId);
+    }
+    if (links.financeMasterOrderId !== undefined) {
+      assignments.push('finance_master_order_id = ?');
+      values.push(links.financeMasterOrderId);
+    }
+    if (!assignments.length) return;
+    assignments.push('updated_at = ?');
+    values.push(now(), orderId);
+    this.database.prepare(`UPDATE orders SET ${assignments.join(', ')} WHERE id = ?`).run(...values);
+  }
+
+  /** 拆合后箱唛需要按新明细重排，当前箱唛标记为未打印（历史打印记录仍保留）。 */
+  clearOrderLabelPrintedAt(orderIds: readonly number[]): void {
+    if (!orderIds.length) return;
+    const placeholders = orderIds.map(() => '?').join(', ');
+    this.database.prepare(`UPDATE orders SET label_printed_at = NULL, updated_at = ? WHERE id IN (${placeholders})`)
+      .run(now(), ...orderIds);
+  }
+
+  deleteCartonLabelsForOrders(orderIds: readonly number[]): void {
+    if (!orderIds.length) return;
+    const placeholders = orderIds.map(() => '?').join(', ');
+    this.database.prepare(`DELETE FROM carton_labels WHERE order_id IN (${placeholders})`).run(...orderIds);
+  }
+
+  /** 冲销标贴扣减流水，让重新打包时按新明细重新扣；打印/调整流水保留。 */
+  deleteStickerConsumeTransactions(orderIds: readonly number[]): number {
+    if (!orderIds.length) return 0;
+    const placeholders = orderIds.map(() => '?').join(', ');
+    const result = this.database
+      .prepare(`DELETE FROM sticker_transactions WHERE kind = 'consume' AND order_id IN (${placeholders})`)
+      .run(...orderIds);
+    return Number(result.changes ?? 0);
   }
 
   /** 状态推进 + 标贴扣减放在同一事务，并用原状态做乐观校验，避免状态已变、台账未扣。 */
@@ -1492,7 +1622,8 @@ export class DatabaseRepositories {
     const statuses = (filters.statuses?.length ? filters.statuses : filters.status ? [filters.status] : [])
       .filter((status): status is string => typeof status === 'string' && status.length > 0);
     const values: SqlValue[] = [];
-    const conditions: string[] = [];
+    // 合并回主单的原子单只保留审计记录，不再出现在订单列表和统计里。
+    const conditions: string[] = ["o.status NOT IN ('merged', 'merged_back')"];
     if (statuses.length) {
       conditions.push(`o.status IN (${statuses.map(() => '?').join(', ')})`);
       values.push(...statuses);
@@ -1503,19 +1634,25 @@ export class DatabaseRepositories {
     }
     if (query) {
       conditions.push(`(
-        o.order_no LIKE ? OR o.customer_name LIKE ? OR o.recipient_name LIKE ? OR
+        ${orderDisplayNoSql('o')} LIKE ? OR o.order_no LIKE ? OR o.customer_name LIKE ? OR o.recipient_name LIKE ? OR
         o.recipient_info LIKE ? OR o.tracking_no LIKE ? OR EXISTS (
           SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND
             (oi.name LIKE ? OR oi.sku LIKE ? OR oi.specification LIKE ?)
         )
       )`);
-      values.push(...Array(8).fill(`%${query}%`));
+      values.push(...Array(9).fill(`%${query}%`));
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const count = Number(this.database.prepare(`SELECT COUNT(*) AS count FROM orders o ${where}`).get(...values)?.count ?? 0);
     const rows = this.database
       .prepare(
         `SELECT o.*, COALESCE(NULLIF(c.full_name, ''), c.short_name) AS company_name,
+          ${orderDisplayNoSql('o')} AS display_order_no,
+          ${splitChildIndexSql('o')} AS split_child_index,
+          (SELECT m.order_no FROM orders m WHERE m.id = o.finance_master_order_id) AS finance_master_order_no,
+          (SELECT s.order_no FROM orders s WHERE s.id = o.split_from_order_id) AS split_from_order_no,
+          (SELECT m.order_no FROM orders m WHERE m.id = o.merged_into_order_id) AS merged_into_order_no,
+          (SELECT COUNT(*) FROM orders child WHERE child.split_from_order_id = o.id) AS split_child_count,
           COALESCE(o.label_printed_at, (SELECT MAX(ph.printed_at) FROM print_histories ph JOIN print_history_labels phl ON phl.print_history_id = ph.id WHERE phl.order_id = o.id)) AS label_printed_at,
           COALESCE((SELECT SUM(cli.total_count) FROM carton_labels cl JOIN carton_label_items cli ON cli.carton_label_id = cl.id WHERE cl.order_id = o.id), 0) AS total_quantity,
           COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes,
@@ -1527,7 +1664,86 @@ export class DatabaseRepositories {
          ORDER BY o.ordered_at DESC, o.id DESC LIMIT ? OFFSET ?`,
       )
       .all(...values, pageSize, (page - 1) * pageSize);
-    return { rows, total: count, page, pageSize };
+    return {
+      rows: (rows as Array<Record<string, unknown>>).map((row) => ({
+        ...row,
+        order_no: String(row.display_order_no ?? row.order_no ?? ''),
+      })),
+      total: count,
+      page,
+      pageSize,
+    };
+  }
+
+  /** 合并候选：同客户、同渠道、同收件信息，且没有发货/拆合关联的未归档订单。 */
+  listMergeCandidateOrders(orderId: number): Array<Record<string, unknown>> {
+    const source = this.database.prepare(`
+      SELECT customer_id, customer_name, channel, recipient_name, recipient_info
+      FROM orders WHERE id = ?
+    `).get(orderId) as Record<string, unknown> | undefined;
+    if (!source) return [];
+    const customerId = source.customer_id == null ? null : Number(source.customer_id);
+    const customerName = String(source.customer_name ?? '').trim().toLowerCase();
+    const values: SqlValue[] = [orderId];
+    const conditions = [
+      'o.id <> ?',
+      `o.status NOT IN ('merged', 'split', 'shipping', 'shipped')`,
+      'o.finance_master_order_id IS NULL',
+      'o.merged_into_order_id IS NULL',
+      'NOT EXISTS (SELECT 1 FROM orders child WHERE child.finance_master_order_id = o.id)',
+      'NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)',
+      'NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.shipped_quantity, 0) > 0)',
+      'COALESCE(o.channel, \'offline\') = ?',
+      'TRIM(COALESCE(o.recipient_name, \'\')) = ?',
+      'TRIM(COALESCE(o.recipient_info, \'\')) = ?',
+    ];
+    values.push(String(source.channel ?? 'offline'), String(source.recipient_name ?? '').trim(), String(source.recipient_info ?? '').trim());
+    if (customerId != null) {
+      conditions.push('o.customer_id = ?');
+      values.push(customerId);
+    } else {
+      conditions.push('o.customer_id IS NULL AND lower(trim(COALESCE(o.customer_name, \'\'))) = ?');
+      values.push(customerName);
+    }
+    return this.database.prepare(`
+      SELECT o.id, o.order_no, o.ordered_at, o.status, o.channel, o.customer_id, o.customer_name,
+        o.recipient_name, o.recipient_info, o.amount_cents, o.shipping_cents,
+        f.receivable_cents, f.received_cents,
+        (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+        COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_quantity,
+        COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
+      FROM orders o
+      LEFT JOIN order_finance f ON f.order_id = o.id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY o.ordered_at DESC, o.id DESC
+    `).all(...values) as Array<Record<string, unknown>>;
+  }
+
+  /** 同一主单下的其他可合并子单：合并结果是回到主单，因此只列兄弟子单。 */
+  listSplitSiblingCandidates(orderId: number): Array<Record<string, unknown>> {
+    const source = this.database.prepare(`
+      SELECT split_from_order_id, finance_master_order_id FROM orders WHERE id = ?
+    `).get(orderId) as Record<string, unknown> | undefined;
+    const rootId = source?.split_from_order_id == null ? null : Number(source.split_from_order_id);
+    const financeMasterId = source?.finance_master_order_id == null ? null : Number(source.finance_master_order_id);
+    if (rootId == null || rootId !== financeMasterId) return [];
+    return this.database.prepare(`
+      SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, ${splitChildIndexSql('o')} AS split_child_index,
+        o.ordered_at, o.status, o.channel, o.customer_id, o.customer_name,
+        o.recipient_name, o.recipient_info, o.amount_cents, o.shipping_cents,
+        f.receivable_cents, f.received_cents,
+        (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+        COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_quantity,
+        COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
+      FROM orders o
+      LEFT JOIN order_finance f ON f.order_id = o.id
+      WHERE o.id <> ? AND o.split_from_order_id = ? AND o.finance_master_order_id = ?
+        AND o.status NOT IN ('merged', 'split', 'shipping', 'shipped')
+        AND o.merged_into_order_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)
+        AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.shipped_quantity, 0) > 0)
+      ORDER BY o.id
+    `).all(orderId, rootId, rootId) as Array<Record<string, unknown>>;
   }
 
   /**
@@ -1541,7 +1757,7 @@ export class DatabaseRepositories {
 
     const counts: Record<string, number> = { all: 0 };
     const statusRows = this.database
-      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE 1 = 1${channelCondition} GROUP BY o.status`)
+      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back')${channelCondition} GROUP BY o.status`)
       .all(...channelValues);
     for (const row of statusRows) {
       const status = String(row.status ?? '');
@@ -1553,7 +1769,7 @@ export class DatabaseRepositories {
 
     const channelCounts: Record<string, number> = { online: 0, offline: 0 };
     const channelRows = this.database
-      .prepare('SELECT o.channel AS channel, COUNT(*) AS count FROM orders o GROUP BY o.channel')
+      .prepare("SELECT o.channel AS channel, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back') GROUP BY o.channel")
       .all();
     for (const row of channelRows) {
       const value = String(row.channel ?? '');
@@ -1566,14 +1782,14 @@ export class DatabaseRepositories {
         `SELECT COUNT(*) AS count,
           COALESCE(SUM(COALESCE(o.amount_cents, CAST(ROUND(o.amount * 100) AS INTEGER))), 0) AS cents
          FROM orders o
-         WHERE o.status <> 'draft' AND date(o.ordered_at, '+8 hours') = date('now', '+8 hours')${channelCondition}`,
+         WHERE o.status NOT IN ('draft', 'merged', 'merged_back') AND date(o.ordered_at, '+8 hours') = date('now', '+8 hours')${channelCondition}`,
       )
       .get(...channelValues);
 
     const unassignedRow = this.database
       .prepare(
         `SELECT COUNT(*) AS count FROM orders o
-         WHERE o.status <> 'draft' AND COALESCE(o.settlement_type, 'corporate') <> 'personal'
+         WHERE o.status NOT IN ('draft', 'merged', 'merged_back') AND COALESCE(o.settlement_type, 'corporate') <> 'personal'
            AND o.company_id IS NULL${channelCondition}`,
       )
       .get(...channelValues);
@@ -1590,6 +1806,13 @@ export class DatabaseRepositories {
   getOrderDetail(orderId: number) {
     const order = this.database.prepare(`
       SELECT o.*, COALESCE(NULLIF(c.full_name, ''), c.short_name) AS company_name,
+        ${orderDisplayNoSql('o')} AS display_order_no,
+        ${splitChildIndexSql('o')} AS split_child_index,
+        (SELECT m.order_no FROM orders m WHERE m.id = o.finance_master_order_id) AS finance_master_order_no,
+        (SELECT s.order_no FROM orders s WHERE s.id = o.split_from_order_id) AS split_from_order_no,
+        (SELECT m.order_no FROM orders m WHERE m.id = o.merged_into_order_id) AS merged_into_order_no,
+        (SELECT COUNT(*) FROM orders child WHERE child.split_from_order_id = o.id) AS split_child_count,
+        COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes,
         (SELECT COUNT(*) FROM sticker_transactions st WHERE st.order_id = o.id AND st.kind = 'consume') AS sticker_consumed_count,
         (SELECT json_group_array(json_object('customerProductId', cp.id, 'name', cp.name, 'file', COALESCE((SELECT cpa.relative_path FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), cp.sticker_file_relative_path), 'fileName', COALESCE((SELECT cpa.original_name FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), ''), 'remaining', COALESCE((SELECT SUM(st.quantity) FROM sticker_transactions st WHERE st.customer_product_id = cp.id), 0), 'required', oi.quantity))
           FROM order_items oi JOIN customer_products cp ON cp.id = oi.customer_product_id
@@ -1626,7 +1849,25 @@ export class DatabaseRepositories {
     const proofs = this.database.prepare('SELECT * FROM payment_proofs WHERE order_id = ? ORDER BY created_at, id').all(orderId);
     const contracts = this.listOrderContracts(orderId);
     const orderDetailImages = this.listOrderDetailImages(orderId);
-    return { ...order, items, labels, paymentProofs: proofs, contracts, orderDetailImages };
+    const splitChildren = this.database.prepare(`
+      SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, ${splitChildIndexSql('o')} AS split_child_index,
+        o.status, o.amount_cents, o.created_at,
+        (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+        COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_quantity
+      FROM orders o WHERE o.split_from_order_id = ? ORDER BY o.id
+    `).all(orderId);
+    const displayOrderNo = String(order.display_order_no ?? order.order_no ?? '');
+    return {
+      ...order,
+      internal_order_no: String(order.order_no ?? ''),
+      order_no: displayOrderNo,
+      items,
+      labels,
+      paymentProofs: proofs,
+      contracts,
+      orderDetailImages,
+      splitChildren,
+    };
   }
 
   getOrderItemImages(orderId: number): Record<number, Array<{ url: string; name: string; mimeType: string }>> {
@@ -1684,9 +1925,9 @@ export class DatabaseRepositories {
   /** 列出某临时客户名称下尚未挂接正式客户的订单（含草稿，不分创建人），供转正预览与挂接。 */
   listTemporaryOrdersByName(name: string): Array<{ id: number; orderNo: string; customerName: string; status: string }> {
     const rows = this.database.prepare(`
-      SELECT id, order_no, customer_name, status FROM orders
-      WHERE customer_id IS NULL AND lower(trim(customer_name)) = lower(trim(?))
-      ORDER BY ordered_at DESC, id DESC
+      SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, o.customer_name, o.status FROM orders o
+      WHERE o.customer_id IS NULL AND o.status NOT IN ('merged', 'merged_back') AND lower(trim(o.customer_name)) = lower(trim(?))
+      ORDER BY o.ordered_at DESC, o.id DESC
     `).all(name) as Array<Record<string, unknown>>;
     return rows.map((row) => ({
       id: Number(row.id),
@@ -1800,6 +2041,22 @@ export class DatabaseRepositories {
 
   getOrderContract(contractId: number) {
     return this.database.prepare('SELECT * FROM order_contracts WHERE id = ?').get(contractId);
+  }
+
+  /** 拆分为子单后，产品行附件已复制到子单，主单只保留订单级附件。 */
+  deleteLineContractsForOrder(orderId: number): string[] {
+    const rows = this.database.prepare(`
+      SELECT id, relative_path FROM order_contracts
+      WHERE order_id = ? AND source_customer_product_id IS NOT NULL
+        AND relative_path LIKE 'order-item-requirements/%'
+    `).all(orderId) as Array<{ id?: unknown; relative_path?: unknown }>;
+    if (!rows.length) return [];
+    this.database.prepare(`
+      DELETE FROM order_contracts
+      WHERE order_id = ? AND source_customer_product_id IS NOT NULL
+        AND relative_path LIKE 'order-item-requirements/%'
+    `).run(orderId);
+    return rows.map((row) => String(row.relative_path ?? '')).filter(Boolean);
   }
 
   deleteOrderContract(contractId: number): { relativePath: string; orderId: number } | undefined {
@@ -1923,7 +2180,7 @@ export class DatabaseRepositories {
     const orders = this.database
       .prepare(
         `SELECT sbo.id AS batch_order_id, sbo.order_id, sbo.tracking_no, sbo.sort_order,
-            o.order_no, o.status, o.recipient_info,
+            ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info,
             COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
          FROM shipment_batch_orders sbo JOIN orders o ON o.id = sbo.order_id
          WHERE sbo.batch_id = ? ORDER BY sbo.sort_order, sbo.id`,
@@ -2006,8 +2263,10 @@ export class DatabaseRepositories {
   /** 账期额度：该客户已有发货中/已发货账期订单的未收 + 本单应收不能超过额度；额度 0 表示不限额。 */
   private assertCreditLimit(database: DatabaseSync, orderId: number): void {
     const order = database.prepare(`
-      SELECT o.id, o.order_no, o.customer_id, o.amount_cents, o.payment_policy, f.receivable_cents
-      FROM orders o LEFT JOIN order_finance f ON f.order_id = o.id WHERE o.id = ?
+      SELECT o.id, o.order_no, o.customer_id, o.amount_cents, o.payment_policy,
+        f.receivable_cents AS finance_receivable_cents
+      FROM orders o LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id)
+      WHERE o.id = ?
     `).get(orderId) as Record<string, unknown> | undefined;
     if (!order || normalizePaymentPolicy(order.payment_policy) !== 'credit') return;
     const customerId = order.customer_id == null ? null : Number(order.customer_id);
@@ -2015,11 +2274,18 @@ export class DatabaseRepositories {
     const customer = database.prepare('SELECT credit_limit_cents FROM customers WHERE id = ?').get(customerId) as { credit_limit_cents?: unknown } | undefined;
     const limitCents = Math.max(0, Number(customer?.credit_limit_cents ?? 0));
     if (!limitCents) return;
+    // 拆合后的额度占用按财务主单统计，并排除当前订单所在的整个财务组，避免主单应收重复计算。
+    const masterOrderId = resolveFinanceMasterOrderId(database, orderId);
     const usedCents = Number((database.prepare(`
       SELECT COALESCE(SUM(f.outstanding_cents), 0) AS used
       FROM orders o JOIN order_finance f ON f.order_id = o.id
-      WHERE o.customer_id = ? AND o.id <> ? AND o.payment_policy = 'credit' AND o.status IN ('shipping', 'shipped')
-    `).get(customerId, orderId) as { used?: unknown } | undefined)?.used ?? 0);
+      WHERE o.customer_id = ? AND o.id <> ? AND o.payment_policy = 'credit'
+        AND o.finance_master_order_id IS NULL
+        AND (
+          o.status IN ('shipping', 'shipped')
+          OR EXISTS (SELECT 1 FROM orders child WHERE child.finance_master_order_id = o.id AND child.status IN ('shipping', 'shipped'))
+        )
+    `).get(customerId, masterOrderId) as { used?: unknown } | undefined)?.used ?? 0);
     const receivableCents = Number(order.finance_receivable_cents ?? order.amount_cents ?? 0);
     if (usedCents + receivableCents > limitCents) {
       throw new Error(`客户账期额度不足：已用 ¥${(usedCents / 100).toFixed(2)} + 本单 ¥${(receivableCents / 100).toFixed(2)}，超过额度 ¥${(limitCents / 100).toFixed(2)}；请先收款或调整额度`);
@@ -2048,12 +2314,19 @@ export class DatabaseRepositories {
       SELECT o.id, o.order_no, o.customer_id, COALESCE(NULLIF(c.name, ''), NULLIF(o.customer_name, ''), '临时客户') AS customer_name,
         COALESCE(c.credit_limit_cents, 0) AS credit_limit_cents,
         f.receivable_cents, f.received_cents, f.outstanding_cents, o.credit_days,
-        COALESCE((SELECT MAX(s.shipped_at) FROM shipments s WHERE s.order_id = o.id), '') AS last_shipped_at,
-        COALESCE((SELECT MAX(fr.received_at) FROM finance_receipts fr WHERE fr.order_id = o.id), '') AS last_receipt_at
+        COALESCE((SELECT MAX(s.shipped_at) FROM shipments s
+          WHERE s.order_id = o.id OR s.order_id IN (SELECT child.id FROM orders child WHERE child.finance_master_order_id = o.id)), '') AS last_shipped_at,
+        COALESCE((SELECT MAX(fr.received_at) FROM finance_receipts fr
+          WHERE fr.order_id = o.id OR fr.order_id IN (SELECT child.id FROM orders child WHERE child.finance_master_order_id = o.id)), '') AS last_receipt_at
       FROM orders o
       JOIN order_finance f ON f.order_id = o.id
       LEFT JOIN customers c ON c.id = o.customer_id
-      WHERE o.payment_policy = 'credit' AND o.status IN ('shipping', 'shipped')
+      WHERE o.payment_policy = 'credit'
+        AND o.finance_master_order_id IS NULL
+        AND (
+          o.status IN ('shipping', 'shipped')
+          OR EXISTS (SELECT 1 FROM orders child WHERE child.finance_master_order_id = o.id AND child.status IN ('shipping', 'shipped'))
+        )
       ORDER BY o.id
     `).all() as Array<Record<string, unknown>>;
     return rows.map((row) => ({
@@ -2084,13 +2357,14 @@ export class DatabaseRepositories {
     const rows = this.database.prepare(`
       SELECT order_id, order_no, received_at, amount_cents, payment_method, note, kind
       FROM (
-        SELECT fr.order_id, o.order_no, fr.received_at, fr.amount_cents, fr.payment_method, fr.note, 'receipt' AS kind
+        SELECT m.id AS order_id, m.order_no, fr.received_at, fr.amount_cents, fr.payment_method, fr.note, 'receipt' AS kind
         FROM finance_receipts fr
         JOIN orders o ON o.id = fr.order_id
-        WHERE o.payment_policy = 'credit' AND o.customer_id = ?
+        JOIN orders m ON m.id = COALESCE(o.finance_master_order_id, o.id)
+        WHERE m.payment_policy = 'credit' AND m.customer_id = ?
           AND fr.received_at >= ? AND fr.received_at <= ?
         UNION ALL
-        SELECT rf.order_id, o.order_no, rf.refunded_at AS received_at, -rf.amount_cents AS amount_cents,
+        SELECT m.id AS order_id, m.order_no, rf.refunded_at AS received_at, -rf.amount_cents AS amount_cents,
           rf.payment_method,
           CASE
             WHEN rf.reason <> '' AND rf.note <> '' THEN '退款：' || rf.reason || ' · ' || rf.note
@@ -2100,7 +2374,8 @@ export class DatabaseRepositories {
           'refund' AS kind
         FROM finance_refunds rf
         JOIN orders o ON o.id = rf.order_id
-        WHERE o.payment_policy = 'credit' AND o.customer_id = ?
+        JOIN orders m ON m.id = COALESCE(o.finance_master_order_id, o.id)
+        WHERE m.payment_policy = 'credit' AND m.customer_id = ?
           AND rf.refunded_at >= ? AND rf.refunded_at <= ?
       ) combined
       ORDER BY received_at, kind
@@ -2123,11 +2398,11 @@ export class DatabaseRepositories {
       if (!batch) throw new Error('发货批次不存在');
       const orders = database
         .prepare(
-          `SELECT sbo.*, o.id, o.order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
+          `SELECT sbo.*, o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
             f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents,
             COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
            FROM shipment_batch_orders sbo JOIN orders o ON o.id = sbo.order_id
-           LEFT JOIN order_finance f ON f.order_id = o.id
+           LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id)
            WHERE sbo.batch_id = ? ORDER BY sbo.sort_order`,
         )
         .all(batchId);
@@ -2159,10 +2434,10 @@ export class DatabaseRepositories {
           .run(`BATCH-${timestamp.replace(/[-:TZ.]/g, '').slice(0, 14)}-${randomUUID().slice(0, 8)}`, timestamp),
       );
       const selectOrder = database.prepare(
-        `SELECT o.id, o.order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
+        `SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
           f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents,
           COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
-         FROM orders o LEFT JOIN order_finance f ON f.order_id = o.id WHERE o.id = ?`,
+         FROM orders o LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id) WHERE o.id = ?`,
       );
       const insertBatchOrder = database.prepare('INSERT INTO shipment_batch_orders (batch_id, order_id, tracking_no, sort_order) VALUES (?, ?, ?, ?)');
       const insertShipment = database.prepare(
@@ -2229,7 +2504,7 @@ export class DatabaseRepositories {
   listOrderShipments(orderId: number): ShipmentRecord[] {
     const rows = this.database
       .prepare(`
-        SELECT s.*, o.order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
+        SELECT s.*, ${orderDisplayNoSql('o')} AS order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
           sb.batch_no,
           COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
         FROM shipments s
@@ -2246,7 +2521,7 @@ export class DatabaseRepositories {
   getShipment(shipmentId: number): ShipmentRecord | undefined {
     const row = this.database
       .prepare(`
-        SELECT s.*, o.order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
+        SELECT s.*, ${orderDisplayNoSql('o')} AS order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
           sb.batch_no,
           COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
         FROM shipments s
@@ -2262,7 +2537,7 @@ export class DatabaseRepositories {
   listBatchShipments(batchId: number): ShipmentRecord[] {
     const rows = this.database
       .prepare(`
-        SELECT s.*, o.order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
+        SELECT s.*, ${orderDisplayNoSql('o')} AS order_no, o.customer_name AS order_customer_name, o.recipient_name AS order_recipient_name,
           sb.batch_no,
           COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
         FROM shipments s
@@ -2283,7 +2558,7 @@ export class DatabaseRepositories {
     options: { trackingNo: string; shippedAt: string },
   ): ShipmentRecord | undefined {
     const order = this.database.prepare(`
-      SELECT o.order_no, o.status, o.customer_name, o.recipient_name, o.recipient_info,
+      SELECT ${orderDisplayNoSql('o')} AS order_no, o.status, o.customer_name, o.recipient_name, o.recipient_info,
         COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name
       FROM orders o LEFT JOIN companies c ON c.id = o.company_id WHERE o.id = ?
     `).get(orderId) as Record<string, unknown> | undefined;
@@ -2349,10 +2624,11 @@ export class DatabaseRepositories {
         database.prepare("INSERT INTO shipment_batches (batch_no, status, created_at) VALUES (?, 'draft', ?)").run(batchNo, timestamp),
       );
       const selectOrder = database.prepare(`
-        SELECT o.id, o.order_no, o.status, o.customer_name, o.recipient_name, o.recipient_info, o.amount_cents,
+        SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, ${splitChildIndexSql('o')} AS split_child_index,
+          o.status, o.customer_name, o.recipient_name, o.recipient_info, o.amount_cents,
           o.payment_policy, o.customer_id,
           f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents
-        FROM orders o LEFT JOIN order_finance f ON f.order_id = o.id WHERE o.id = ?
+        FROM orders o LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id) WHERE o.id = ?
       `);
       const selectItems = database.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY sort_order, id');
       const insertShipment = database.prepare(`
@@ -2408,7 +2684,7 @@ export class DatabaseRepositories {
           totalBoxes,
           String(order.recipient_info ?? ''),
           batchId,
-          `${String(order.order_no ?? entry.orderId)}-FH${previousShipments + 1}`,
+          `${String(order.order_no ?? entry.orderId)}${Number(order.split_child_index ?? 0) > 0 ? `-子单${order.split_child_index}` : ''}-FH${previousShipments + 1}`,
           String(order.customer_name ?? ''),
           String(order.recipient_name ?? ''),
         ));

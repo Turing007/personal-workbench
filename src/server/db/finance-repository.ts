@@ -27,6 +27,13 @@ import type { CompanyReceiptBreakdownRow, CompanyStatsRow } from '../../shared/c
 import { UNASSIGNED_COMPANY_NAME } from '../../shared/companies.js';
 import type { OrderProfitSummary } from '../../shared/order-profit.js';
 import { calculateOrderProfit } from '../../shared/order-profit.js';
+import {
+  getFinanceGroupContext,
+  refreshGroupFinanceFromTransactions,
+  resolveFinanceMasterOrderId,
+  sumReceiptsForOrders,
+  sumRefundsForOrders,
+} from './order-finance-group.js';
 
 interface SqlRow { [key: string]: unknown }
 
@@ -282,6 +289,40 @@ export class FinanceRepository {
     return mapFinance(this.database.prepare('SELECT * FROM order_finance WHERE order_id = ?').get(orderId) as SqlRow | undefined);
   }
 
+  /** 拆分单/被合并单返回其财务主单；普通订单返回自身。 */
+  resolveFinanceMasterOrderId(orderId: number): number {
+    return resolveFinanceMasterOrderId(this.database, orderId);
+  }
+
+  listFinanceGroupOrderIds(orderId: number): number[] {
+    return getFinanceGroupContext(this.database, orderId).orderIds;
+  }
+
+  /**
+   * 财务组重算：非主单不单独保应收，主单应收保持拆合时的口径；
+   * 已收/退款/水单/发票状态按整组记录求和，非主单 finance 始终清零。
+   */
+  recalculateOrderFinanceGroup(database: DatabaseSync, orderId: number): OrderFinanceSummary {
+    const context = getFinanceGroupContext(database, orderId);
+    if (context.orderIds.length <= 1) return this.recalculateOrderFinance(database, context.masterOrderId);
+    const row = refreshGroupFinanceFromTransactions(database, context.masterOrderId);
+    const mapped = mapFinance(row);
+    if (!mapped) throw new Error('财务主单记录重算失败');
+    return mapped;
+  }
+
+  recalculateOrderFinanceGroupAtomic(orderId: number): OrderFinanceSummary {
+    return withTransaction(this.database, (database) => this.recalculateOrderFinanceGroup(database, orderId));
+  }
+
+  sumReceiptsForOrderGroup(database: DatabaseSync, orderId: number): number {
+    return sumReceiptsForOrders(database, getFinanceGroupContext(database, orderId).orderIds);
+  }
+
+  sumRefundsForOrderGroup(database: DatabaseSync, orderId: number): number {
+    return sumRefundsForOrders(database, getFinanceGroupContext(database, orderId).orderIds);
+  }
+
   recalculateOrderFinance(database: DatabaseSync, orderId: number): OrderFinanceSummary {
     const order = database.prepare('SELECT amount_cents FROM orders WHERE id = ?').get(orderId) as SqlRow | undefined;
     if (!order) throw new Error('订单不存在');
@@ -326,6 +367,8 @@ export class FinanceRepository {
     const pageSize = Math.min(200, Math.max(1, Math.trunc(filters.pageSize ?? 50)));
     const values: Array<string | number> = [];
     const conditions: string[] = [];
+    // 财务列表只列财务主单：拆分单/被合并单的财务挂在主单上，不能重复出现。
+    conditions.push('o.finance_master_order_id IS NULL');
     if (filters.paymentStatus) { conditions.push('f.payment_status = ?'); values.push(filters.paymentStatus); }
     if (filters.proofStatus) { conditions.push('f.proof_status = ?'); values.push(filters.proofStatus); }
     if (filters.invoiceStatus) { conditions.push('f.invoice_status = ?'); values.push(filters.invoiceStatus); }
@@ -402,7 +445,8 @@ export class FinanceRepository {
         COALESCE(SUM(CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN o.amount_cents - ${ORDER_TOTAL_COST_SQL} ELSE 0 END), 0) AS profit_cents,
         COALESCE(SUM(CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN 1 ELSE 0 END), 0) AS profit_order_count,
         COALESCE(SUM(CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN 0 ELSE 1 END), 0) AS cost_pending_order_count,
-        COALESCE(SUM((SELECT COUNT(*) FROM payment_proofs p WHERE p.order_id = f.order_id AND p.status = 'pending')), 0) AS pending_proof_count,
+        COALESCE(SUM((SELECT COUNT(*) FROM payment_proofs p JOIN orders po ON po.id = p.order_id
+          WHERE COALESCE(po.finance_master_order_id, po.id) = f.order_id AND p.status = 'pending')), 0) AS pending_proof_count,
         COALESCE(SUM(CASE WHEN f.invoice_status IN ('incomplete', 'pending_issue', 'issued')
           AND COALESCE(o.settlement_type, 'corporate') <> 'personal' THEN 1 ELSE 0 END), 0) AS pending_invoice_count
       FROM order_finance f
@@ -759,6 +803,7 @@ export class FinanceRepository {
       FROM order_finance f
       JOIN orders o ON o.id = f.order_id
       WHERE COALESCE(o.settlement_type, 'corporate') <> 'personal'
+        AND o.finance_master_order_id IS NULL
         AND f.invoice_status IN ('not_requested', 'incomplete', 'pending_issue')
         ${invoiceMonth} ${channelSql}
       GROUP BY o.company_id
@@ -810,7 +855,8 @@ export class FinanceRepository {
       values.push(amountCents, amountCents);
     }
     const searchWhere = conditions.join(' OR ');
-    const where = channel ? `(${searchWhere}) AND o.channel = ?` : searchWhere;
+    // 只定位财务主单；拆分单/被合并单不作为独立财务单据出现。
+    const where = `(${searchWhere}) AND o.finance_master_order_id IS NULL${channel ? ' AND o.channel = ?' : ''}`;
     if (channel) values.push(channel);
     const rows = this.database.prepare(`
       SELECT o.id AS order_id, o.order_no, o.customer_name, o.recipient_name, o.ordered_at AS order_date,
@@ -919,10 +965,13 @@ export class FinanceRepository {
   }
 
   getOrderDetail(orderId: number): FinanceOrderDetail | undefined {
-    const order = this.getOrder(orderId);
-    const finance = this.getOrderFinance(orderId);
+    // 拆分单/被合并单统一返回主单详情；同组的水单、收款、退款、发票合并展示，记录 ID 不变。
+    const context = getFinanceGroupContext(this.database, orderId);
+    const masterOrderId = context.masterOrderId;
+    const order = this.getOrder(masterOrderId);
+    const finance = this.getOrderFinance(masterOrderId);
     if (!order || !finance) return undefined;
-    const items = this.database.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY sort_order, id').all(orderId) as SqlRow[];
+    const items = this.database.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY sort_order, id').all(masterOrderId) as SqlRow[];
     const profit = calculateOrderProfit({
       amountCents: numberValue(order, 'amount_cents'),
       items: items.map((item) => ({
@@ -940,6 +989,15 @@ export class FinanceRepository {
       otherCostCents: order.other_cost_cents == null ? null : numberValue(order, 'other_cost_cents'),
       costConfirmed: numberValue(order, 'cost_confirmed') === 1,
     });
-    return { order, finance, profit, proofs: this.listProofs(orderId), receipts: this.listReceipts(orderId), refunds: this.listRefunds(orderId), invoices: this.listInvoices(orderId) };
+    const groupOrderIds = context.orderIds;
+    const proofs = groupOrderIds.flatMap((id) => this.listProofs(id))
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id - left.id);
+    const receipts = groupOrderIds.flatMap((id) => this.listReceipts(id))
+      .sort((left, right) => right.receivedAt.localeCompare(left.receivedAt) || right.id - left.id);
+    const refunds = groupOrderIds.flatMap((id) => this.listRefunds(id))
+      .sort((left, right) => right.refundedAt.localeCompare(left.refundedAt) || right.id - left.id);
+    const invoices = groupOrderIds.flatMap((id) => this.listInvoices(id))
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id - left.id);
+    return { order, finance, profit, proofs, receipts, refunds, invoices };
   }
 }

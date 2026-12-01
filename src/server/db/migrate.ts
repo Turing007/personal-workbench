@@ -6,7 +6,7 @@ import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesT
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 56;
+const CURRENT_SCHEMA_VERSION = 57;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -1930,6 +1930,15 @@ function migrateVersionFiftySix(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '56', now);
 }
 
+/** 订单拆分合并：记录拆分来源、合并去向和财务主单。 */
+function migrateVersionFiftySeven(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'split_from_order_id', 'INTEGER');
+  addColumnIfMissing(database, 'orders', 'merged_into_order_id', 'INTEGER');
+  addColumnIfMissing(database, 'orders', 'finance_master_order_id', 'INTEGER');
+  database.exec('CREATE INDEX IF NOT EXISTS idx_orders_finance_master ON orders(finance_master_order_id)');
+  upsertSetting(database, 'schema_version', '57', now);
+}
+
 function migrateVersionFortyEight(database: DatabaseSync, now: string): void {
   const customerColumns: Array<[string, string]> = [
     ['payment_policy', "TEXT NOT NULL DEFAULT 'before_ship'"],
@@ -2101,6 +2110,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftyFour(transactionDatabase, now);
     migrateVersionFiftyFive(transactionDatabase, now);
     migrateVersionFiftySix(transactionDatabase, now);
+    migrateVersionFiftySeven(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

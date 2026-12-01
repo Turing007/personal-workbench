@@ -99,6 +99,8 @@ const RULES: AuditRule[] = [
   { method: 'POST', route: '/api/orders/:id/status', action: 'order.status', entityType: 'order', summary: '修改订单状态' },
   { method: 'PATCH', route: '/api/orders/:id/tracking', action: 'order.tracking', entityType: 'order', summary: '修改物流单号' },
   { method: 'POST', route: '/api/orders/:id/publish', action: 'order.publish', entityType: 'order', summary: '发布订单' },
+  { method: 'POST', route: '/api/orders/:id/split', action: 'order.split', entityType: 'order', summary: '拆分订单' },
+  { method: 'POST', route: '/api/orders/merge', action: 'order.merge', entityType: 'order', summary: '合并订单' },
   { method: 'POST', route: '/api/orders/:id/contracts', action: 'order.contract_upload', entityType: 'order', summary: '上传订单合同' },
   { method: 'POST', route: '/api/orders/:id/contracts/generate', action: 'order.contract_generate', entityType: 'order', summary: '生成订单合同' },
   { method: 'DELETE', route: '/api/order-contracts/:id', action: 'order.contract_delete', entityType: 'order_contract', summary: '删除订单合同' },

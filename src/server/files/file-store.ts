@@ -1,3 +1,4 @@
+import { copyFileSync, mkdirSync, statSync } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -444,6 +445,27 @@ export class FileStore {
       await this.discardStagedFile(staged);
       throw error;
     }
+  }
+
+  /**
+   * 同步复制产品行附件：拆合事务需要一次性写入关联记录，文件必须在事务内已就位。
+   * 只用于 order-item-requirement 这类小附件；失败时由调用方清理已复制文件。
+   */
+  copyFileSync(
+    sourceRelativePath: string,
+    targetKind: FileKind,
+    originalName: string,
+    mime: string,
+  ): StoredFile {
+    if (targetKind !== 'order-item-requirement') throw new FileStoreError('INVALID_FILE_PATH', '同步复制仅支持订单产品行附件');
+    const source = this.resolvePublicPath(sourceRelativePath);
+    const safeOriginalName = normalizeOriginalName(originalName);
+    const extension = assertAllowedProductAttachmentFile(safeOriginalName, mime);
+    const relativePath = `${targetDirectoryName(targetKind)}/${randomUUID()}${extension}`;
+    const destination = this.resolvePublicPath(relativePath);
+    mkdirSync(dirname(destination), { recursive: true });
+    copyFileSync(source, destination);
+    return { relativePath, originalName: safeOriginalName, mimeType: mime, size: statSync(destination).size };
   }
 
   resolvePublicPath(relativePath: string): string {

@@ -21,6 +21,8 @@ export interface CustomerProductEditorModalProps {
   copyMode?: boolean;
   /** 复制模式下原产品的图片地址，用于取回图片内容并作为新文件随新品上传。 */
   copyFromImageURL?: string | null;
+  /** 新建时的预填资料（如订单行转存），只初始化表单，标题仍为「添加客户产品」。 */
+  prefill?: Partial<CustomerProduct> | null;
   systemProducts?: ProductRecord[];
   onClose: () => void;
   onSave: (input: CustomerProductSaveInput, imageFile?: File, attachments?: CustomerProductAttachmentDraft[]) => Promise<void> | void;
@@ -102,7 +104,7 @@ function imagePathFromUrl(url: string | undefined): string | null {
   return index >= 0 ? decodeURIComponent(url.slice(index + marker.length)) : null;
 }
 
-export default function CustomerProductEditorModal({ open, product, copyMode = false, copyFromImageURL = null, systemProducts = [], onClose, onSave, onBatchSave, enableAttachments = false, layer = 40, onAttachmentRenamed }: CustomerProductEditorModalProps) {
+export default function CustomerProductEditorModal({ open, product, copyMode = false, copyFromImageURL = null, prefill = null, systemProducts = [], onClose, onSave, onBatchSave, enableAttachments = false, layer = 40, onAttachmentRenamed }: CustomerProductEditorModalProps) {
   const [systemProductId, setSystemProductId] = useState<number | null>(null);
   const [systemProductQuery, setSystemProductQuery] = useState('');
   const [systemProductPickerOpen, setSystemProductPickerOpen] = useState(false);
@@ -165,39 +167,40 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
 
   useEffect(() => {
     if (!open) return;
-    setSystemProductId(product?.systemProductId ?? null);
+    const source = product ?? prefill;
+    setSystemProductId(source?.systemProductId ?? null);
     // 已关联的产品直接回显当前系统产品，编辑时可以搜索并更换。
-    const linkedSystemProduct = product?.systemProductId != null
-      ? systemProducts.find((item) => Number(item.id) === product.systemProductId)
+    const linkedSystemProduct = source?.systemProductId != null
+      ? systemProducts.find((item) => Number(item.id) === source.systemProductId)
       : undefined;
     setSystemProductQuery(linkedSystemProduct ? systemProductLabel(linkedSystemProduct) : '');
     setSystemProductPickerOpen(false);
-    setSupplierProductName(product?.supplierProductName ?? '');
-    setName(product?.name ?? '');
-    setSpecification(product?.specification ?? '');
-    setSku(product?.sku ?? '');
+    setSupplierProductName(source?.supplierProductName ?? '');
+    setName(source?.name ?? '');
+    setSpecification(source?.specification ?? '');
+    setSku(source?.sku ?? '');
     setBatchMode(false);
     setBatchRows([]);
     setPasteOpen(false);
     setPasteText('');
-    setFinalPrice(product?.finalPriceCents == null ? '' : (product.finalPriceCents / 100).toFixed(2));
-    setFinalPriceIncludesTax(product?.finalPriceIncludesTax ?? null);
-    setCostPrice(product?.costPriceCents == null ? '' : (product.costPriceCents / 100).toFixed(2));
-    setBatteryCost(product?.batteryCostCents == null ? '' : (product.batteryCostCents / 100).toFixed(2));
-    setChargerCost(product?.chargerCostCents == null ? '' : (product.chargerCostCents / 100).toFixed(2));
-    setPackagingCost(product?.packagingCostCents == null ? '' : (product.packagingCostCents / 100).toFixed(2));
-    setAccessoryCost(product?.accessoryCostCents == null ? '' : (product.accessoryCostCents / 100).toFixed(2));
-    setOtherCost(product?.otherCostCents == null ? '' : (product.otherCostCents / 100).toFixed(2));
-    setCostConfirmed(Boolean(product?.costConfirmed));
-    setFreightPerBox(product?.freightPerBoxCents == null ? '' : (product.freightPerBoxCents / 100).toFixed(2));
-    setRemark(product?.remark ?? '');
-    setLabelRequirement(product?.labelRequirement ?? '');
-    setStickerEnabled(copyMode ? false : Boolean(product?.stickerEnabled));
-    setStickerPerSheet(copyMode ? 0 : product?.stickerPerSheet ?? 0);
-    setPackaging(packagingToEditor(product?.packaging));
-    setImages(product?.imageRelativePath ? [{ id: product.imageRelativePath, name: '客户产品图片', url: `/files/${product.imageRelativePath}` }] : []);
+    setFinalPrice(source?.finalPriceCents == null ? '' : (source.finalPriceCents / 100).toFixed(2));
+    setFinalPriceIncludesTax(source?.finalPriceIncludesTax ?? null);
+    setCostPrice(source?.costPriceCents == null ? '' : (source.costPriceCents / 100).toFixed(2));
+    setBatteryCost(source?.batteryCostCents == null ? '' : (source.batteryCostCents / 100).toFixed(2));
+    setChargerCost(source?.chargerCostCents == null ? '' : (source.chargerCostCents / 100).toFixed(2));
+    setPackagingCost(source?.packagingCostCents == null ? '' : (source.packagingCostCents / 100).toFixed(2));
+    setAccessoryCost(source?.accessoryCostCents == null ? '' : (source.accessoryCostCents / 100).toFixed(2));
+    setOtherCost(source?.otherCostCents == null ? '' : (source.otherCostCents / 100).toFixed(2));
+    setCostConfirmed(Boolean(source?.costConfirmed));
+    setFreightPerBox(source?.freightPerBoxCents == null ? '' : (source.freightPerBoxCents / 100).toFixed(2));
+    setRemark(source?.remark ?? '');
+    setLabelRequirement(source?.labelRequirement ?? '');
+    setStickerEnabled(copyMode ? false : Boolean(source?.stickerEnabled));
+    setStickerPerSheet(copyMode ? 0 : source?.stickerPerSheet ?? 0);
+    setPackaging(packagingToEditor(source?.packaging));
+    setImages(source?.imageRelativePath ? [{ id: source.imageRelativePath, name: '客户产品图片', url: `/files/${source.imageRelativePath}` }] : []);
     setSystemImagePickerOpen(false);
-    setAttachments(enableAttachments ? (product?.attachments ?? []).map((attachment) => ({
+    setAttachments(enableAttachments ? (source?.attachments ?? []).map((attachment) => ({
       id: attachment.id,
       name: attachment.originalName,
       url: attachment.url,
@@ -225,7 +228,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
       }
     })();
     return () => { cancelled = true; };
-  }, [open, product, copyMode, copyFromImageURL, enableAttachments]);
+  }, [open, product, prefill, copyMode, copyFromImageURL, enableAttachments]);
 
   useEffect(() => {
     if (!open || !systemImagePickerOpen) return undefined;

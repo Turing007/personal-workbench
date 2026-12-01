@@ -18,6 +18,11 @@ import {
   sendSuccess,
 } from './api-response.js';
 import { normalizeOrderDate, normalizeOrderStatus, OrderCustomerError, OrderService } from '../services/order-service.js';
+import {
+  OrderSplitMergeService,
+  type SplitOrderGroupInput,
+  type SplitOrderLineInput,
+} from '../services/order-split-merge-service.js';
 import { orderDateKey, orderDateKeyFromOrderedAt } from '../services/order-number-service.js';
 import { isSettlementType } from '../../shared/settlement.js';
 import { normalizePaymentPolicy } from '../../shared/payment-policy.js';
@@ -168,6 +173,43 @@ function parseOrderStatuses(value: unknown): string[] | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
   const statuses = value.split(',').map((item) => item.trim()).filter(Boolean);
   return statuses.length ? [...new Set(statuses)] : undefined;
+}
+
+function parseSplitOrderLines(value: unknown): SplitOrderLineInput[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '请选择要拆分的产品行', 'items');
+  }
+  const seen = new Set<number>();
+  return value.map((raw, index) => {
+    const item = asRecord(raw);
+    const orderItemId = positiveInteger(item.orderItemId ?? item.order_item_id, `items[${index}].orderItemId`, '产品行 ID');
+    if (seen.has(orderItemId)) throw new ApiError(400, 'VALIDATION_ERROR', '拆分明细存在重复产品行', `items[${index}].orderItemId`);
+    seen.add(orderItemId);
+    return {
+      orderItemId,
+      quantity: positiveInteger(item.quantity, `items[${index}].quantity`, '拆分数量'),
+    };
+  });
+}
+
+function parseSplitGroups(value: unknown): SplitOrderGroupInput[] {
+  if (!Array.isArray(value) || value.length < 2) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '拆分至少需要生成两张子单', 'groups');
+  }
+  return value.map((raw, index) => {
+    const group = asRecord(raw);
+    if (!Array.isArray(group.items) || group.items.length === 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', `子单 ${index + 1} 没有产品`, `groups[${index}].items`);
+    }
+    return { items: parseSplitOrderLines(group.items) };
+  });
+}
+
+function parseMergeOrderIds(value: unknown): number[] {
+  if (!Array.isArray(value) || value.length < 1) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '至少选择一张订单', 'orderIds');
+  }
+  return value.map((id, index) => positiveInteger(id, `orderIds[${index}]`, '订单 ID'));
 }
 
 function queryPositiveInteger(value: string | undefined, field: string, label: string): number | undefined {
@@ -328,6 +370,7 @@ function multipartFieldText(part: MultipartFile, fieldName: string): string {
 
 export async function registerOrderRoutes(app: FastifyInstance, options: OrderRouteOptions): Promise<void> {
   const service = options.service ?? new OrderService(options);
+  const splitMergeService = new OrderSplitMergeService({ repositories: options.repositories, fileStore: options.fileStore });
   const pdfRenderer = options.pdfRenderer ?? new PdfRenderer();
   const settingsRepository = options.settingsRepository;
 
@@ -370,6 +413,37 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
         number: options.repositories.previewNextOrderNumber(orderedAt),
         date: orderedAt ? orderDateKeyFromOrderedAt(orderedAt) : orderDateKey(new Date()),
       });
+    }, reply),
+  );
+
+  // 拆分：所有产品按 groups 分成两张以上子单；原单清空产品，只保留财务和关联。
+  app.post('/api/orders/:id/split', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const body = asRecord(request.body);
+      const result = splitMergeService.split(parseId(request.params.id), parseSplitGroups(body.groups));
+      if (!result) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, result, 201);
+    }, reply),
+  );
+
+  // 合并：同客户、同渠道、同收件信息的未发货订单合并进主单。
+  app.post('/api/orders/merge', async (request, reply) =>
+    safeRoute(() => {
+      const body = asRecord(request.body);
+      const orderIds = parseMergeOrderIds(body.orderIds);
+      const masterOrderId = positiveInteger(body.masterOrderId ?? body.master_order_id, 'masterOrderId', '主单 ID');
+      const order = splitMergeService.merge(orderIds, masterOrderId);
+      if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, order);
+    }, reply),
+  );
+
+  // 合并弹窗的候选订单：服务端按同客户/渠道/收件信息筛选，避免前端各自复制规则。
+  app.get('/api/orders/:id/merge-candidates', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const result = splitMergeService.mergeCandidates(parseId(request.params.id));
+      if (!result) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, result);
     }, reply),
   );
 

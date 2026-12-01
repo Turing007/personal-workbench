@@ -57,6 +57,14 @@ function label(id: number, name: string, sku: string, quantity: number, packSize
   };
 }
 
+function labelWithBoxCount(id: number, name: string, sku: string, quantity: number, packSize: number, boxCount: number, orderItemId = 1) {
+  const base = label(id, name, sku, quantity, packSize);
+  return {
+    ...base,
+    items: [{ ...base.items[0]!, order_item_id: orderItemId, boxCount }],
+  };
+}
+
 function printRepository(details: Detail[]) {
   const history: Array<Record<string, unknown>> = [];
   return {
@@ -137,6 +145,49 @@ describe('箱唛手动合箱', () => {
 
     expect(result?.map((entry) => entry.boxNo)).toEqual([1, 2, 3, 4, 5]);
     expect(new Set(result?.map((entry) => entry.boxNo)).size).toBe(5);
+  });
+});
+
+describe('箱唛同产品合箱箱数', () => {
+  it('合箱后箱数按整单统计，不受参与合箱的箱唛数量影响', () => {
+    const detail: Detail = {
+      id: 1,
+      order_no: 'SO20261201001',
+      recipient_name: '赵六',
+      order_detail: '',
+      items: [{ id: 1, name: '产品A', sku: 'A', specification: '标准', quantity: 30 }],
+      labels: [1, 2, 3].map((id) => labelWithBoxCount(id, '产品A', 'A', 10, 10, 3)),
+    };
+    const service = new LabelService({ repositories: makeRepository(detail) as never });
+
+    const result = service.mergeLabels(1, [2, 3]);
+
+    expect(result).toHaveLength(3);
+    expect(result?.map((entry) => entry.items[0]?.boxCount)).toEqual([3, 3, 3]);
+    expect(result?.map((entry) => entry.boxNo)).toEqual([1, 2, 3]);
+  });
+
+  it('整箱与尾数箱合箱后，整箱箱数仍按整单统计，尾箱显示 1', () => {
+    const detail: Detail = {
+      id: 1,
+      order_no: 'SO20261201002',
+      recipient_name: '钱七',
+      order_detail: '',
+      items: [{ id: 1, name: '产品A', sku: 'A', specification: '标准', quantity: 35 }],
+      labels: [
+        labelWithBoxCount(1, '产品A', 'A', 10, 10, 3),
+        labelWithBoxCount(2, '产品A', 'A', 10, 10, 3),
+        labelWithBoxCount(3, '产品A', 'A', 10, 10, 3),
+        labelWithBoxCount(4, '产品A', 'A', 5, 10, 1),
+      ],
+    };
+    const service = new LabelService({ repositories: makeRepository(detail) as never });
+
+    const result = service.mergeLabels(1, [3, 4]);
+
+    expect(result).toHaveLength(4);
+    expect(result?.map((entry) => entry.items[0]?.boxCount)).toEqual([3, 3, 3, 1]);
+    expect(result?.map((entry) => entry.items[0]?.quantity)).toEqual([10, 10, 10, 5]);
   });
 });
 
