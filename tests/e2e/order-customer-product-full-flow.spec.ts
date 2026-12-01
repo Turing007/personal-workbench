@@ -143,6 +143,7 @@ test('系统产品行存入客户产品库：完整编辑器预填、保存后�
 
     const editor = page.getByRole('dialog', { name: '添加客户产品' });
     await expect(editor).toBeVisible();
+    await expect(editor.getByLabel('搜索系统产品')).toHaveValue(new RegExp(systemProductName));
     await expect(editor.getByLabel('品名', { exact: true })).toHaveValue(systemProductName);
     await expect(editor.getByLabel('最终价格（元）')).toHaveValue('120.00');
     await expect(editor.getByText('客户产品附件')).toBeVisible();
@@ -185,6 +186,60 @@ test('系统产品行存入客户产品库：完整编辑器预填、保存后�
     if (orderId) await page.request.delete(`/api/orders/${orderId}`);
     if (customerProductId) await page.request.delete(`/api/customer-products/${customerProductId}`);
     await page.request.delete(`/api/customers/${customerId}`);
+    await page.request.delete(`/api/products/${systemProductId}`);
+  }
+});
+
+test('临时客户从系统产品库添加：行内可直接填写箱唛备注并保存', async ({ page }) => {
+  const stamp = Date.now();
+  const temporaryName = `E2E临时客户${stamp}`;
+  const systemProductName = `E2E临时系统产品${stamp}`;
+  const labelRemark = `外箱贴绿色标签-${stamp}`;
+  const createdProduct = await page.request.post('/api/products', {
+    data: { name: systemProductName, status: 'active', packaging: [{ name: '彩盒', innerSize: '', innerWeight: 0, outerSize: '', outerWeight: 0, packCount: 4 }] },
+  });
+  expect(createdProduct.ok(), await createdProduct.text()).toBeTruthy();
+  const systemProductId = Number((await createdProduct.json()).data.id);
+  let orderId: number | undefined;
+  let orderNo = '';
+  try {
+    await page.goto('/');
+    await page.locator('.sidebar-nav').getByRole('button', { name: '订单', exact: true }).click();
+    await page.getByRole('button', { name: '新建订单' }).click();
+    const formDialog = page.getByRole('dialog', { name: '新建订单' });
+    const customerSelector = formDialog.getByRole('textbox', { name: '客户', exact: true });
+    await customerSelector.click();
+    await customerSelector.fill(temporaryName);
+    await formDialog.getByRole('option').filter({ hasText: '按临时客户开单' }).first().click();
+    await formDialog.getByPlaceholder('从收件信息自动提取，可修改').fill('临时客户收件人');
+    await expect(formDialog.getByLabel('订单号')).toHaveValue(/\d/);
+    orderNo = await formDialog.getByLabel('订单号').inputValue();
+
+    await formDialog.getByRole('button', { name: '填写订单详情' }).click();
+    const detailDialog = page.getByRole('dialog', { name: '填写订单详情' });
+    await detailDialog.getByRole('button', { name: '从系统产品库添加' }).click();
+    await detailDialog.getByPlaceholder('筛选品名').fill(systemProductName);
+    await detailDialog.locator('button[title="选择产品"]').first().click();
+
+    // 系统产品行没有客户产品可继承箱唛备注，行内直接提供输入框。
+    const itemCard = detailDialog.locator('.order-item-card').first();
+    const labelInput = itemCard.getByLabel('箱唛备注');
+    await expect(labelInput).toBeVisible();
+    await labelInput.fill(labelRemark);
+    await detailDialog.getByRole('button', { name: '完成', exact: true }).click();
+    await formDialog.getByRole('button', { name: '保存订单' }).click();
+    await expect(formDialog).toBeHidden({ timeout: 15000 });
+
+    const list = await page.request.get(`/api/orders?q=${encodeURIComponent(orderNo)}`);
+    const row = ((await list.json()).data.rows as Array<Record<string, unknown>>).find((item) => item.order_no === orderNo);
+    expect(row).toBeTruthy();
+    orderId = Number(row!.id);
+    const detail = (await (await page.request.get(`/api/orders/${orderId}/detail`)).json()).data as Record<string, unknown>;
+    const items = detail.items as Array<Record<string, unknown>>;
+    expect(items[0].label_requirement).toBe(labelRemark);
+    expect(items[0].customer_product_id).toBeNull();
+  } finally {
+    if (orderId) await page.request.delete(`/api/orders/${orderId}`);
     await page.request.delete(`/api/products/${systemProductId}`);
   }
 });
