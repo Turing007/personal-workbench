@@ -11,6 +11,7 @@ import ImagePasteUpload, { type ImageAttachment } from '../ImagePasteUpload';
 import Modal from '../Modal';
 import SystemProductOptionRow from '../SystemProductOptionRow';
 import PackagingTable from '../PackagingTable';
+import NumberField from '../NumberField';
 import AttachmentNameEditor from '../AttachmentNameEditor';
 import { thumbUrl } from '../../image-urls';
 
@@ -120,6 +121,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
   const [finalPriceIncludesTax, setFinalPriceIncludesTax] = useState<CustomerProductTaxMode | null>(null);
   const [costPrice, setCostPrice] = useState('');
   const [batteryCost, setBatteryCost] = useState('');
+  const [batteryCount, setBatteryCount] = useState(1);
   const [chargerCost, setChargerCost] = useState('');
   const [packagingCost, setPackagingCost] = useState('');
   const [accessoryCost, setAccessoryCost] = useState('');
@@ -187,6 +189,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
     setFinalPriceIncludesTax(source?.finalPriceIncludesTax ?? null);
     setCostPrice(source?.costPriceCents == null ? '' : (source.costPriceCents / 100).toFixed(2));
     setBatteryCost(source?.batteryCostCents == null ? '' : (source.batteryCostCents / 100).toFixed(2));
+    setBatteryCount(Math.max(1, Math.trunc(source?.batteryCount ?? 1)));
     setChargerCost(source?.chargerCostCents == null ? '' : (source.chargerCostCents / 100).toFixed(2));
     setPackagingCost(source?.packagingCostCents == null ? '' : (source.packagingCostCents / 100).toFixed(2));
     setAccessoryCost(source?.accessoryCostCents == null ? '' : (source.accessoryCostCents / 100).toFixed(2));
@@ -372,6 +375,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
           finalPriceIncludesTax,
           costPriceCents: cost,
           batteryCostCents,
+          batteryCount,
           chargerCostCents,
           packagingCostCents,
           accessoryCostCents,
@@ -482,7 +486,8 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
       {!batchMode && <details className="cpe-cost-breakdown" open={!costConfirmed}>
         <summary><span>其他单件成本与利润口径</span><small>{costConfirmed ? '已核对' : '未核对'}</small></summary>
         <div className="cpe-cost-grid">
-          <label>电池成本（元）<input type="number" min={0} step="0.01" value={batteryCost} onChange={(event) => setBatteryCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
+          <label>电池成本（元/节）<input type="number" min={0} step="0.01" value={batteryCost} onChange={(event) => setBatteryCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
+          <label>电池数量<NumberField min={1} integer ariaLabel="电池数量" value={batteryCount} onChange={(next) => setBatteryCount(Math.max(1, Math.trunc(next)))} style={inputStyle} /></label>
           <label>充电器成本（元）<input type="number" min={0} step="0.01" value={chargerCost} onChange={(event) => setChargerCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
           <label>包装成本（元/件）<input type="number" min={0} step="0.01" value={packagingCost} onChange={(event) => setPackagingCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
           <label>配件成本（元）<input type="number" min={0} step="0.01" value={accessoryCost} onChange={(event) => setAccessoryCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
@@ -490,7 +495,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
         </div>
         <div className="cpe-cost-summary">
           <label><input type="checkbox" checked={costConfirmed} onChange={(event) => setCostConfirmed(event.target.checked)} />标准成本已核对，开单时默认计入利润</label>
-          <strong>单件合计 ¥ {(([costPrice, batteryCost, chargerCost, packagingCost, accessoryCost, otherCost].reduce((sum, value) => sum + (yuanToCents(value) ?? 0), 0)) / 100).toFixed(2)}</strong>
+          <strong>单件合计 ¥ {(([costPrice, chargerCost, packagingCost, accessoryCost, otherCost].reduce((sum, value) => sum + (yuanToCents(value) ?? 0), 0) + (yuanToCents(batteryCost) ?? 0) * batteryCount) / 100).toFixed(2)}</strong>
         </div>
       </details>}
       <div className="cpe-text-pair">

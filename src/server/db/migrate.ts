@@ -1971,6 +1971,7 @@ function migrateVersionFortyFour(database: DatabaseSync, now: string): void {
   const orderItemColumns: Array<[string, string]> = [
     ['machine_cost_cents', 'INTEGER CHECK (machine_cost_cents IS NULL OR machine_cost_cents >= 0)'],
     ['battery_cost_cents', 'INTEGER CHECK (battery_cost_cents IS NULL OR battery_cost_cents >= 0)'],
+    ['battery_count', 'INTEGER NOT NULL DEFAULT 1 CHECK (battery_count >= 1)'],
     ['charger_cost_cents', 'INTEGER CHECK (charger_cost_cents IS NULL OR charger_cost_cents >= 0)'],
     ['packaging_cost_cents', 'INTEGER CHECK (packaging_cost_cents IS NULL OR packaging_cost_cents >= 0)'],
     ['accessory_cost_cents', 'INTEGER CHECK (accessory_cost_cents IS NULL OR accessory_cost_cents >= 0)'],
@@ -1984,6 +1985,7 @@ function migrateVersionFortyFour(database: DatabaseSync, now: string): void {
 
   const customerProductColumns: Array<[string, string]> = [
     ['battery_cost_cents', 'INTEGER CHECK (battery_cost_cents IS NULL OR battery_cost_cents >= 0)'],
+    ['battery_count', 'INTEGER NOT NULL DEFAULT 1 CHECK (battery_count >= 1)'],
     ['charger_cost_cents', 'INTEGER CHECK (charger_cost_cents IS NULL OR charger_cost_cents >= 0)'],
     ['packaging_cost_cents', 'INTEGER CHECK (packaging_cost_cents IS NULL OR packaging_cost_cents >= 0)'],
     ['accessory_cost_cents', 'INTEGER CHECK (accessory_cost_cents IS NULL OR accessory_cost_cents >= 0)'],

@@ -39,7 +39,7 @@ interface SqlRow { [key: string]: unknown }
 
 const ORDER_ITEM_COST_SQL = `(
   SELECT COALESCE(SUM(oi.quantity * (
-    COALESCE(oi.machine_cost_cents, 0) + COALESCE(oi.battery_cost_cents, 0) +
+    COALESCE(oi.machine_cost_cents, 0) + COALESCE(oi.battery_cost_cents, 0) * COALESCE(oi.battery_count, 1) +
     COALESCE(oi.charger_cost_cents, 0) + COALESCE(oi.packaging_cost_cents, 0) +
     COALESCE(oi.accessory_cost_cents, 0) + COALESCE(oi.other_cost_cents, 0)
   )), 0) FROM order_items oi WHERE oi.order_id = o.id
@@ -978,6 +978,7 @@ export class FinanceRepository {
         quantity: numberValue(item, 'quantity', 1),
         machineCostCents: item.machine_cost_cents == null ? null : numberValue(item, 'machine_cost_cents'),
         batteryCostCents: item.battery_cost_cents == null ? null : numberValue(item, 'battery_cost_cents'),
+        batteryCount: numberValue(item, 'battery_count', 1),
         chargerCostCents: item.charger_cost_cents == null ? null : numberValue(item, 'charger_cost_cents'),
         packagingCostCents: item.packaging_cost_cents == null ? null : numberValue(item, 'packaging_cost_cents'),
         accessoryCostCents: item.accessory_cost_cents == null ? null : numberValue(item, 'accessory_cost_cents'),

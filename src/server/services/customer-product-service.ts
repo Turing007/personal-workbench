@@ -374,6 +374,7 @@ function normalizeInput(input: CustomerProductSaveInput): CustomerProductSaveInp
       false,
     ),
     batteryCostCents: normalizeNullableInteger(input.batteryCostCents, 'batteryCostCents', '电池成本', false),
+    batteryCount: input.batteryCount === undefined ? undefined : Math.max(1, Math.trunc(Number(input.batteryCount) || 1)),
     chargerCostCents: normalizeNullableInteger(input.chargerCostCents, 'chargerCostCents', '充电器成本', false),
     packagingCostCents: normalizeNullableInteger(input.packagingCostCents, 'packagingCostCents', '包装成本', false),
     accessoryCostCents: normalizeNullableInteger(input.accessoryCostCents, 'accessoryCostCents', '配件成本', false),

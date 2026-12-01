@@ -78,6 +78,8 @@ export interface CustomerProduct {
   /** 机头/基础成本；历史数据沿用 cost_price_cents。 */
   costPriceCents: number | null;
   batteryCostCents: number | null;
+  /** 单台机器搭载的电池数量（两电一充为 2）；电池成本按单节填写，计算时乘以该数量。 */
+  batteryCount: number;
   chargerCostCents: number | null;
   packagingCostCents: number | null;
   accessoryCostCents: number | null;
@@ -120,6 +122,8 @@ export interface CustomerProductSaveInput {
   finalPriceIncludesTax?: CustomerProductTaxMode | null;
   costPriceCents?: number | null;
   batteryCostCents?: number | null;
+  /** 电池数量（默认 1）；电池成本按单节填写。 */
+  batteryCount?: number;
   chargerCostCents?: number | null;
   packagingCostCents?: number | null;
   accessoryCostCents?: number | null;
@@ -252,15 +256,16 @@ export function getCustomerProductCompletionStatus(
     : 'incomplete';
 }
 
-/** 客户产品标准单件成本合计；未核对返回 null，空成本按 0。 */
+/** 客户产品标准单件成本合计；未核对返回 null，空成本按 0。电池成本按单节 × 电池数量。 */
 export function customerProductStandardCostCents(product: Pick<CustomerProduct,
-  'costPriceCents' | 'batteryCostCents' | 'chargerCostCents' | 'packagingCostCents' |
+  'costPriceCents' | 'batteryCostCents' | 'batteryCount' | 'chargerCostCents' | 'packagingCostCents' |
   'accessoryCostCents' | 'otherCostCents' | 'costConfirmed'
 >): number | null {
   if (!product.costConfirmed) return null;
+  const batteryCount = Math.max(1, Math.trunc(Number(product.batteryCount) || 1));
   return [
     product.costPriceCents,
-    product.batteryCostCents,
+    (product.batteryCostCents ?? 0) * batteryCount,
     product.chargerCostCents,
     product.packagingCostCents,
     product.accessoryCostCents,

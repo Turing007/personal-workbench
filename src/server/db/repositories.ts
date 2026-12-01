@@ -108,6 +108,8 @@ export interface OrderItemInput {
   /** 单件成本快照（分）；null 表示已确认无此成本，undefined 表示沿用旧值/未填写。 */
   machineCostCents?: number | null;
   batteryCostCents?: number | null;
+  /** 单台电池数量（默认 1）；电池成本按单节快照存储，计算成本时乘该数量。 */
+  batteryCount?: number;
   chargerCostCents?: number | null;
   packagingCostCents?: number | null;
   accessoryCostCents?: number | null;
@@ -1024,11 +1026,11 @@ export class DatabaseRepositories {
       const insertItem = database.prepare(
         `INSERT INTO order_items
           (order_id, customer_product_id, product_id, name, sku, specification, packaging_name, pack_count, quantity,
-           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement,
+           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1065,6 +1067,7 @@ export class DatabaseRepositories {
             item.freightPerBoxCents ?? 0,
             item.remark ?? '',
             item.labelRequirement ?? '',
+            Math.max(1, Math.trunc(item.batteryCount ?? 1)),
             item.machineCostCents ?? null,
             item.batteryCostCents ?? null,
             item.chargerCostCents ?? null,
@@ -1112,7 +1115,7 @@ export class DatabaseRepositories {
         ? (existing.settlement_type === 'personal' ? 'personal' : 'corporate')
         : input.settlementType === 'personal' ? 'personal' : 'corporate';
       const previousItems = database.prepare(`SELECT id, name, sku, specification, pack_count, quantity, remark, label_requirement,
-        machine_cost_cents, battery_cost_cents, charger_cost_cents,
+        machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
         packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;
       const preserveNullableCost = (value: number | null | undefined, previous: unknown): number | null => {
@@ -1205,16 +1208,20 @@ export class DatabaseRepositories {
           insertAttachment.run(orderId, attachment.category, attachment.sourceCustomerProductId ?? null, attachment.relativePath, attachment.originalName, attachment.mimeType, attachment.size, timestamp);
         }
         const updateItemCosts = database.prepare(`
-          UPDATE order_items SET machine_cost_cents = ?, battery_cost_cents = ?, charger_cost_cents = ?,
+          UPDATE order_items SET machine_cost_cents = ?, battery_cost_cents = ?, battery_count = ?, charger_cost_cents = ?,
             packaging_cost_cents = ?, accessory_cost_cents = ?, other_cost_cents = ?, cost_confirmed = ?, updated_at = ?
           WHERE id = ? AND order_id = ?
         `);
         input.items.forEach((item, index) => {
           const previousItem = previousItems[index];
           if (!previousItem) return;
+          const batteryCount = item.batteryCount === undefined
+            ? Math.max(1, Math.trunc(Number(previousItem.battery_count ?? 1)))
+            : Math.max(1, Math.trunc(item.batteryCount));
           updateItemCosts.run(
             item.machineCostCents ?? null,
             item.batteryCostCents ?? null,
+            batteryCount,
             item.chargerCostCents ?? null,
             item.packagingCostCents ?? null,
             item.accessoryCostCents ?? null,
@@ -1277,11 +1284,11 @@ export class DatabaseRepositories {
       const insertItem = database.prepare(
         `INSERT INTO order_items
           (order_id, customer_product_id, product_id, name, sku, specification, packaging_name, pack_count, quantity,
-           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement,
+           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1320,6 +1327,7 @@ export class DatabaseRepositories {
             item.freightPerBoxCents ?? 0,
             item.remark ?? '',
             item.labelRequirement ?? '',
+            item.batteryCount === undefined ? Math.max(1, Math.trunc(Number(previousItem.battery_count ?? 1))) : Math.max(1, Math.trunc(item.batteryCount)),
             preserveNullableCost(item.machineCostCents, previousItem.machine_cost_cents),
             preserveNullableCost(item.batteryCostCents, previousItem.battery_cost_cents),
             preserveNullableCost(item.chargerCostCents, previousItem.charger_cost_cents),

@@ -274,6 +274,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
         packagingName: optionalText(item.packagingName, `${prefix}.packagingName`, '包装名称'),
         packCount: optionalPositiveInteger(item.packCount, `${prefix}.packCount`, '装箱数'),
         quantity: positiveInteger(item.quantity, `${prefix}.quantity`, '产品数量'),
+        batteryCount: optionalPositiveInteger(item.batteryCount, `${prefix}.batteryCount`, '电池数量'),
         unitPriceCents: optionalCents(item.unitPriceCents, `${prefix}.unitPriceCents`, '单价'),
         freightPerBoxCents: optionalCents(item.freightPerBoxCents, `${prefix}.freightPerBoxCents`, '运费/箱'),
         machineCostCents: nullableCents(item.machineCostCents, `${prefix}.machineCostCents`, '机头成本'),

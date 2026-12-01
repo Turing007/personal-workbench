@@ -80,16 +80,20 @@ export function OrderItemCostEditor({
       </span>
     </summary>
     <div className="order-item-cost-body">
-      <p className="order-cost-hint">以下都是每件成本。包装如果按箱采购，可先除以装箱数再填。未填项按 0 计入。</p>
+      <p className="order-cost-hint">以下都是每件成本。电池成本按单节填，会按订单行的电池数量乘算；包装如果按箱采购，可先除以装箱数再填。未填项按 0 计入。</p>
       <div className="order-item-cost-grid">
-        {ORDER_ITEM_COST_FIELDS.map((field) => <label key={field}>
-          <span>{COST_LABELS[field]}</span>
-          <CostInput
-            label={`${COST_LABELS[field]}单件成本`}
-            value={item[field]}
-            onChange={(cents) => onChange({ [field]: cents } as Partial<OrderItemDraft>)}
-          />
-        </label>)}
+        {ORDER_ITEM_COST_FIELDS.map((field) => {
+          const batteryCount = Math.max(1, Math.trunc(item.batteryCount ?? 1));
+          const label = field === 'batteryCostCents' && batteryCount > 1 ? `电池 ×${batteryCount}` : COST_LABELS[field];
+          return <label key={field}>
+            <span>{label}</span>
+            <CostInput
+              label={`${COST_LABELS[field]}单件成本`}
+              value={item[field]}
+              onChange={(cents) => onChange({ [field]: cents } as Partial<OrderItemDraft>)}
+            />
+          </label>;
+        })}
       </div>
       <div className="order-item-cost-footer">
         <label className="order-cost-confirm">

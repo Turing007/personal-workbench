@@ -23,6 +23,7 @@ interface CustomerProductRow extends Record<string, unknown> {
   final_price_cents: number | null;
   cost_price_cents: number | null;
   battery_cost_cents: number | null;
+  battery_count: number;
   charger_cost_cents: number | null;
   packaging_cost_cents: number | null;
   accessory_cost_cents: number | null;
@@ -65,6 +66,7 @@ const customerProductSelect = `
     cp.final_price_cents,
     cp.cost_price_cents,
     cp.battery_cost_cents,
+    cp.battery_count,
     cp.charger_cost_cents,
     cp.packaging_cost_cents,
     cp.accessory_cost_cents,
@@ -132,6 +134,7 @@ function mapCustomerProduct(row: CustomerProductRow | undefined): CustomerProduc
     finalPriceCents: row.final_price_cents === null ? null : Number(row.final_price_cents),
     costPriceCents: row.cost_price_cents == null ? null : Number(row.cost_price_cents),
     batteryCostCents: row.battery_cost_cents == null ? null : Number(row.battery_cost_cents),
+    batteryCount: Math.max(1, Math.trunc(Number(row.battery_count ?? 1))),
     chargerCostCents: row.charger_cost_cents == null ? null : Number(row.charger_cost_cents),
     packagingCostCents: row.packaging_cost_cents == null ? null : Number(row.packaging_cost_cents),
     accessoryCostCents: row.accessory_cost_cents == null ? null : Number(row.accessory_cost_cents),
@@ -236,10 +239,10 @@ export class CustomerProductRepository {
     const result = this.database.prepare(`
       INSERT INTO customer_products
         (customer_id, system_product_id, name, supplier_product_name, specification, sku, pack_count,
-         final_price_cents, cost_price_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
+         final_price_cents, cost_price_cents, battery_cost_cents, battery_count, charger_cost_cents, packaging_cost_cents,
          accessory_cost_cents, other_cost_cents, cost_confirmed,
          freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       customerId,
       input.systemProductId ?? null,
@@ -251,6 +254,8 @@ export class CustomerProductRepository {
       input.finalPriceCents,
       input.costPriceCents ?? null,
       input.batteryCostCents ?? null,
+
+      input.batteryCount ?? 1,
       input.chargerCostCents ?? null,
       input.packagingCostCents ?? null,
       input.accessoryCostCents ?? null,
@@ -278,10 +283,10 @@ export class CustomerProductRepository {
       const insert = database.prepare(`
         INSERT INTO customer_products
           (customer_id, system_product_id, name, supplier_product_name, specification, sku, pack_count,
-           final_price_cents, cost_price_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
+           final_price_cents, cost_price_cents, battery_cost_cents, battery_count, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed,
            freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const created: CustomerProduct[] = [];
       for (const input of inputs) {
@@ -297,6 +302,8 @@ export class CustomerProductRepository {
           input.finalPriceCents,
           input.costPriceCents ?? null,
           input.batteryCostCents ?? null,
+
+          input.batteryCount ?? 1,
           input.chargerCostCents ?? null,
           input.packagingCostCents ?? null,
           input.accessoryCostCents ?? null,
@@ -334,7 +341,7 @@ export class CustomerProductRepository {
     const result = this.database.prepare(`
       UPDATE customer_products
       SET name = ?, supplier_product_name = ?, specification = ?, sku = ?, pack_count = ?, final_price_cents = ?,
-          cost_price_cents = ?, battery_cost_cents = ?, charger_cost_cents = ?, packaging_cost_cents = ?,
+          cost_price_cents = ?, battery_cost_cents = ?, battery_count = ?, charger_cost_cents = ?, packaging_cost_cents = ?,
           accessory_cost_cents = ?, other_cost_cents = ?, cost_confirmed = ?,
           freight_per_box_cents = ?, packaging_json = ?, image_relative_path = ?, image_cleared = ?, remark = ?, label_requirement = ?,
           sticker_enabled = ?, sticker_per_sheet = ?, updated_at = ?
@@ -348,6 +355,8 @@ export class CustomerProductRepository {
       input.finalPriceCents,
       input.costPriceCents ?? null,
       input.batteryCostCents === undefined ? existing?.batteryCostCents ?? null : input.batteryCostCents,
+
+      input.batteryCount === undefined ? Math.max(1, Math.trunc(existing?.batteryCount ?? 1)) : Math.max(1, Math.trunc(input.batteryCount)),
       input.chargerCostCents === undefined ? existing?.chargerCostCents ?? null : input.chargerCostCents,
       input.packagingCostCents === undefined ? existing?.packagingCostCents ?? null : input.packagingCostCents,
       input.accessoryCostCents === undefined ? existing?.accessoryCostCents ?? null : input.accessoryCostCents,
@@ -423,10 +432,10 @@ export class CustomerProductRepository {
     const result = this.database.prepare(`
       INSERT INTO customer_products
         (customer_id, system_product_id, name, supplier_product_name, specification, sku, pack_count,
-         final_price_cents, cost_price_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
+         final_price_cents, cost_price_cents, battery_cost_cents, battery_count, charger_cost_cents, packaging_cost_cents,
          accessory_cost_cents, other_cost_cents, cost_confirmed,
          freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       customerId,
       product.id,
@@ -439,6 +448,8 @@ export class CustomerProductRepository {
       overrides?.finalPriceCents ?? null,
       overrides?.costPriceCents ?? (product.purchase_price == null ? null : Math.round(product.purchase_price * 100)),
       overrides?.batteryCostCents ?? null,
+
+      overrides?.batteryCount ?? 1,
       overrides?.chargerCostCents ?? null,
       overrides?.packagingCostCents ?? null,
       overrides?.accessoryCostCents ?? null,
@@ -467,11 +478,11 @@ export class CustomerProductRepository {
     const result = this.database.prepare(`
       INSERT INTO customer_products
         (customer_id, system_product_id, name, specification, sku, pack_count,
-         latest_quote_cents, final_price_cents, cost_price_cents, battery_cost_cents, charger_cost_cents,
+         latest_quote_cents, final_price_cents, cost_price_cents, battery_cost_cents, battery_count, charger_cost_cents,
          packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed,
          freight_per_box_cents, packaging_json, source_quotation_id, image_relative_path, remark,
          last_synced_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       customerId,
       input.systemProductId ?? null,
@@ -482,6 +493,8 @@ export class CustomerProductRepository {
       input.latestQuoteCents,
       input.costPriceCents ?? null,
       input.batteryCostCents ?? null,
+
+      input.batteryCount ?? 1,
       input.chargerCostCents ?? null,
       input.packagingCostCents ?? null,
       input.accessoryCostCents ?? null,
