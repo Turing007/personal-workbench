@@ -288,7 +288,7 @@ export class DatabaseRepositories {
     this.orderNumbers = new OrderNumberService(database);
   }
 
-  previewNextOrderNumber(date?: Date): string {
+  previewNextOrderNumber(date?: Date | string): string {
     return this.orderNumbers.preview(date);
   }
 
@@ -926,7 +926,8 @@ export class DatabaseRepositories {
     const status = input.isDraft || paymentPolicy === 'prepay' ? 'draft' : 'pending_stock';
     const settlementType = input.settlementType === 'personal' ? 'personal' : 'corporate';
     return withTransaction(this.database, (database) => {
-      const orderNo = input.orderNo.trim() || this.orderNumbers.next();
+      // 订单号按「下单时间」而非保存时刻生成：补录历史订单时单号跟日期一致。
+      const orderNo = input.orderNo.trim() || this.orderNumbers.next(input.orderedAt);
       const amountCents = input.amountCents ?? Math.round((input.amount ?? 0) * 100);
       const orderId = lastInsertId(
         database

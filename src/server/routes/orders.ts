@@ -17,13 +17,13 @@ import {
   sendFailure,
   sendSuccess,
 } from './api-response.js';
-import { normalizeOrderStatus, OrderCustomerError, OrderService } from '../services/order-service.js';
+import { normalizeOrderDate, normalizeOrderStatus, OrderCustomerError, OrderService } from '../services/order-service.js';
 import {
   OrderSplitMergeService,
   type SplitOrderGroupInput,
   type SplitOrderLineInput,
 } from '../services/order-split-merge-service.js';
-import { orderDateKey } from '../services/order-number-service.js';
+import { orderDateKey, orderDateKeyFromOrderedAt } from '../services/order-number-service.js';
 import { isSettlementType } from '../../shared/settlement.js';
 import { normalizePaymentPolicy } from '../../shared/payment-policy.js';
 import { assertMultipartFileNotTruncated, contractPartsOptions, imagePartsOptions } from './multipart-limits.js';
@@ -405,11 +405,15 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     }, reply),
   );
 
-  app.get('/api/orders/next-number', async (_request, reply) =>
-    safeRoute(() => sendSuccess(reply, {
-      number: options.repositories.previewNextOrderNumber(),
-      date: orderDateKey(new Date()),
-    }), reply),
+  app.get('/api/orders/next-number', async (request, reply) =>
+    safeRoute(() => {
+      const query = request.query as Record<string, string | undefined>;
+      const orderedAt = query.date?.trim() ? normalizeOrderDate(query.date) : undefined;
+      return sendSuccess(reply, {
+        number: options.repositories.previewNextOrderNumber(orderedAt),
+        date: orderedAt ? orderDateKeyFromOrderedAt(orderedAt) : orderDateKey(new Date()),
+      });
+    }, reply),
   );
 
   // 拆分：所有产品按 groups 分成两张以上子单；原单清空产品，只保留财务和关联。

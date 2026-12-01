@@ -12,6 +12,17 @@ export function orderDateKey(date: Date): string {
   return `${values.year}${values.month}${values.day}`;
 }
 
+/** 下单时间已由 normalizeOrderDate 规整成 YYYY-MM-DD，补录历史订单时订单号跟着它走。 */
+export function orderDateKeyFromOrderedAt(orderedAt: string): string {
+  const match = orderedAt.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) throw new Error('下单时间无效');
+  return `${match[1]}${match[2]}${match[3]}`;
+}
+
+function resolveDateKey(date: Date | string): string {
+  return typeof date === 'string' ? orderDateKeyFromOrderedAt(date) : orderDateKey(date);
+}
+
 export function formatOrderNumber(dateKey: string, sequence: number): string {
   if (!/^\d{8}$/.test(dateKey) || !Number.isSafeInteger(sequence) || sequence < 1) {
     throw new Error('订单号日期或流水号无效');
@@ -38,14 +49,14 @@ function findAvailableSequence(database: DatabaseSync, dateKey: string, initial:
 export class OrderNumberService {
   constructor(private readonly database: DatabaseSync) {}
 
-  preview(date = new Date()): string {
-    const dateKey = orderDateKey(date);
+  preview(date: Date | string = new Date()): string {
+    const dateKey = resolveDateKey(date);
     const sequence = findAvailableSequence(this.database, dateKey, readSequence(this.database, dateKey));
     return formatOrderNumber(dateKey, sequence);
   }
 
-  next(date = new Date()): string {
-    const dateKey = orderDateKey(date);
+  next(date: Date | string = new Date()): string {
+    const dateKey = resolveDateKey(date);
     return withTransaction(this.database, (database) => {
       const sequence = findAvailableSequence(database, dateKey, readSequence(database, dateKey));
       database

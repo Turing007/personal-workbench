@@ -762,7 +762,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
       throw error;
     }
   };
-  const previewNextOrderNumber = async () => (await getNextOrderNumber()).number;
+  const previewNextOrderNumber = async (date?: string) => (await getNextOrderNumber(date)).number;
   const removeOrderContract = async (contractId: string) => {
     try {
       await deleteOrderContract(contractId);
