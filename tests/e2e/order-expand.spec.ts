@@ -466,10 +466,11 @@ test('订单列表显示附件备注、隐藏物流单号，并可回退误点�
     await expect(row.locator('.order-status-cell')).toContainText('待发货');
     const topActions = row.locator('.order-ops-cell .row-actions-cell.is-top');
     const bottomActions = row.locator('.order-ops-cell .row-actions-cell.is-bottom');
-    await expect(topActions).toHaveCount(2);
+    await expect(topActions).toHaveCount(3);
     await expect(bottomActions).toHaveCount(3);
     await expect(topActions.nth(0)).toContainText('详情');
     await expect(topActions.nth(1)).toContainText('编辑');
+    await expect(topActions.nth(2).getByRole('button', { name: '复制订单' })).toBeVisible();
     await expect(bottomActions.nth(0)).toContainText('发货');
     await expect(bottomActions.nth(1)).toContainText('回退');
     await expect(bottomActions.nth(2).getByRole('button', { name: '删除订单' })).toBeVisible();

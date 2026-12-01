@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Clipboard, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Trash2, Truck } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Trash2, Truck } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { autoPack } from '../../shared/packing';
 import LabelEditorModal, { type CartonLabel } from '../components/LabelEditorModal';
@@ -34,6 +34,7 @@ import { cartonLabelRequirement } from '../../shared/customers';
 import { useIsNarrow } from '../use-is-narrow';
 import { useHideOnScroll } from '../use-hide-on-scroll';
 import { copyText } from '../copy-text';
+import { buildOrderCopyDraft } from '../order-copy';
 
 /** 服务端订单列表的筛选与分页状态；由 App 持有，筛选变更后重新请求。 */
 export interface OrdersListQuery {
@@ -301,6 +302,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const relationFetches = useRef(new Set<number>());
   const [productsOrder, setProductsOrder] = useState<OrderDraft>();
   const [editingOrder, setEditingOrder] = useState<OrderDraft>();
+  const [copyingOrder, setCopyingOrder] = useState<{ sourceNo: string; draft: OrderDraft }>();
   const [creating, setCreating] = useState(false);
   const [refreshingOrders, setRefreshingOrders] = useState(false);
   const [labelOrder, setLabelOrder] = useState<OrderDraft>();
@@ -618,6 +620,13 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   };
 
   const openEdit = (order: OrderDraft) => { setDetailOrder(undefined); setEditingOrder(order); };
+  const openCopy = (order: OrderDraft) => {
+    if (!order.items.length) return;
+    setDetailOrder(undefined);
+    setEditingOrder(undefined);
+    setCreating(false);
+    setCopyingOrder({ sourceNo: order.orderNo, draft: buildOrderCopyDraft(order) });
+  };
   const openFinanceModal = async (order: OrderDraft) => {
     if (!order.id) return;
     setFinanceOrder(order);
@@ -742,6 +751,13 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     const showNextAction = !options?.hideNextAction;
     const detailButton = <button type="button" className="link-button" onClick={() => setDetailOrder(order)}>详情</button>;
     const editButton = archived || splitChild ? null : <button type="button" className="link-button" onClick={() => openEdit(order)}>编辑</button>;
+    const copyButton = !archived && order.items.length > 0
+      ? <button type="button" className="link-button" title="复制为新订单，改单号即可重复下单" onClick={() => openCopy(order)}>复制</button>
+      : null;
+    // 桌面两行操作区宽度只有 92px，复制用图标避免挤出第三列；手机卡片用文字更易点。
+    const copyIconButton = !archived && order.items.length > 0
+      ? <button type="button" className="icon-button" title="复制订单（改单号即可重复下单）" aria-label="复制订单" onClick={() => openCopy(order)}><Copy size={14} /></button>
+      : null;
     const publishGate = paymentGateReason(order, 'pending_stock');
     const publishButton = order.status === 'draft' && showNextAction && onPublishOrder
       ? <button type="button" className="link-button muted" disabled={Boolean(publishGate)} title={publishGate || '校验并发布草稿订单，进入正式流程'} onClick={() => publishOrder(order)}>发布</button>
@@ -766,6 +782,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         <div className="row-actions-row is-top">
           <div className="row-actions-cell is-top">{detailButton}</div>
           <div className="row-actions-cell is-top">{editButton}</div>
+          <div className="row-actions-cell is-top">{copyIconButton}</div>
         </div>
         <div className="row-actions-row is-bottom">
           <div className="row-actions-cell is-bottom">{publishButton ?? advanceButton}</div>
@@ -774,7 +791,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         </div>
       </div>;
     }
-    return <div className="row-actions">{detailButton}{editButton}{order.status === 'draft' ? publishButton : <>{advanceButton}{rollbackButton}</>}{deleteButton}</div>;
+    return <div className="row-actions">{detailButton}{editButton}{copyButton}{order.status === 'draft' ? publishButton : <>{advanceButton}{rollbackButton}</>}{deleteButton}</div>;
   };
 
   return <div className={`page-shell orders-page${(shippingViewActive ? selectedShippingOrders.length : selectedOrders.length) > 0 ? ' has-bulk-bar' : ''}`}>
@@ -980,7 +997,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       </div>}
     </section>
 
-    <Modal open={creating || Boolean(editingOrder)} title={editingOrder ? `编辑订单 · ${editingOrder.orderNo}` : '新建订单'} onClose={() => { setCreating(false); setEditingOrder(undefined); }} width={1040}><OrderForm key={editingOrder?.id ?? (creating ? `new-${activeChannel}` : 'closed')} value={editingOrder} defaultChannel={activeChannel} customers={customers} companies={companies} onSaveCustomerProduct={onSaveCustomerProduct} onCreateCustomer={onCreateCustomer} onGetNextOrderNumber={onGetNextOrderNumber} onNotify={onNotify} onCustomersChanged={onRefreshOrders} onSubmit={(order) => { onSaveOrder(order); setCreating(false); setEditingOrder(undefined); }} onSaveDraft={onSaveDraft ? (order) => { onSaveDraft(order); setCreating(false); setEditingOrder(undefined); } : undefined} onCancel={() => { setCreating(false); setEditingOrder(undefined); }} /></Modal>
+    <Modal open={creating || Boolean(editingOrder) || Boolean(copyingOrder)} title={editingOrder ? `编辑订单 · ${editingOrder.orderNo}` : copyingOrder ? `复制订单 · ${copyingOrder.sourceNo}` : '新建订单'} onClose={() => { setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} width={1040}><OrderForm key={editingOrder?.id ?? (copyingOrder ? `copy-${copyingOrder.draft.copiedFromOrderId}` : creating ? `new-${activeChannel}` : 'closed')} value={editingOrder ?? copyingOrder?.draft} defaultChannel={activeChannel} customers={customers} companies={companies} onSaveCustomerProduct={onSaveCustomerProduct} onCreateCustomer={onCreateCustomer} onGetNextOrderNumber={onGetNextOrderNumber} onNotify={onNotify} onCustomersChanged={onRefreshOrders} onSubmit={(order) => { onSaveOrder(order); setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} onSaveDraft={onSaveDraft ? (order) => { onSaveDraft(order); setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); } : undefined} onCancel={() => { setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} /></Modal>
     <Modal open={Boolean(remarkOrder)} title={remarkOrder ? `订单备注 · ${remarkOrder.orderNo}` : '订单备注'} onClose={() => setRemarkOrder(undefined)} width={520}>
       <div style={{ display: 'grid', gap: 12 }}>
         <label style={{ display: 'grid', gap: 6 }}>
@@ -1059,7 +1076,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>发票编辑请从订单详情的“打开财务详情”进入财务页。</p>
       </div>}
     </Modal>
-    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onNotify={onNotify} />
+    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onCopyOrder={openCopy} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onNotify={onNotify} />
     <OrderSplitModal open={Boolean(splitTarget)} order={splitTarget} onClose={() => setSplitTarget(undefined)} onConfirm={confirmSplit} />
     <OrderMergeModal open={Boolean(mergeTarget)} order={mergeTarget} onClose={() => setMergeTarget(undefined)} onConfirm={confirmMerge} />
     <OrderMergeModal open={Boolean(bulkMergeOrders)} order={bulkMergeOrders?.[0]} presetOrders={bulkMergeOrders} onClose={() => setBulkMergeOrders(undefined)} onConfirm={confirmMerge} />

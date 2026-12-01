@@ -1,4 +1,4 @@
-import { Download, ExternalLink, FileText, Image as ImageIcon, Merge, Package, Printer, Scissors, Trash2, Truck, Undo2, UserRound, Wallet } from 'lucide-react';
+import { Copy, Download, ExternalLink, FileText, Image as ImageIcon, Merge, Package, Printer, Scissors, Trash2, Truck, Undo2, UserRound, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { FINANCE_PAYMENT_STATUS_LABELS, INVOICE_STATUS_LABELS, PAYMENT_PROOF_STATUS_LABELS } from '../../shared/finance';
 import { settlementLabel, invoiceDisplayLabel } from '../../shared/settlement';
@@ -20,6 +20,7 @@ export interface OrderDetailModalProps {
   order?: OrderDraft;
   onClose: () => void;
   onEditOrder?: (order: OrderDraft) => void;
+  onCopyOrder?: (order: OrderDraft) => void;
   onEditLabels?: (order: OrderDraft) => void;
   onPrintLabels?: (order: OrderDraft) => void;
   onDeleteContract?: (contractId: string) => Promise<void>;
@@ -71,6 +72,7 @@ export default function OrderDetailModal({
   order,
   onClose,
   onEditOrder,
+  onCopyOrder,
   onEditLabels,
   onPrintLabels,
   onDeleteContract,
@@ -247,6 +249,7 @@ export default function OrderDetailModal({
         {order.remark && <div style={{ display: 'grid', gap: 4 }}><span style={labelStyle}>订单备注</span><span style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{order.remark}</span></div>}
         <div className="order-detail-actions">
           {onEditOrder && !archived && !splitChild && <button type="button" onClick={() => onEditOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}>编辑订单</button>}
+          {onCopyOrder && !archived && order.items.length > 0 && <button type="button" title="复制为新订单，改单号即可重复下单" onClick={() => onCopyOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Copy size={14} />复制订单</button>}
           {onSplitOrder && canSplit && <button type="button" title="把全部产品自由分到两张以上子单" onClick={() => onSplitOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Scissors size={14} />拆分订单</button>}
           {onMergeOrder && canMerge && <button type="button" title={splitChild ? '把同一主单下的子单合并回主单' : '合并同客户、同渠道、同收件信息的其他未发货订单'} onClick={() => onMergeOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Merge size={14} />{splitChild ? '合并子单' : '合并订单'}</button>}
           {onPromoteCustomer && !archived && !splitChild && order.customerId == null && order.customerName?.trim() && <button type="button" title="把临时客户转成正式客户档案，并挂接同名历史订单" onClick={() => onPromoteCustomer(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: 'pointer', fontSize: 12 }}><UserRound size={14} />转正为客户</button>}

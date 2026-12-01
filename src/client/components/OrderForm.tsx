@@ -167,6 +167,8 @@ export interface OrderDraft {
   createdBy?: string;
   /** 线上新订单直接入账的收款金额（分）；仅新建线上订单使用。 */
   initialReceivedCents?: number;
+  /** 复制订单来源（仅新建时用于审计留痕）。 */
+  copiedFromOrderId?: number;
   /** 拆分单来源订单。 */
   splitFromOrderId?: number | null;
   splitFromOrderNo?: string | null;
@@ -221,7 +223,7 @@ function makeItem(product?: CustomerProductRecord): OrderItemDraft {
 
 function defaultDraft(value: Partial<OrderDraft> | undefined, defaultChannel: OrderChannel): OrderDraft {
   return {
-    orderNo: value?.orderNo ?? '', orderNoAuto: value?.orderNoAuto ?? (!value?.id && !value?.orderNo), orderedAt: dateOnlyValue(value?.orderedAt ?? dateInputValue()), customerId: value?.customerId ?? null, customerName: value?.customerName ?? '', customerContactName: value?.customerContactName ?? '', customerContactPhone: value?.customerContactPhone ?? '', customerShippingInfo: value?.customerShippingInfo ?? '', channel: value?.channel ?? defaultChannel, settlementType: isSettlementType(value?.settlementType) ? value.settlementType : 'personal', personalInvoice: Boolean(value?.personalInvoice), companyId: value?.companyId ?? null, companyName: value?.companyName ?? '', paymentPolicy: normalizePaymentPolicy(value?.paymentPolicy), depositPercent: value?.depositPercent ?? 0, creditDays: value?.creditDays ?? 0, orderDetail: value?.orderDetail ?? '', orderDetailImages: value?.orderDetailImages ?? [], recipientName: value?.recipientName ?? '', recipientInfo: value?.recipientInfo ?? '', amount: value?.amount ?? '', shippingCents: value?.shippingCents ?? 0, logisticsCostCents: value?.logisticsCostCents ?? null, labelCostCents: value?.labelCostCents ?? null, otherCostCents: value?.otherCostCents ?? null, otherCostNote: value?.otherCostNote ?? '', costConfirmed: value?.costConfirmed ?? false, trackingNo: value?.trackingNo ?? '', paymentNote: value?.paymentNote ?? '', paymentProofs: value?.paymentProofs ?? [], remark: value?.remark ?? '', items: value?.items ?? [], contracts: value?.contracts ?? [], deletedContractIds: value?.deletedContractIds ?? [], status: value?.status ?? 'pending_stock', id: value?.id,
+    orderNo: value?.orderNo ?? '', orderNoAuto: value?.orderNoAuto ?? (!value?.id && !value?.orderNo), orderedAt: dateOnlyValue(value?.orderedAt ?? dateInputValue()), customerId: value?.customerId ?? null, customerName: value?.customerName ?? '', customerContactName: value?.customerContactName ?? '', customerContactPhone: value?.customerContactPhone ?? '', customerShippingInfo: value?.customerShippingInfo ?? '', channel: value?.channel ?? defaultChannel, settlementType: isSettlementType(value?.settlementType) ? value.settlementType : 'personal', personalInvoice: Boolean(value?.personalInvoice), companyId: value?.companyId ?? null, companyName: value?.companyName ?? '', paymentPolicy: normalizePaymentPolicy(value?.paymentPolicy), depositPercent: value?.depositPercent ?? 0, creditDays: value?.creditDays ?? 0, orderDetail: value?.orderDetail ?? '', orderDetailImages: value?.orderDetailImages ?? [], recipientName: value?.recipientName ?? '', recipientInfo: value?.recipientInfo ?? '', amount: value?.amount ?? '', shippingCents: value?.shippingCents ?? 0, logisticsCostCents: value?.logisticsCostCents ?? null, labelCostCents: value?.labelCostCents ?? null, otherCostCents: value?.otherCostCents ?? null, otherCostNote: value?.otherCostNote ?? '', costConfirmed: value?.costConfirmed ?? false, trackingNo: value?.trackingNo ?? '', paymentNote: value?.paymentNote ?? '', paymentProofs: value?.paymentProofs ?? [], remark: value?.remark ?? '', items: value?.items ?? [], contracts: value?.contracts ?? [], deletedContractIds: value?.deletedContractIds ?? [], status: value?.status ?? 'pending_stock', copiedFromOrderId: value?.copiedFromOrderId, id: value?.id,
   };
 }
 
@@ -247,7 +249,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
   const itemsLocked = Boolean(draft.id) && draft.items.some((item) => (item.shippedQuantity ?? 0) > 0);
   const companyAutoFilled = useRef(false);
   const [shippingInput, setShippingInput] = useState(() => ((value?.shippingCents ?? 0) / 100).toFixed(2));
-  const [shippingOverridden, setShippingOverridden] = useState(Boolean(value?.id));
+  const [shippingOverridden, setShippingOverridden] = useState(Boolean(value?.id || value?.copiedFromOrderId));
   const [error, setError] = useState('');
   // 只有一个启用公司时直接选中，减少新建对公订单的点击；对私订单不需要开票公司，不自动带出。
   useEffect(() => {
@@ -321,9 +323,9 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
   }, [calculatedFreightCents, shippingOverridden]);
 
   useEffect(() => {
-    setShippingOverridden(Boolean(value?.id));
+    setShippingOverridden(Boolean(value?.id || value?.copiedFromOrderId));
     setShippingInput(((value?.shippingCents ?? 0) / 100).toFixed(2));
-  }, [value?.id, value?.shippingCents]);
+  }, [value?.id, value?.shippingCents, value?.copiedFromOrderId]);
 
   // 编辑已有订单：明细行图片不在订单 payload 里，按行 id 从图片接口并入草稿（新选品行自带图，跳过）。
   useEffect(() => {

@@ -555,6 +555,8 @@ export function draftToInput(draft: OrderDraft) {
   const shippingCents = Math.max(0, Math.trunc(draft.shippingCents ?? 0));
   const amountCents = calculateOrderAmountCents(itemInputs, shippingCents);
   return {
+    // 放最前面：审计正文超长会截断，复制来源必须留在预览里。
+    ...(!draft.id && draft.copiedFromOrderId ? { copiedFromOrderId: draft.copiedFromOrderId } : {}),
     orderNo: draft.orderNo.trim(),
     orderedAt: draft.orderedAt.slice(0, 10),
     isDraft: isDraft || undefined,
