@@ -107,6 +107,7 @@ function parseProductInput(value: unknown): CustomerProductSaveInput {
     finalPriceIncludesTax: body.finalPriceIncludesTax as CustomerProductSaveInput['finalPriceIncludesTax'],
     costPriceCents: body.costPriceCents as number | null,
     batteryCostCents: body.batteryCostCents as number | null | undefined,
+    batteryCount: body.batteryCount as number | undefined,
     chargerCostCents: body.chargerCostCents as number | null | undefined,
     packagingCostCents: body.packagingCostCents as number | null | undefined,
     accessoryCostCents: body.accessoryCostCents as number | null | undefined,

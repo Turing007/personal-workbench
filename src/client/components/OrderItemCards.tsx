@@ -77,7 +77,7 @@ export default function OrderItemCards({ order, showPackaging = true }: OrderIte
             </div>
             {item.remark?.trim() && <p className="order-detail-card-remark">{item.remark}</p>}
             {showPackaging && item.packaging && item.packaging.length > 0 && <p className="order-detail-card-packaging">包装快照：{item.packaging.map((pack) => `${pack.name || '未命名包装'} · ${packagingSize(pack)} · ${pack.outerWeight || '未填写'} · ${pack.packSize} 件/箱`).join('；')}</p>}
-            {item.labelRequirement?.trim() && <p className="order-detail-card-label"><strong>箱唛备注</strong>{item.labelRequirement}</p>}
+            {item.labelRequirement?.trim() && <p className="order-detail-card-label"><strong>产品备注</strong>{item.labelRequirement}</p>}
           </div>
         </article>;
       }) : <div className="table-state order-detail-cards-empty">暂无产品明细</div>}

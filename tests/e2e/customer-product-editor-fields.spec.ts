@@ -25,7 +25,7 @@ async function seedProduct(page: Page, stamp: number) {
   return { customerId: Number(customer.data.id), customerName, productId: Number((await created.json()).data.id), productName };
 }
 
-test('编辑客户产品：箱唛备注与备注两列并排，箱唛备注能保存并在再次编辑时回显', async ({ page }) => {
+test('编辑客户产品：产品备注与说明两列并排，产品备注能保存并在再次编辑时回显', async ({ page }) => {
   const stamp = Date.now();
   const { customerId, customerName, productId, productName } = await seedProduct(page, stamp);
   try {
@@ -37,7 +37,7 @@ test('编辑客户产品：箱唛备注与备注两列并排，箱唛备注能�
     const editor = page.getByRole('dialog');
     await expect(editor).toBeVisible();
 
-    // 两列并排：箱唛备注在左、备注在右，同一行。
+    // 两列并排：产品备注在左、说明在右，同一行。
     const labelField = editor.getByPlaceholder(/只写要让仓库\/工厂照做并印上箱子的话/);
     const remarkField = editor.getByPlaceholder(/价格、税运、结算等内部信息写这里/);
     const labelBox = await labelField.boundingBox();
@@ -54,11 +54,11 @@ test('编辑客户产品：箱唛备注与备注两列并排，箱唛备注能�
       labelRequirement: '外箱贴条码箱唛',
       remark: '客户指定蓝色包装，出货前拍照确认',
     });
-    // 列表新增「箱唛备注」列并显示保存后的内容。
-    await expect(page.locator('.customer-products-table-desktop thead')).toContainText('箱唛备注');
+    // 列表新增「产品备注」列并显示保存后的内容。
+    await expect(page.locator('.customer-products-table-desktop thead')).toContainText('产品备注');
     await expect(row.locator('.customer-product-label-requirement-cell')).toHaveText('外箱贴条码箱唛');
 
-    // 再次编辑时箱唛备注回显，不会丢。
+    // 再次编辑时产品备注回显，不会丢。
     await row.getByRole('button', { name: '编辑客户产品' }).click();
     await expect(page.getByRole('dialog').getByPlaceholder(/只写要让仓库\/工厂照做并印上箱子的话/)).toHaveValue('外箱贴条码箱唛');
   } finally {

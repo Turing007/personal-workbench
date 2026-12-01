@@ -464,6 +464,7 @@ export class OrderService {
         freightPerBoxCents: Number(item.freight_per_box_cents ?? 0),
         machineCostCents: item.machine_cost_cents == null ? null : Number(item.machine_cost_cents),
         batteryCostCents: item.battery_cost_cents == null ? null : Number(item.battery_cost_cents),
+        batteryCount: Math.max(1, Math.trunc(Number(item.battery_count ?? 1))),
         chargerCostCents: item.charger_cost_cents == null ? null : Number(item.charger_cost_cents),
         packagingCostCents: item.packaging_cost_cents == null ? null : Number(item.packaging_cost_cents),
         accessoryCostCents: item.accessory_cost_cents == null ? null : Number(item.accessory_cost_cents),

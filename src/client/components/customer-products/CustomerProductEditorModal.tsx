@@ -11,6 +11,7 @@ import ImagePasteUpload, { type ImageAttachment } from '../ImagePasteUpload';
 import Modal from '../Modal';
 import SystemProductOptionRow from '../SystemProductOptionRow';
 import PackagingTable from '../PackagingTable';
+import NumberField from '../NumberField';
 import AttachmentNameEditor from '../AttachmentNameEditor';
 import { thumbUrl } from '../../image-urls';
 
@@ -120,6 +121,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
   const [finalPriceIncludesTax, setFinalPriceIncludesTax] = useState<CustomerProductTaxMode | null>(null);
   const [costPrice, setCostPrice] = useState('');
   const [batteryCost, setBatteryCost] = useState('');
+  const [batteryCount, setBatteryCount] = useState(1);
   const [chargerCost, setChargerCost] = useState('');
   const [packagingCost, setPackagingCost] = useState('');
   const [accessoryCost, setAccessoryCost] = useState('');
@@ -187,6 +189,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
     setFinalPriceIncludesTax(source?.finalPriceIncludesTax ?? null);
     setCostPrice(source?.costPriceCents == null ? '' : (source.costPriceCents / 100).toFixed(2));
     setBatteryCost(source?.batteryCostCents == null ? '' : (source.batteryCostCents / 100).toFixed(2));
+    setBatteryCount(Math.max(1, Math.trunc(source?.batteryCount ?? 1)));
     setChargerCost(source?.chargerCostCents == null ? '' : (source.chargerCostCents / 100).toFixed(2));
     setPackagingCost(source?.packagingCostCents == null ? '' : (source.packagingCostCents / 100).toFixed(2));
     setAccessoryCost(source?.accessoryCostCents == null ? '' : (source.accessoryCostCents / 100).toFixed(2));
@@ -372,6 +375,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
           finalPriceIncludesTax,
           costPriceCents: cost,
           batteryCostCents,
+          batteryCount,
           chargerCostCents,
           packagingCostCents,
           accessoryCostCents,
@@ -482,7 +486,8 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
       {!batchMode && <details className="cpe-cost-breakdown" open={!costConfirmed}>
         <summary><span>其他单件成本与利润口径</span><small>{costConfirmed ? '已核对' : '未核对'}</small></summary>
         <div className="cpe-cost-grid">
-          <label>电池成本（元）<input type="number" min={0} step="0.01" value={batteryCost} onChange={(event) => setBatteryCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
+          <label>电池成本（元/节）<input type="number" min={0} step="0.01" value={batteryCost} onChange={(event) => setBatteryCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
+          <label>电池数量<NumberField min={1} integer ariaLabel="电池数量" value={batteryCount} onChange={(next) => setBatteryCount(Math.max(1, Math.trunc(next)))} style={inputStyle} /></label>
           <label>充电器成本（元）<input type="number" min={0} step="0.01" value={chargerCost} onChange={(event) => setChargerCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
           <label>包装成本（元/件）<input type="number" min={0} step="0.01" value={packagingCost} onChange={(event) => setPackagingCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
           <label>配件成本（元）<input type="number" min={0} step="0.01" value={accessoryCost} onChange={(event) => setAccessoryCost(event.target.value)} style={inputStyle} placeholder="0.00" /></label>
@@ -490,12 +495,12 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
         </div>
         <div className="cpe-cost-summary">
           <label><input type="checkbox" checked={costConfirmed} onChange={(event) => setCostConfirmed(event.target.checked)} />标准成本已核对，开单时默认计入利润</label>
-          <strong>单件合计 ¥ {(([costPrice, batteryCost, chargerCost, packagingCost, accessoryCost, otherCost].reduce((sum, value) => sum + (yuanToCents(value) ?? 0), 0)) / 100).toFixed(2)}</strong>
+          <strong>单件合计 ¥ {(([costPrice, chargerCost, packagingCost, accessoryCost, otherCost].reduce((sum, value) => sum + (yuanToCents(value) ?? 0), 0) + (yuanToCents(batteryCost) ?? 0) * batteryCount) / 100).toFixed(2)}</strong>
         </div>
       </details>}
       <div className="cpe-text-pair">
-        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>箱唛备注（会印在箱面上）<textarea rows={3} value={labelRequirement} onChange={(event) => setLabelRequirement(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="只写要让仓库/工厂照做并印上箱子的话，如：外箱贴条码箱唛、机器套气泡袋" /></label>
-        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>备注（仅内部可见，不打印）<textarea rows={3} value={remark} onChange={(event) => setRemark(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="价格、税运、结算等内部信息写这里；要印到箱子上的请填左边的「箱唛备注」" /></label>
+        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>产品备注（会印在箱面上）<textarea rows={3} value={labelRequirement} onChange={(event) => setLabelRequirement(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="只写要让仓库/工厂照做并印上箱子的话，如：外箱贴条码箱唛、机器套气泡袋" /></label>
+        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>说明（仅内部可见，不打印）<textarea rows={3} value={remark} onChange={(event) => setRemark(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="价格、税运、结算等内部信息写这里；要印到箱子上的请填左边的「产品备注」" /></label>
       </div>
       <CustomerStickerSection product={product} enabled={stickerEnabled} perSheet={stickerPerSheet} onEnabledChange={setStickerEnabled} onPerSheetChange={setStickerPerSheet} disabled={busy} pendingStickerFile={pendingStickerFile} />
       {selectedSystemProduct && <div style={{ color: 'var(--color-text-secondary)', fontSize: 11 }}>已从系统产品库带入基础信息，可继续修改后保存。</div>}

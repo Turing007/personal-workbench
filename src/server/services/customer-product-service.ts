@@ -374,6 +374,7 @@ function normalizeInput(input: CustomerProductSaveInput): CustomerProductSaveInp
       false,
     ),
     batteryCostCents: normalizeNullableInteger(input.batteryCostCents, 'batteryCostCents', '电池成本', false),
+    batteryCount: input.batteryCount === undefined ? undefined : Math.max(1, Math.trunc(Number(input.batteryCount) || 1)),
     chargerCostCents: normalizeNullableInteger(input.chargerCostCents, 'chargerCostCents', '充电器成本', false),
     packagingCostCents: normalizeNullableInteger(input.packagingCostCents, 'packagingCostCents', '包装成本', false),
     accessoryCostCents: normalizeNullableInteger(input.accessoryCostCents, 'accessoryCostCents', '配件成本', false),
@@ -391,7 +392,7 @@ function normalizeInput(input: CustomerProductSaveInput): CustomerProductSaveInp
       : normalizeText(input.remark, 'remark', '备注'),
     labelRequirement: input.labelRequirement === undefined
       ? undefined
-      : normalizeText(input.labelRequirement, 'labelRequirement', '箱唛备注'),
+      : normalizeText(input.labelRequirement, 'labelRequirement', '产品备注'),
     stickerEnabled: input.stickerEnabled === undefined ? undefined : Boolean(input.stickerEnabled),
     stickerPerSheet: input.stickerPerSheet === undefined
       ? undefined

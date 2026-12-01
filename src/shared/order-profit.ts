@@ -14,6 +14,8 @@ export type OrderItemCostFieldsInput = {
   [Field in OrderItemCostField]?: CostCentsInput;
 } & {
   costConfirmed?: boolean;
+  /** 单台电池数量（两电一充为 2）；电池成本按单节填写，计算时乘以该数量。 */
+  batteryCount?: number;
 };
 
 export interface OrderItemCostInput extends OrderItemCostFieldsInput {
@@ -73,10 +75,14 @@ export function normalizeOptionalCostCents(value: unknown): number | null {
 export function orderItemUnitCostCents(item: OrderItemCostFieldsInput): number | null {
   if (item.costConfirmed !== true) return null;
 
+  const batteryCount = Number.isSafeInteger(Number(item.batteryCount)) && Number(item.batteryCount) > 0
+    ? Number(item.batteryCount)
+    : 1;
   let total = 0;
   for (const field of ORDER_ITEM_COST_FIELDS) {
     const cost = normalizeOptionalCostCents(item[field]) ?? 0;
-    total = addSafeCents(total, cost, '单件成本合计');
+    const effectiveCost = field === 'batteryCostCents' ? cost * batteryCount : cost;
+    total = addSafeCents(total, effectiveCost, '单件成本合计');
   }
   return total;
 }
