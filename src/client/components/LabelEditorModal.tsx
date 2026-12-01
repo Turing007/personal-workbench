@@ -90,7 +90,7 @@ export default function LabelEditorModal({ open, order, labels, onClose, onSave,
           <label>品名<input value={line.name} onChange={(event) => updateCurrent(nextLine(current, line, { name: event.target.value }))} style={inputStyle} /></label>
           <label>规格<input value={line.specification} onChange={(event) => updateCurrent(nextLine(current, line, { specification: event.target.value }))} style={inputStyle} /></label>
           <label>当前箱数量<NumberField min={1} integer value={line.quantity} onChange={(next) => updateCurrent(nextLine(current, line, { quantity: next }))} style={inputStyle} /></label>
-          <label>箱唛备注<input value={line.remark ?? ''} onChange={(event) => updateCurrent(nextLine(current, line, { remark: event.target.value }))} style={inputStyle} /></label>
+          <label>产品备注<input value={line.remark ?? ''} onChange={(event) => updateCurrent(nextLine(current, line, { remark: event.target.value }))} style={inputStyle} /></label>
         </div>)}</div>
       </>}</div>
     </div>
