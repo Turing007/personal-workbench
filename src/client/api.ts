@@ -612,6 +612,8 @@ export function getOrders(params: {
   statuses?: readonly OrderListStatus[];
   channel?: OrderChannel;
   q?: string;
+  dateFrom?: string;
+  dateTo?: string;
   page?: number;
   pageSize?: number;
 } = {}) {
@@ -620,14 +622,18 @@ export function getOrders(params: {
   if (params.statuses?.length) query.set('statuses', params.statuses.join(','));
   if (params.channel) query.set('channel', params.channel);
   if (params.q?.trim()) query.set('q', params.q.trim());
+  if (params.dateFrom) query.set('dateFrom', params.dateFrom);
+  if (params.dateTo) query.set('dateTo', params.dateTo);
   query.set('page', String(params.page ?? 1));
   query.set('pageSize', String(params.pageSize ?? 50));
   return request<ListResponse<ApiOrderRow>>(`/api/orders?${query.toString()}`);
 }
 
-export function getOrderStats(params: { channel?: OrderChannel } = {}) {
+export function getOrderStats(params: { channel?: OrderChannel; dateFrom?: string; dateTo?: string } = {}) {
   const query = new URLSearchParams();
   if (params.channel) query.set('channel', params.channel);
+  if (params.dateFrom) query.set('dateFrom', params.dateFrom);
+  if (params.dateTo) query.set('dateTo', params.dateTo);
   const suffix = query.toString();
   return request<OrderListStats>(`/api/orders/stats${suffix ? `?${suffix}` : ''}`);
 }
@@ -1535,6 +1541,55 @@ export function listFinanceOrders(params: FinanceListParams = {}) {
     if (value !== undefined && value !== null && value !== '' && key !== 'q') query.set(key, String(value));
   });
   return request<FinanceListResult>(`/api/finance/orders?${query.toString()}`);
+}
+
+export interface LogisticsFeeOrder {
+  orderId: number;
+  orderNo: string;
+  customerName: string;
+  recipientName: string;
+  quantity: number;
+  allocatedCents: number | null;
+}
+
+/** 一个物流单号（包裹）一条费用；合并发货的多个订单在同一组里。 */
+export interface LogisticsFeeGroup {
+  trackingNo: string;
+  shippedAt: string;
+  recipientName: string;
+  recipientInfo: string;
+  feeCents: number | null;
+  note: string;
+  totalQuantity: number;
+  orders: LogisticsFeeOrder[];
+}
+
+export interface LogisticsFeeListResult {
+  groups: LogisticsFeeGroup[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export function listLogisticsFees(params: { dateFrom?: string; dateTo?: string; q?: string; page?: number; pageSize?: number } = {}) {
+  const query = new URLSearchParams();
+  if (params.dateFrom) query.set('dateFrom', params.dateFrom);
+  if (params.dateTo) query.set('dateTo', params.dateTo);
+  if (params.q?.trim()) query.set('q', params.q.trim());
+  query.set('page', String(params.page ?? 1));
+  query.set('pageSize', String(params.pageSize ?? 50));
+  return request<LogisticsFeeListResult>(`/api/finance/logistics-fees?${query.toString()}`);
+}
+
+export function saveLogisticsFee(trackingNo: string, feeCents: number, note = '') {
+  return request<{ trackingNo: string; feeCents: number; note: string }>(`/api/finance/logistics-fees/${encodeURIComponent(trackingNo)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ feeCents, note }),
+  });
+}
+
+export function deleteLogisticsFee(trackingNo: string) {
+  return request<{ removed: boolean }>(`/api/finance/logistics-fees/${encodeURIComponent(trackingNo)}`, { method: 'DELETE' });
 }
 
 export function getOrderFinance(orderId: number | string) {

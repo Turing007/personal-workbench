@@ -292,6 +292,13 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
   };
 }
 
+function parseOrderDateQuery(value: string | undefined, field: string): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) throw new ApiError(400, 'VALIDATION_ERROR', '日期格式必须是 YYYY-MM-DD', field);
+  return normalizeOrderDate(trimmed);
+}
+
 function serviceError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof PdfRendererError) return new ApiError(500, error.code, error.message);
@@ -384,6 +391,8 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
         channel: parseOrderChannel(query.channel),
         q: query.q,
         query: query.query,
+        dateFrom: parseOrderDateQuery(query.dateFrom, 'dateFrom'),
+        dateTo: parseOrderDateQuery(query.dateTo, 'dateTo'),
         page: queryPositiveInteger(query.page, 'page', '页码'),
         pageSize: queryPositiveInteger(query.pageSize, 'pageSize', '每页条数'),
       }));
@@ -393,7 +402,11 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
   app.get('/api/orders/stats', async (request, reply) =>
     safeRoute(() => {
       const query = request.query as Record<string, string | undefined>;
-      return sendSuccess(reply, service.stats({ channel: parseOrderChannel(query.channel) }));
+      return sendSuccess(reply, service.stats({
+        channel: parseOrderChannel(query.channel),
+        dateFrom: parseOrderDateQuery(query.dateFrom, 'dateFrom'),
+        dateTo: parseOrderDateQuery(query.dateTo, 'dateTo'),
+      }));
     }, reply),
   );
 

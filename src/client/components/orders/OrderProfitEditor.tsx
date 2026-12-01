@@ -134,6 +134,8 @@ export function OrderCostEditor({
     otherCostCents: order.otherCostCents,
     costConfirmed: order.costConfirmed,
   });
+  // 已发货（含部分发货）后，物流费由「财务-物流费用」按包裹分摊写回，这里只读。
+  const logisticsLocked = order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
   return <section className="order-cost-editor">
     <div className="order-cost-editor-head">
       <div><strong><Calculator size={14} />订单费用</strong><span>实际支出，不是向客户收取的运费</span></div>
@@ -142,7 +144,12 @@ export function OrderCostEditor({
       </span>
     </div>
     <div className="order-level-cost-grid">
-      <label><span>实际物流费（元）</span><CostInput label="实际物流费" value={order.logisticsCostCents} onChange={(cents) => onChange({ logisticsCostCents: cents })} /></label>
+      <label>
+        <span>实际物流费（元）{logisticsLocked && <small className="order-cost-lock-hint">按发货分摊</small>}</span>
+        {logisticsLocked
+          ? <input aria-label="实际物流费" value={order.logisticsCostCents == null ? '0.00' : costInputValue(order.logisticsCostCents)} readOnly disabled title="已发货订单的物流费在「财务-物流费用」页签按包裹录入并分摊，这里只读" />
+          : <CostInput label="实际物流费" value={order.logisticsCostCents} onChange={(cents) => onChange({ logisticsCostCents: cents })} />}
+      </label>
       <label><span>标贴成本（整单，元）</span><CostInput label="标贴成本" value={order.labelCostCents} onChange={(cents) => onChange({ labelCostCents: cents })} /></label>
       <label><span>其他整单费用（元）</span><CostInput label="其他整单费用" value={order.otherCostCents} onChange={(cents) => onChange({ otherCostCents: cents })} /></label>
       <label className="is-wide"><span>其他费用说明</span><input aria-label="其他费用说明" value={order.otherCostNote ?? ''} onChange={(event) => onChange({ otherCostNote: event.target.value })} placeholder="如：报关、样板、平台佣金、手续费" /></label>

@@ -176,10 +176,47 @@ async function parseInvoiceFile(request: FastifyRequest): Promise<{ file: Multip
 export interface FinanceRouteOptions {
   service: FinanceService;
   fileStore?: Pick<FileStore, 'saveFile'>;
+  repositories: import('../db/repositories.js').DatabaseRepositories;
+}
+
+function parseDateQuery(value: string | undefined, field: string): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) throw new ApiError(400, 'VALIDATION_ERROR', '日期格式必须是 YYYY-MM-DD', field);
+  return trimmed;
 }
 
 export async function registerFinanceRoutes(app: FastifyInstance, options: FinanceRouteOptions): Promise<void> {
   const service = options.service;
+  const repositories = options.repositories;
+
+  app.get('/api/finance/logistics-fees', async (request, reply) => safeRoute(() => {
+    const query = request.query as Record<string, string | undefined>;
+    return sendSuccess(reply, repositories.listLogisticsFeeGroups({
+      dateFrom: parseDateQuery(query.dateFrom, 'dateFrom'),
+      dateTo: parseDateQuery(query.dateTo, 'dateTo'),
+      q: query.q,
+      page: query.page ? Number(query.page) : undefined,
+      pageSize: query.pageSize ? Number(query.pageSize) : undefined,
+    }));
+  }, reply));
+
+  app.put('/api/finance/logistics-fees/:trackingNo', async (request: FastifyRequest<{ Params: { trackingNo: string } }>, reply) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const feeCents = body.feeCents;
+    if (typeof feeCents !== 'number' || !Number.isSafeInteger(feeCents) || feeCents < 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '物流费用必须是非负整数分', 'feeCents');
+    }
+    const note = typeof body.note === 'string' ? body.note : '';
+    const saved = repositories.saveLogisticsFee(request.params.trackingNo, feeCents, note);
+    return sendSuccess(reply, saved);
+  }, reply));
+
+  app.delete('/api/finance/logistics-fees/:trackingNo', async (request: FastifyRequest<{ Params: { trackingNo: string } }>, reply) => safeRoute(() => {
+    const removed = repositories.deleteLogisticsFee(request.params.trackingNo);
+    if (!removed) throw new ApiError(404, 'NOT_FOUND', '该物流单号没有物流费用记录');
+    return sendSuccess(reply, { removed: true });
+  }, reply));
 
   app.get('/api/finance/orders', async (request, reply) => safeRoute(() => {
     const query = request.query as Record<string, string | undefined>;

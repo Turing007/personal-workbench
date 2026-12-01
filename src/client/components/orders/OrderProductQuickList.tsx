@@ -20,7 +20,7 @@ function productImageUrl(item: OrderItemDraft): string {
 export default function OrderProductQuickList({ order, onOpen, className }: OrderProductQuickListProps) {
   const { bind, previewElement } = useProductPreview();
   const title = order.items
-    .map((item) => `${item.name || '未填产品'} · ${item.specification || '规格未填写'} · ${item.quantity} 件`)
+    .map((item) => `${item.name || '未填产品'} · ${item.specification || '规格未填写'} · ${item.quantity} 件${item.labelRequirement?.trim() ? ` · 备注：${item.labelRequirement.trim()}` : ''}`)
     .join('\n');
 
   return <>
@@ -41,8 +41,11 @@ export default function OrderProductQuickList({ order, onOpen, className }: Orde
           </span>
           <span className="order-product-quick-copy">
             <strong>{item.name || '未填产品'}</strong>
-            <span className="order-product-quick-spec" title={`${item.specification || '—'} * ${item.quantity}`}>{item.specification || '—'} * {item.quantity}</span>
-            {shipped > 0 && <span className={`order-product-quick-shipped${remainingQuantity(item) > 0 ? ' is-partial' : ''}`}>已发 {shipped}/{item.quantity}</span>}
+            <span className="order-product-quick-spec" title={`${item.specification || '—'} * ${item.quantity}`}>
+              <span className="order-product-quick-spec-text">{item.specification || '—'} * {item.quantity}</span>
+              {shipped > 0 && <span className={`order-product-quick-shipped${remainingQuantity(item) > 0 ? ' is-partial' : ''}`}>已发 {shipped}/{item.quantity}</span>}
+            </span>
+            {item.labelRequirement?.trim() && <span className="order-product-quick-remark" title={item.labelRequirement.trim()}>{item.labelRequirement.trim()}</span>}
           </span>
         </span>;
       }) : <span className="order-product-quick-empty">查看产品明细</span>}

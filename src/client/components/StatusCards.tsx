@@ -30,6 +30,11 @@ const definitions: Array<Omit<StatusCardItem, 'count'>> = [
   { key: 'shipped', label: '已发货', tone: 'var(--color-success)', toneSoft: 'var(--color-success-soft)' },
 ];
 
+/** 状态筛选面板用的选项（不含「全部」）。 */
+export const STATUS_FILTER_OPTIONS: Array<{ key: OrderStatus; label: string }> = definitions
+  .filter((item) => item.key !== 'all')
+  .map((item) => ({ key: item.key as OrderStatus, label: item.label }));
+
 export default function StatusCards({ activeKey, counts, onSelect }: StatusCardsProps) {
   return (
     <div className="status-cards" role="group" aria-label="订单状态筛选">

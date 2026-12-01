@@ -397,11 +397,13 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     setOrdersQuery(query);
     const seq = ++ordersLoadSeq.current;
     setOrdersLoading(true);
+    // 状态卡选中某状态时以卡片为准；在「全部」页签下再用状态多选筛选叠加。
+    const effectiveStatuses = query.statuses.length ? query.statuses : (query.statusFilter ?? []);
     try {
       let [result, stats] = await Promise.all([
-        getOrders({ channel: query.channel, statuses: query.statuses as never, q: query.q, page: query.page, pageSize: query.pageSize }),
+        getOrders({ channel: query.channel, statuses: effectiveStatuses as never, q: query.q, dateFrom: query.dateFrom, dateTo: query.dateTo, page: query.page, pageSize: query.pageSize }),
         // 统计失败不影响列表本身：徽标/状态数保持上一次的值即可。
-        getOrderStats({ channel: query.channel }).catch(() => undefined),
+        getOrderStats({ channel: query.channel, dateFrom: query.dateFrom, dateTo: query.dateTo }).catch(() => undefined),
       ]);
       if (seq !== ordersLoadSeq.current) return;
       // 删除/筛选后页码可能越界：回到最后一页重新取，避免停在空白页。
@@ -412,8 +414,8 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
           ordersQueryRef.current = lastQuery;
           setOrdersQuery(lastQuery);
           [result, stats] = await Promise.all([
-            getOrders({ channel: lastQuery.channel, statuses: lastQuery.statuses as never, q: lastQuery.q, page: lastQuery.page, pageSize: lastQuery.pageSize }),
-            getOrderStats({ channel: lastQuery.channel }).catch(() => undefined),
+            getOrders({ channel: lastQuery.channel, statuses: (lastQuery.statuses.length ? lastQuery.statuses : (lastQuery.statusFilter ?? [])) as never, q: lastQuery.q, dateFrom: lastQuery.dateFrom, dateTo: lastQuery.dateTo, page: lastQuery.page, pageSize: lastQuery.pageSize }),
+            getOrderStats({ channel: lastQuery.channel, dateFrom: lastQuery.dateFrom, dateTo: lastQuery.dateTo }).catch(() => undefined),
           ]);
           if (seq !== ordersLoadSeq.current) return;
         }
@@ -472,6 +474,9 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     void loadOrders({
       statuses: status ? [status] : [],
       q: '',
+      dateFrom: undefined,
+      dateTo: undefined,
+      statusFilter: undefined,
       page: 1,
       ...(channel ? { channel } : {}),
     });

@@ -11,6 +11,7 @@ import OrderProductQuickList from '../components/orders/OrderProductQuickList';
 import OrderSplitModal, { type SplitOrderGroupInput } from '../components/orders/OrderSplitModal';
 import OrderMergeModal from '../components/orders/OrderMergeModal';
 import ShippingOrderMobileCard from '../components/orders/ShippingOrderMobileCard';
+import OrdersFilterPanel from '../components/orders/OrdersFilterPanel';
 import ShippingOrderTableRow from '../components/orders/ShippingOrderTableRow';
 import PromoteCustomerModal from '../components/orders/PromoteCustomerModal';
 import PrintWorkspace from '../components/PrintWorkspace';
@@ -41,6 +42,11 @@ export interface OrdersListQuery {
   channel: OrderChannel;
   statuses: OrderStatus[];
   q: string;
+  /** 下单时间范围（YYYY-MM-DD，含首尾）；为空表示全部时间。 */
+  dateFrom?: string;
+  dateTo?: string;
+  /** 「全部」页签下的状态多选筛选；为空/未设置表示不限状态。 */
+  statusFilter?: OrderStatus[];
   page: number;
   pageSize: number;
 }
@@ -802,12 +808,23 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     </div>
     <section className="table-panel orders-panel">
       <div className="page-toolbar table-toolbar orders-table-toolbar">
-        <OrdersSearchBar value={queryInput} onChange={setQueryInput} />
-        <StatusCards activeKey={activeStatusKey} counts={counts} onSelect={(key) => onOrdersQueryChange({ statuses: key === 'all' ? [] : [key], page: 1 })} />
-        <OrderRefreshButton className="orders-refresh-desktop" refreshing={refreshingOrders} disabled={!onRefreshOrders} onClick={() => { void refreshOrderList(); }} />
-        <span className="toolbar-count"><ListFilter size={14} />{ordersLoading ? '加载中…' : `${ordersTotal} 条订单`}</span>
-        <OrderRefreshButton className="orders-refresh-inline" refreshing={refreshingOrders} disabled={!onRefreshOrders} onClick={() => { void refreshOrderList(); }} />
-        {showCreateOrder && <button type="button" className="button button-primary orders-create-button" onClick={() => setCreating(true)}><Plus size={15} />新建订单</button>}
+        <div className="orders-toolbar-left">
+          <OrdersSearchBar value={queryInput} onChange={setQueryInput} />
+          <OrderRefreshButton className="orders-refresh-desktop" refreshing={refreshingOrders} disabled={!onRefreshOrders} onClick={() => { void refreshOrderList(); }} />
+          <OrderRefreshButton className="orders-refresh-inline" refreshing={refreshingOrders} disabled={!onRefreshOrders} onClick={() => { void refreshOrderList(); }} />
+          <StatusCards activeKey={activeStatusKey} counts={counts} onSelect={(key) => onOrdersQueryChange({ statuses: key === 'all' ? [] : [key], page: 1 })} />
+        </div>
+        <div className="orders-toolbar-right">
+          <OrdersFilterPanel
+            dateFrom={ordersQuery.dateFrom}
+            dateTo={ordersQuery.dateTo}
+            statusFilter={ordersQuery.statusFilter}
+            counts={counts}
+            onChange={(patch) => onOrdersQueryChange({ ...patch, statuses: [], page: 1 })}
+          />
+          <span className="toolbar-count"><ListFilter size={14} />{ordersLoading ? '加载中…' : `${ordersTotal} 条订单`}</span>
+          {showCreateOrder && <button type="button" className="button button-primary orders-create-button" onClick={() => setCreating(true)}><Plus size={15} />新建订单</button>}
+        </div>
       </div>
       {shippingViewActive ? <>
       <div className="table-scroll orders-table-desktop orders-shipping-table-wrap">
@@ -943,7 +960,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         });
         return <article key={orderKey(order)} className={`order-card${depth > 0 ? ' is-split-child' : ''}${childCount > 0 ? ' is-split-master' : ''}`}>
           <div className="order-card-head">
-            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}{order.orderNo}</strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · {order.orderedAt.replace('T', ' ')}{childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
+            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}{order.orderNo}</strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · <span className="order-card-date">{order.orderedAt.replace('T', ' ')}</span>{childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
             {archived ? <span className="order-box-link" title="已归档订单的箱唛不再参与打印">{boxCount} 箱</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount} 箱</button>}
             {renderCardStatus(order)}
           </div>

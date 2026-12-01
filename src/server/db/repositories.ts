@@ -202,12 +202,38 @@ export interface OrderListFilters {
   channel?: string;
   query?: string;
   q?: string;
+  /** 下单时间范围（YYYY-MM-DD，含首尾）。 */
+  dateFrom?: string;
+  dateTo?: string;
   page?: number;
   pageSize?: number;
 }
 
 function now(): string {
   return new Date().toISOString();
+}
+
+/** 把一笔包裹物流费按件数分摊到分：最大余数法保证各份之和恰好等于总额。 */
+function allocateFeeCents(feeCents: number, parts: Array<{ key: number; quantity: number }>): Map<number, number> {
+  const result = new Map<number, number>();
+  const totalQuantity = parts.reduce((sum, part) => sum + Math.max(0, part.quantity), 0);
+  if (!parts.length) return result;
+  if (feeCents <= 0 || totalQuantity <= 0) {
+    parts.forEach((part) => result.set(part.key, 0));
+    return result;
+  }
+  const shares = parts.map((part) => {
+    const quantity = Math.max(0, part.quantity);
+    const numerator = feeCents * quantity;
+    return { key: part.key, quantity, cents: Math.floor(numerator / totalQuantity), remainder: numerator % totalQuantity };
+  });
+  let remaining = feeCents - shares.reduce((sum, share) => sum + share.cents, 0);
+  shares.sort((a, b) => b.remainder - a.remainder || b.quantity - a.quantity || a.key - b.key);
+  for (let index = 0; index < shares.length && remaining > 0; index += 1, remaining -= 1) {
+    shares[index].cents += 1;
+  }
+  shares.forEach((share) => result.set(share.key, share.cents));
+  return result;
 }
 
 function json(value: unknown, fallback: unknown = []): string {
@@ -1640,6 +1666,14 @@ export class DatabaseRepositories {
       conditions.push('o.channel = ?');
       values.push(filters.channel);
     }
+    if (filters.dateFrom) {
+      conditions.push('date(o.ordered_at) >= ?');
+      values.push(filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      conditions.push('date(o.ordered_at) <= ?');
+      values.push(filters.dateTo);
+    }
     if (query) {
       conditions.push(`(
         ${orderDisplayNoSql('o')} LIKE ? OR o.order_no LIKE ? OR o.customer_name LIKE ? OR o.recipient_name LIKE ? OR
@@ -1758,15 +1792,25 @@ export class DatabaseRepositories {
    * 订单页/工作台的状态卡与渠道徽标统计。
    * 状态数按渠道过滤；渠道数始终跨渠道统计；今日与未分配公司只算正式订单（不含草稿）。
    */
-  getOrderStats(filters: { channel?: string } = {}) {
+  getOrderStats(filters: { channel?: string; dateFrom?: string; dateTo?: string } = {}) {
     const channel = filters.channel;
+    const dateValues: SqlValue[] = [];
+    let dateCondition = '';
+    if (filters.dateFrom) {
+      dateCondition += ' AND date(o.ordered_at) >= ?';
+      dateValues.push(filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      dateCondition += ' AND date(o.ordered_at) <= ?';
+      dateValues.push(filters.dateTo);
+    }
     const channelCondition = channel ? ' AND o.channel = ?' : '';
     const channelValues: SqlValue[] = channel ? [channel] : [];
 
     const counts: Record<string, number> = { all: 0 };
     const statusRows = this.database
-      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back')${channelCondition} GROUP BY o.status`)
-      .all(...channelValues);
+      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back')${channelCondition}${dateCondition} GROUP BY o.status`)
+      .all(...channelValues, ...dateValues);
     for (const row of statusRows) {
       const status = String(row.status ?? '');
       const count = Number(row.count ?? 0);
@@ -1777,8 +1821,8 @@ export class DatabaseRepositories {
 
     const channelCounts: Record<string, number> = { online: 0, offline: 0 };
     const channelRows = this.database
-      .prepare("SELECT o.channel AS channel, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back') GROUP BY o.channel")
-      .all();
+      .prepare(`SELECT o.channel AS channel, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back')${dateCondition} GROUP BY o.channel`)
+      .all(...dateValues);
     for (const row of channelRows) {
       const value = String(row.channel ?? '');
       if (!value) continue;
@@ -2730,6 +2774,7 @@ export class DatabaseRepositories {
     return withTransaction(this.database, (database) => {
       const shipment = database.prepare('SELECT * FROM shipments WHERE id = ?').get(shipmentId) as Record<string, unknown> | undefined;
       if (!shipment) return undefined;
+      const trackingNo = String(shipment.tracking_no ?? '');
       const items = database.prepare('SELECT * FROM shipment_items WHERE shipment_id = ?').all(shipmentId) as Array<Record<string, unknown>>;
       for (const item of items) {
         if (item.order_item_id == null) throw new Error('发货明细缺少订单行，不能撤销');
@@ -2748,8 +2793,186 @@ export class DatabaseRepositories {
       const nextStatus = remaining === 0 ? 'shipped' : 'shipping';
       database.prepare('UPDATE orders SET tracking_no = ?, status = ?, updated_at = ? WHERE id = ?')
         .run(String(latest?.tracking_no ?? ''), nextStatus, now(), Number(shipment.order_id));
+      // 撤销发货改变了这个包裹的件数占比（乃至成员），相关订单的物流分摊要重算。
+      const affected = new Set<number>([Number(shipment.order_id), ...this.logisticsFeeOrderIds(database, trackingNo)]);
+      this.recalculateLogisticsCosts(database, [...affected]);
       return { orderId: Number(shipment.order_id) };
     });
+  }
+
+  /** 财务「物流费用」列表：按物流单号（包裹）聚合发货记录，合并发货的多张订单归到同一行。 */
+  listLogisticsFeeGroups(filters: { dateFrom?: string; dateTo?: string; q?: string; page?: number; pageSize?: number } = {}) {
+    const rawPage = Math.trunc(Number(filters.page ?? 1));
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const rawPageSize = Math.trunc(Number(filters.pageSize ?? 50));
+    const pageSize = Number.isFinite(rawPageSize) ? Math.min(200, Math.max(1, rawPageSize)) : 50;
+
+    const values: SqlValue[] = [];
+    const conditions = ["TRIM(s.tracking_no) <> ''"];
+    if (filters.dateFrom) {
+      conditions.push("date(s.shipped_at, '+8 hours') >= ?");
+      values.push(filters.dateFrom);
+    }
+    if (filters.dateTo) {
+      conditions.push("date(s.shipped_at, '+8 hours') <= ?");
+      values.push(filters.dateTo);
+    }
+    const rows = this.database
+      .prepare(
+        `SELECT TRIM(s.tracking_no) AS tracking_no, s.order_id AS order_id,
+          ${orderDisplayNoSql('o')} AS order_no,
+          o.customer_name AS customer_name,
+          COALESCE(NULLIF(s.recipient_name, ''), o.recipient_name, '') AS recipient_name,
+          COALESCE(NULLIF(s.recipient_info, ''), o.recipient_info, '') AS recipient_info,
+          MAX(s.shipped_at) AS shipped_at,
+          COALESCE(SUM(si.quantity), COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = s.order_id), 0)) AS quantity
+         FROM shipments s JOIN orders o ON o.id = s.order_id
+         LEFT JOIN shipment_items si ON si.shipment_id = s.id
+         WHERE ${conditions.join(' AND ')}
+         GROUP BY TRIM(s.tracking_no), s.order_id
+         ORDER BY shipped_at DESC, TRIM(s.tracking_no), s.order_id`,
+      )
+      .all(...values) as Array<Record<string, unknown>>;
+
+    const fees = new Map<string, { feeCents: number; note: string; updatedAt: string }>();
+    (this.database.prepare('SELECT tracking_no, fee_cents, note, updated_at FROM logistics_fees').all() as Array<Record<string, unknown>>)
+      .forEach((row) => fees.set(String(row.tracking_no), {
+        feeCents: Number(row.fee_cents ?? 0),
+        note: String(row.note ?? ''),
+        updatedAt: String(row.updated_at ?? ''),
+      }));
+
+    const grouped = new Map<string, {
+      trackingNo: string;
+      shippedAt: string;
+      recipientName: string;
+      recipientInfo: string;
+      feeCents: number | null;
+      note: string;
+      totalQuantity: number;
+      orders: Array<{ orderId: number; orderNo: string; customerName: string; recipientName: string; quantity: number; allocatedCents: number | null }>;
+    }>();
+    for (const row of rows) {
+      const trackingNo = String(row.tracking_no ?? '');
+      let group = grouped.get(trackingNo);
+      if (!group) {
+        const fee = fees.get(trackingNo);
+        group = {
+          trackingNo,
+          shippedAt: String(row.shipped_at ?? ''),
+          recipientName: String(row.recipient_name ?? ''),
+          recipientInfo: String(row.recipient_info ?? ''),
+          feeCents: fee ? fee.feeCents : null,
+          note: fee?.note ?? '',
+          totalQuantity: 0,
+          orders: [],
+        };
+        grouped.set(trackingNo, group);
+      }
+      if (String(row.shipped_at ?? '') > group.shippedAt) group.shippedAt = String(row.shipped_at ?? '');
+      if (!group.recipientName && String(row.recipient_name ?? '')) group.recipientName = String(row.recipient_name);
+      if (!group.recipientInfo && String(row.recipient_info ?? '')) group.recipientInfo = String(row.recipient_info ?? '');
+      const quantity = Math.max(0, Number(row.quantity ?? 0));
+      group.totalQuantity += quantity;
+      group.orders.push({
+        orderId: Number(row.order_id ?? 0),
+        orderNo: String(row.order_no ?? ''),
+        customerName: String(row.customer_name ?? ''),
+        recipientName: String(row.recipient_name ?? ''),
+        quantity,
+        allocatedCents: null,
+      });
+    }
+
+    const groups = [...grouped.values()];
+    for (const group of groups) {
+      if (group.feeCents == null) continue;
+      const allocations = allocateFeeCents(group.feeCents, group.orders.map((order) => ({ key: order.orderId, quantity: order.quantity })));
+      group.orders.forEach((order) => { order.allocatedCents = allocations.get(order.orderId) ?? 0; });
+    }
+
+    const needle = filters.q?.trim().toLowerCase();
+    const matched = needle
+      ? groups.filter((group) => group.trackingNo.toLowerCase().includes(needle)
+        || group.recipientName.toLowerCase().includes(needle)
+        || group.orders.some((order) => order.orderNo.toLowerCase().includes(needle) || order.customerName.toLowerCase().includes(needle)))
+      : groups;
+    matched.sort((a, b) => (a.shippedAt === b.shippedAt ? a.trackingNo.localeCompare(b.trackingNo) : (a.shippedAt < b.shippedAt ? 1 : -1)));
+    return {
+      groups: matched.slice((page - 1) * pageSize, page * pageSize),
+      total: matched.length,
+      page,
+      pageSize,
+    };
+  }
+
+  /** 保存某个包裹的物流费，并按本次发货件数分摊写回各订单物流成本。 */
+  saveLogisticsFee(trackingNo: string, feeCents: number, note = '') {
+    const trimmed = trackingNo.trim();
+    if (!trimmed) throw new Error('物流单号不能为空');
+    if (!Number.isSafeInteger(feeCents) || feeCents < 0) throw new Error('物流费用必须是非负整数分');
+    return withTransaction(this.database, (database) => {
+      const exists = database.prepare('SELECT 1 AS found FROM shipments WHERE TRIM(tracking_no) = ? LIMIT 1').get(trimmed);
+      if (!exists) throw new Error('该物流单号没有发货记录');
+      const timestamp = now();
+      database
+        .prepare(
+          `INSERT INTO logistics_fees (tracking_no, fee_cents, note, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(tracking_no) DO UPDATE SET fee_cents = excluded.fee_cents, note = excluded.note, updated_at = excluded.updated_at`,
+        )
+        .run(trimmed, feeCents, note.trim(), timestamp, timestamp);
+      this.recalculateLogisticsCosts(database, this.logisticsFeeOrderIds(database, trimmed));
+      return { trackingNo: trimmed, feeCents, note: note.trim() };
+    });
+  }
+
+  /** 清空某个包裹的物流费；相关订单的分摊一并归零。 */
+  deleteLogisticsFee(trackingNo: string): boolean {
+    const trimmed = trackingNo.trim();
+    if (!trimmed) return false;
+    return withTransaction(this.database, (database) => {
+      const deleted = database.prepare('DELETE FROM logistics_fees WHERE tracking_no = ?').run(trimmed);
+      if (Number(deleted.changes ?? 0) === 0) return false;
+      this.recalculateLogisticsCosts(database, this.logisticsFeeOrderIds(database, trimmed));
+      return true;
+    });
+  }
+
+  private logisticsFeeOrderIds(database: DatabaseSync, trackingNo: string): number[] {
+    return (database.prepare('SELECT DISTINCT order_id FROM shipments WHERE TRIM(tracking_no) = ?').all(trackingNo) as Array<Record<string, unknown>>)
+      .map((row) => Number(row.order_id ?? 0))
+      .filter((id) => id > 0);
+  }
+
+  /** 订单物流成本 = 它在各包裹里的分摊之和；没有录过费用的包裹按 0 计。 */
+  private recalculateLogisticsCosts(database: DatabaseSync, orderIds: number[]): void {
+    if (!orderIds.length) return;
+    const timestamp = now();
+    const selectGroups = database.prepare(
+      `SELECT TRIM(s.tracking_no) AS tracking_no
+       FROM shipments s WHERE s.order_id = ? GROUP BY TRIM(s.tracking_no)`,
+    );
+    const selectMembers = database.prepare(
+      `SELECT s.order_id AS order_id,
+        COALESCE(SUM(si.quantity), COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = s.order_id), 0)) AS quantity
+       FROM shipments s LEFT JOIN shipment_items si ON si.shipment_id = s.id
+       WHERE TRIM(s.tracking_no) = ? GROUP BY s.order_id`,
+    );
+    const selectFee = database.prepare('SELECT fee_cents FROM logistics_fees WHERE tracking_no = ?');
+    const updateOrder = database.prepare('UPDATE orders SET logistics_cost_cents = ?, updated_at = ? WHERE id = ?');
+    for (const orderId of orderIds) {
+      let total = 0;
+      for (const group of selectGroups.all(orderId) as Array<Record<string, unknown>>) {
+        const trackingNo = String(group.tracking_no ?? '');
+        const fee = selectFee.get(trackingNo) as { fee_cents?: unknown } | undefined;
+        if (!fee) continue;
+        const members = (selectMembers.all(trackingNo) as Array<Record<string, unknown>>)
+          .map((row) => ({ key: Number(row.order_id ?? 0), quantity: Math.max(0, Number(row.quantity ?? 0)) }));
+        total += allocateFeeCents(Number(fee.fee_cents ?? 0), members).get(orderId) ?? 0;
+      }
+      updateOrder.run(total, timestamp, orderId);
+    }
   }
 
   getShipmentBatchText(batchId: number): string {

@@ -39,7 +39,7 @@ async function makeContext() {
     customerProductRepository: new CustomerProductRepository(database),
     fileStore,
   });
-  await registerFinanceRoutes(app, { service: new FinanceService({ database, fileStore }), fileStore });
+  await registerFinanceRoutes(app, { service: new FinanceService({ database, fileStore }), fileStore, repositories });
   apps.push(app);
   return { database, repositories, app, fileStore, labelService: new LabelService({ repositories }) };
 }

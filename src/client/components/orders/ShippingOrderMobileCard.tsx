@@ -53,7 +53,7 @@ export default function ShippingOrderMobileCard({ order, selected = false, onTog
       <div className="order-card-title">
         <strong>{order.splitChildIndex ? <span className="split-child-badge">子单 {order.splitChildIndex}</span> : null}{order.orderNo}</strong>
         <span>
-          {order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · {order.orderedAt.replace('T', ' ')} ·{' '}
+          {order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · <span className="order-card-date">{order.orderedAt.replace('T', ' ')}</span> ·{' '}
           {onEditRecipient
             ? <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => onEditRecipient(order)}>{order.recipientName || '未填收件人'}</button>
             : order.recipientName || '未填收件人'}

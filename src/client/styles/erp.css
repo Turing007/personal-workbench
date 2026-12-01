@@ -349,12 +349,11 @@
   cursor: pointer;
 }
 
-/* 卡片等宽平分并铺满整行：一行放得下几个就各占几分之一，末行不满的独占整行。 */
+/* 卡片按内容取宽：优先把品名显示全；一行放不下就换行，单卡超宽时才省略。 */
 .orders-page .order-product-quick-card {
-  display: grid;
-  flex: 1 1 116px;
-  grid-template-columns: 52px minmax(0, 1fr);
-  align-items: start;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-start;
   gap: 0;
   min-width: 0;
   max-width: 100%;
@@ -389,6 +388,7 @@
 
 .orders-page .order-product-quick-copy {
   display: grid;
+  flex: 0 1 auto;
   align-content: center;
   gap: 2px;
   min-width: 0;
@@ -397,26 +397,33 @@
 }
 
 .orders-page .order-product-quick-copy strong {
-  display: -webkit-box;
+  display: block;
   overflow: hidden;
   color: var(--erp-text);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.35;
-  overflow-wrap: anywhere;
-  white-space: normal;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .orders-page .order-product-quick-spec {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
   color: var(--erp-muted);
   font-size: 10.5px;
   line-height: 1.35;
-  white-space: normal;
+  white-space: nowrap;
+}
+
+.orders-page .order-product-quick-spec-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .orders-page .order-product-quick-empty {
@@ -424,8 +431,9 @@
   font-size: 10.5px;
 }
 
-/* 已发数量跟在规格数量下面：未发完红色提醒，全部发完用常规青色。 */
+/* 已发数量跟在「规格 * 数量」后面：未发完红色提醒，全部发完用常规青色。 */
 .orders-page .order-product-quick-shipped {
+  flex: none;
   color: var(--color-accent);
   font-size: 10.5px;
   line-height: 1.35;
@@ -433,6 +441,17 @@
 }
 
 .orders-page .order-product-quick-shipped.is-partial { color: var(--color-danger); }
+
+/* 产品备注固定在卡片最下方：单行省略，悬停看全称。 */
+.orders-page .order-product-quick-remark {
+  display: block;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* 订单产品明细卡片：桌面两列、手机一列；图片左、信息右，图片完整显示不裁切。 */
 .order-detail-cards {
@@ -1310,6 +1329,8 @@
 
   .orders-page .orders-table-toolbar .search-control { flex: 1 1 220px; }
 
+  .orders-page .orders-toolbar-left { flex-wrap: wrap; row-gap: 4px; }
+
   .orders-page .orders-table-toolbar .status-cards {
     order: 4;
     flex: 1 0 100%;
@@ -1546,6 +1567,13 @@
     font-size: 10.5px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* 下单时间在手机卡片里加黑放大，其它说明文字保持弱化。 */
+  .orders-page .order-card-title .order-card-date {
+    color: var(--erp-text);
+    font-size: 11.5px;
+    font-weight: 600;
   }
 
   .orders-page .order-card .status-action-pill {
@@ -4342,7 +4370,7 @@
 /* 订单号与下单日期 */
 .orders-page .order-no-stack { display: grid; gap: 2px; min-width: 0; }
 .orders-page .order-no-stack > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.orders-page .order-no-date { color: var(--erp-muted); font-size: 10px; line-height: 1.2; white-space: nowrap; }
+.orders-page .order-no-date { color: var(--erp-text); font-size: 12px; font-weight: 550; line-height: 1.2; white-space: nowrap; }
 
 /* 水单行内展开与批量确认 */
 .water-slip-check-cell { width: 32px; padding-right: 2px !important; }
@@ -4789,3 +4817,126 @@
 .order-split-empty-products { padding: 10px 12px; border: 1px dashed var(--tone-border-cool); border-radius: var(--radius-ui); color: var(--tone-text-faint); font-size: 12px; }
 .order-split-products-note { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px dashed var(--color-accent-border); border-radius: var(--radius-ui); background: var(--color-accent-soft); color: var(--tone-accent-text); font-size: 11px; }
 .order-merge-master.is-note { justify-self: end; color: var(--tone-accent-text); }
+
+/* ===== 订单列表时间筛选 ===== */
+.orders-date-filter,
+.orders-status-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border-control);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.orders-date-filter:hover,
+.orders-status-filter:hover { border-color: var(--color-accent-border); color: var(--color-accent); }
+
+.orders-date-filter.is-active,
+.orders-status-filter.is-active {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.orders-date-filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.08);
+  color: inherit;
+}
+
+.orders-date-panel { display: grid; gap: 8px; }
+
+.orders-date-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+
+.orders-date-presets button {
+  padding: 7px 8px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.orders-date-presets button.is-active {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.orders-date-custom-field { display: grid; gap: 4px; color: var(--color-text-secondary); font-size: 11px; }
+
+.orders-date-custom-field input {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--control-bg);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.orders-date-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* ===== 订单列表状态多选筛选 ===== */
+.orders-status-panel { display: grid; gap: 6px; }
+.orders-status-panel-head { display: flex; align-items: center; justify-content: space-between; color: var(--color-text-secondary); font-size: 12px; }
+.orders-status-panel-head button { border: 0; background: transparent; color: var(--color-accent); font: inherit; font-size: 12px; cursor: pointer; }
+.orders-status-option { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 5px 4px; border-radius: var(--radius-control); color: var(--color-text); font-size: 12.5px; cursor: pointer; }
+.orders-status-option:hover { background: var(--color-surface-subtle); }
+.orders-status-option small { color: var(--color-text-muted); font-size: 11px; }
+.orders-status-panel-hint { margin: 2px 0 0; color: var(--color-text-muted); font-size: 11px; line-height: 1.4; }
+
+/* 桌面订单工具条单行：左侧 搜索 / 刷新 / 状态卡，右侧 时间筛选 / 状态筛选 / 条数 / 新建。 */
+@media (min-width: 901px) {
+  .orders-page .orders-toolbar-left {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .orders-page .orders-toolbar-right {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+  }
+
+  .orders-page .orders-table-toolbar .status-cards {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .orders-page .orders-toolbar-left,
+  .orders-page .orders-toolbar-right { display: contents; }
+}
+
+/* ===== 订单筛选面板（时间 + 状态合并） ===== */
+.orders-filter-panel { display: grid; gap: 10px; }
+.orders-filter-section { display: grid; gap: 7px; }
+.orders-filter-section > strong { color: var(--color-text); font-size: 12px; }
+.orders-filter-range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.orders-filter-range label { display: grid; gap: 4px; color: var(--color-text-secondary); font-size: 11px; }
+.orders-filter-range input { width: 100%; padding: 6px 8px; border: 1px solid var(--color-border-control); border-radius: var(--radius-control); background: var(--control-bg); color: var(--color-text); font: inherit; font-size: 12px; }
+.orders-filter-statuses { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+.orders-filter-statuses .orders-status-option { padding: 4px; }
