@@ -132,23 +132,29 @@ describe('订单号基础设施', () => {
     database.close();
   });
 
-  it('新建订单空订单号由服务端生成，预览不消耗流水，手动订单号必须唯一', async () => {
+  it('空订单号按下单时间生成，预览不消耗流水，手动订单号必须唯一', async () => {
     const { app, database } = await makeContext();
-    const date = orderDateKey(new Date());
+    const today = orderDateKey(new Date());
 
-    const previewBefore = await app.inject({ method: 'GET', url: '/api/orders/next-number' });
+    // 不带 date 的预览按服务器当天日期。
+    const previewDefault = await app.inject({ method: 'GET', url: '/api/orders/next-number' });
+    expect(previewDefault.statusCode).toBe(200);
+    expect(previewDefault.json().data).toMatchObject({ number: `SO${today}001`, date: today });
+
+    // 补录历史订单：预览与生成都跟随下单时间 2026-08-10，而不是保存当天。
+    const previewBefore = await app.inject({ method: 'GET', url: '/api/orders/next-number?date=2026-08-10' });
     expect(previewBefore.statusCode).toBe(200);
-    expect(previewBefore.json().data.number).toBe(`SO${date}001`);
+    expect(previewBefore.json().data).toMatchObject({ number: 'SO20260810001', date: '20260810' });
 
     const automatic = await app.inject({ method: 'POST', url: '/api/orders', payload: orderInput() });
     expect(automatic.statusCode).toBe(201);
-    expect(automatic.json().data.order_no).toBe(`SO${date}001`);
+    expect(automatic.json().data.order_no).toBe('SO20260810001');
     expect(automatic.json().data.ordered_at).toBe('2026-08-10');
 
-    const previewAfter = await app.inject({ method: 'GET', url: '/api/orders/next-number' });
-    expect(previewAfter.json().data.number).toBe(`SO${date}002`);
+    const previewAfter = await app.inject({ method: 'GET', url: '/api/orders/next-number?date=2026-08-10' });
+    expect(previewAfter.json().data.number).toBe('SO20260810002');
     const secondAutomatic = await app.inject({ method: 'POST', url: '/api/orders', payload: orderInput() });
-    expect(secondAutomatic.json().data.order_no).toBe(`SO${date}002`);
+    expect(secondAutomatic.json().data.order_no).toBe('SO20260810002');
 
     const manual = await app.inject({
       method: 'POST',
@@ -166,7 +172,7 @@ describe('订单号基础设施', () => {
     expect(duplicate.statusCode).toBe(409);
     expect(duplicate.json().error.code).toBe('ORDER_NO_EXISTS');
 
-    const sequence = database.prepare('SELECT last_value FROM order_number_sequences WHERE sequence_date = ?').get(date);
+    const sequence = database.prepare('SELECT last_value FROM order_number_sequences WHERE sequence_date = ?').get('20260810');
     expect(sequence?.last_value).toBe(2);
     database.close();
   });

@@ -182,7 +182,7 @@ export interface OrderFormProps {
   onSaveCustomerProduct?: (customerId: number, input: CustomerProductSaveInput) => Promise<CustomerProductRecord | undefined>;
   onCreateCustomer?: (input: CustomerSaveInput) => Promise<Customer>;
   submitLabel?: string;
-  onGetNextOrderNumber?: () => Promise<string | undefined>;
+  onGetNextOrderNumber?: (date?: string) => Promise<string | undefined>;
   onNotify?: (message: string, kind?: ToastKind) => void;
   /** 存为常用地址后刷新客户列表（地址胶囊立即出现）。 */
   onCustomersChanged?: () => Promise<void> | void;
@@ -277,23 +277,27 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
   }, []);
 
   useEffect(() => {
-    if (draft.id || autoPreviewRef.current) return;
+    if (draft.id || !draft.orderNoAuto || !draft.orderedAt) return;
     let cancelled = false;
+    const requestedDate = draft.orderedAt;
     const loadNextNumber = onGetNextOrderNumber
-      ? onGetNextOrderNumber().then((result) => result)
-      : getNextOrderNumber().then((result) => result.number);
+      ? onGetNextOrderNumber(requestedDate).then((number) => number)
+      : getNextOrderNumber(requestedDate).then((result) => result.number);
     void loadNextNumber.then((result) => {
       if (cancelled || !result) return;
+      const previousAuto = autoPreviewRef.current;
       autoPreviewRef.current = result;
       setDraft((current) => {
-        if (current.id || !current.orderNoAuto || (current.orderNo && current.orderNo !== autoPreviewRef.current && current.orderNo !== result)) return current;
-        return { ...current, orderNo: result };
+        if (current.id || !current.orderNoAuto || current.orderedAt !== requestedDate) return current;
+        // 手改或粘贴过的号码不覆盖；自动号随「下单时间」刷新，补录旧单时单号跟日期一致。
+        if (current.orderNo && current.orderNo !== previousAuto) return current;
+        return current.orderNo === result ? current : { ...current, orderNo: result };
       });
     }).catch(() => {
       // A preview failure must not block saving; the server can generate the number from an empty value.
     });
     return () => { cancelled = true; };
-  }, [draft.id, onGetNextOrderNumber]);
+  }, [draft.id, draft.orderNoAuto, draft.orderedAt, onGetNextOrderNumber]);
 
   useEffect(() => {
     setDraft((current) => current.amount === calculatedAmount ? current : { ...current, amount: calculatedAmount });

@@ -70,7 +70,7 @@ export interface OrdersPageProps {
   onDeleteOrder?: (order: OrderDraft) => void;
   onSaveCustomerProduct?: (customerId: number, input: import('../../shared/customers').CustomerProductSaveInput) => Promise<import('../../shared/customers').CustomerProduct | undefined>;
   onCreateCustomer?: (input: CustomerSaveInput) => Promise<Customer>;
-  onGetNextOrderNumber?: () => Promise<string | undefined>;
+  onGetNextOrderNumber?: (date?: string) => Promise<string | undefined>;
   onDeleteContract?: (contractId: string) => Promise<void>;
   onGenerateContract?: (order: OrderDraft) => Promise<void>;
   onAdvanceStatus?: (order: OrderDraft, status: OrderStatus) => void;

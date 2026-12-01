@@ -610,7 +610,10 @@ export function getOrderStats(params: { channel?: OrderChannel } = {}) {
 }
 
 export function getOrderDetail(id: number | string) { return request<ApiOrderDetail>(`/api/orders/${id}/detail`); }
-export function getNextOrderNumber() { return request<{ number: string; date: string }>('/api/orders/next-number'); }
+export function getNextOrderNumber(date?: string) {
+  const suffix = date ? `?date=${encodeURIComponent(date)}` : '';
+  return request<{ number: string; date: string }>(`/api/orders/next-number${suffix}`);
+}
 export function getOrderItemImages(orderId: number | string) {
   return request<{ itemImages: Record<number, Array<{ url: string; name: string; mimeType: string }>> }>(`/api/orders/${orderId}/items-images`);
 }
