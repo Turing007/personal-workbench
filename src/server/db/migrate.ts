@@ -6,7 +6,7 @@ import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesT
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 58;
+const CURRENT_SCHEMA_VERSION = 59;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -253,7 +253,7 @@ CREATE TABLE IF NOT EXISTS carton_label_items (
   sku TEXT NOT NULL DEFAULT '',
   specification TEXT NOT NULL DEFAULT '',
   pack_count INTEGER NOT NULL CHECK (pack_count > 0),
-  box_count INTEGER NOT NULL DEFAULT 1 CHECK (box_count > 0),
+  box_count INTEGER NOT NULL DEFAULT 1 CHECK (box_count >= 0),
   total_count INTEGER NOT NULL CHECK (total_count > 0),
   remark TEXT NOT NULL DEFAULT '',
   sort_order INTEGER NOT NULL DEFAULT 0
@@ -1939,6 +1939,40 @@ function migrateVersionFiftySeven(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '57', now);
 }
 
+/** 物流方式与配件标记：快递/平台物流月结不录单票费用；配件行不单独打箱唛。 */
+function migrateVersionFiftyNine(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'logistics_method', "TEXT NOT NULL DEFAULT 'offline'");
+  addColumnIfMissing(database, 'order_items', 'is_accessory', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(database, 'customer_products', 'is_accessory', 'INTEGER NOT NULL DEFAULT 0');
+
+  // 配件行要能挂在不占箱的主机箱唛上（box_count = 0），放开旧约束需重建该表。
+  const labelItemsSql = String((database.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'carton_label_items'",
+  ).get() as { sql?: unknown } | undefined)?.sql ?? '');
+  if (/box_count[^,)]*>\s*0/i.test(labelItemsSql)) {
+    database.exec(`
+      CREATE TABLE carton_label_items_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        carton_label_id INTEGER NOT NULL REFERENCES carton_labels(id) ON DELETE CASCADE,
+        order_item_id INTEGER REFERENCES order_items(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        sku TEXT NOT NULL DEFAULT '',
+        specification TEXT NOT NULL DEFAULT '',
+        pack_count INTEGER NOT NULL CHECK (pack_count > 0),
+        box_count INTEGER NOT NULL DEFAULT 1 CHECK (box_count >= 0),
+        total_count INTEGER NOT NULL CHECK (total_count > 0),
+        remark TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO carton_label_items_new (id, carton_label_id, order_item_id, name, sku, specification, pack_count, box_count, total_count, remark, sort_order)
+        SELECT id, carton_label_id, order_item_id, name, sku, specification, pack_count, box_count, total_count, remark, sort_order FROM carton_label_items;
+      DROP TABLE carton_label_items;
+      ALTER TABLE carton_label_items_new RENAME TO carton_label_items;
+    `);
+  }
+  upsertSetting(database, 'schema_version', '59', now);
+}
+
 /** 物流费用：按物流单号（一个包裹）记一笔实际物流费，合并发货的多张订单共用这条记录。 */
 function migrateVersionFiftyEight(database: DatabaseSync, now: string): void {
   database.exec(`
@@ -2129,6 +2163,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftySix(transactionDatabase, now);
     migrateVersionFiftySeven(transactionDatabase, now);
     migrateVersionFiftyEight(transactionDatabase, now);
+    migrateVersionFiftyNine(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

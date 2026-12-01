@@ -130,6 +130,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
   const [freightPerBox, setFreightPerBox] = useState('');
   const [remark, setRemark] = useState('');
   const [labelRequirement, setLabelRequirement] = useState('');
+  const [isAccessory, setIsAccessory] = useState(false);
   const [stickerEnabled, setStickerEnabled] = useState(false);
   const [stickerPerSheet, setStickerPerSheet] = useState(0);
   const [packaging, setPackaging] = useState<ReturnType<typeof systemPackaging>>([]);
@@ -198,6 +199,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
     setFreightPerBox(source?.freightPerBoxCents == null ? '' : (source.freightPerBoxCents / 100).toFixed(2));
     setRemark(source?.remark ?? '');
     setLabelRequirement(source?.labelRequirement ?? '');
+    setIsAccessory(Boolean(source?.isAccessory));
     setStickerEnabled(copyMode ? false : Boolean(source?.stickerEnabled));
     setStickerPerSheet(copyMode ? 0 : source?.stickerPerSheet ?? 0);
     setPackaging(packagingToEditor(source?.packaging));
@@ -360,6 +362,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
           costPriceCents: cost,
           freightPerBoxCents: freight,
           remark: remark.trim(), labelRequirement: labelRequirement.trim(),
+          isAccessory,
           stickerEnabled, stickerPerSheet,
           packaging: packagingPayloadInput(),
         }, batch.imageFiles);
@@ -384,6 +387,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
           freightPerBoxCents: freight,
           remark: remark.trim(),
           labelRequirement: labelRequirement.trim(),
+          isAccessory,
           stickerEnabled,
           stickerPerSheet,
           packaging: packagingPayloadInput(),
@@ -500,6 +504,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
       </details>}
       <div className="cpe-text-pair">
         <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>产品备注（会印在箱面上）<textarea rows={3} value={labelRequirement} onChange={(event) => setLabelRequirement(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="只写要让仓库/工厂照做并印上箱子的话，如：外箱贴条码箱唛、机器套气泡袋" /></label>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--color-text-secondary)', fontSize: 12, cursor: 'pointer' }}><input type="checkbox" checked={isAccessory} onChange={(event) => setIsAccessory(event.target.checked)} />随主机配件（电池/充电器等，不单独打箱唛、不占箱号）</label>
         <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>说明（仅内部可见，不打印）<textarea rows={3} value={remark} onChange={(event) => setRemark(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="价格、税运、结算等内部信息写这里；要印到箱子上的请填左边的「产品备注」" /></label>
       </div>
       <CustomerStickerSection product={product} enabled={stickerEnabled} perSheet={stickerPerSheet} onEnabledChange={setStickerEnabled} onPerSheetChange={setStickerPerSheet} disabled={busy} pendingStickerFile={pendingStickerFile} />

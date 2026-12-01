@@ -90,6 +90,8 @@ export interface CustomerProduct {
   remark: string;
   /** 箱唛备注：要印在箱面上的作业指令（贴条码箱唛、机器套气泡袋等），开单时带到订单行并出现在箱唛上。 */
   labelRequirement: string;
+  /** 随主机配件：电池/充电器等配件随主机销售，不单独打箱唛、不占箱号。 */
+  isAccessory: boolean;
   /** 是否需贴标：标贴贴在机器上，PDF 为打印店原始文件（存客户产品上）。 */
   stickerEnabled: boolean;
   stickerFileRelativePath: string | null;
@@ -132,6 +134,8 @@ export interface CustomerProductSaveInput {
   freightPerBoxCents?: number | null;
   remark?: string;
   labelRequirement?: string;
+  /** 随主机配件：不单独打箱唛；不传表示保持原值。 */
+  isAccessory?: boolean;
   stickerEnabled?: boolean;
   stickerPerSheet?: number;
   packaging?: CustomerProductPackaging[];
@@ -154,6 +158,8 @@ export interface CustomerProductBatchSaveInput {
   freightPerBoxCents?: number | null;
   remark?: string;
   labelRequirement?: string;
+  /** 随主机配件：本批产品都不单独打箱唛。 */
+  isAccessory?: boolean;
   stickerEnabled?: boolean;
   stickerPerSheet?: number;
   packaging?: CustomerProductPackaging[];

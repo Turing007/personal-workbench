@@ -116,6 +116,7 @@ function parseProductInput(value: unknown): CustomerProductSaveInput {
     freightPerBoxCents: body.freightPerBoxCents as number | null,
     remark: body.remark as string | undefined,
     labelRequirement: body.labelRequirement as string | undefined,
+    isAccessory: typeof body.isAccessory === 'boolean' ? body.isAccessory : undefined,
     stickerEnabled: body.stickerEnabled as boolean | undefined,
     stickerPerSheet: body.stickerPerSheet as number | undefined,
     packaging: body.packaging as CustomerProductSaveInput['packaging'],

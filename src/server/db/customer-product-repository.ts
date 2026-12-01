@@ -76,6 +76,7 @@ const customerProductSelect = `
     cp.packaging_json,
     cp.remark,
     cp.label_requirement,
+    cp.is_accessory,
     cp.sticker_enabled,
     COALESCE((
       SELECT cpa.relative_path
@@ -143,6 +144,7 @@ function mapCustomerProduct(row: CustomerProductRow | undefined): CustomerProduc
     freightPerBoxCents: row.freight_per_box_cents == null ? null : Number(row.freight_per_box_cents),
     remark: String(row.remark ?? ''),
     labelRequirement: String(row.label_requirement ?? ''),
+    isAccessory: Number(row.is_accessory ?? 0) === 1,
     stickerEnabled: Number(row.sticker_enabled ?? 0) === 1,
     stickerFileRelativePath: row.sticker_file_relative_path == null ? null : String(row.sticker_file_relative_path),
     stickerPerSheet: Math.max(0, Number(row.sticker_per_sheet ?? 0)),
@@ -241,8 +243,8 @@ export class CustomerProductRepository {
         (customer_id, system_product_id, name, supplier_product_name, specification, sku, pack_count,
          final_price_cents, cost_price_cents, battery_cost_cents, battery_count, charger_cost_cents, packaging_cost_cents,
          accessory_cost_cents, other_cost_cents, cost_confirmed,
-         freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, is_accessory, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       customerId,
       input.systemProductId ?? null,
@@ -266,6 +268,7 @@ export class CustomerProductRepository {
       input.imageRelativePath ?? null,
       input.remark ?? '',
       input.labelRequirement ?? '',
+      input.isAccessory ? 1 : 0,
       timestamp,
       timestamp,
     );
@@ -285,8 +288,8 @@ export class CustomerProductRepository {
           (customer_id, system_product_id, name, supplier_product_name, specification, sku, pack_count,
            final_price_cents, cost_price_cents, battery_cost_cents, battery_count, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed,
-           freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, is_accessory, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const created: CustomerProduct[] = [];
       for (const input of inputs) {
@@ -314,6 +317,7 @@ export class CustomerProductRepository {
           input.imageRelativePath ?? null,
           input.remark ?? '',
           input.labelRequirement ?? '',
+          input.isAccessory ? 1 : 0,
           timestamp,
           timestamp,
         );
@@ -344,7 +348,7 @@ export class CustomerProductRepository {
           cost_price_cents = ?, battery_cost_cents = ?, battery_count = ?, charger_cost_cents = ?, packaging_cost_cents = ?,
           accessory_cost_cents = ?, other_cost_cents = ?, cost_confirmed = ?,
           freight_per_box_cents = ?, packaging_json = ?, image_relative_path = ?, image_cleared = ?, remark = ?, label_requirement = ?,
-          sticker_enabled = ?, sticker_per_sheet = ?, updated_at = ?
+          is_accessory = ?, sticker_enabled = ?, sticker_per_sheet = ?, updated_at = ?
       WHERE id = ?
     `).run(
       input.name,
@@ -368,6 +372,7 @@ export class CustomerProductRepository {
       nextImageCleared,
       input.remark ?? existing?.remark ?? '',
       input.labelRequirement ?? existing?.labelRequirement ?? '',
+      input.isAccessory === undefined ? (existing?.isAccessory ? 1 : 0) : input.isAccessory ? 1 : 0,
       input.stickerEnabled === undefined ? (existing?.stickerEnabled ? 1 : 0) : input.stickerEnabled ? 1 : 0,
       input.stickerPerSheet === undefined ? existing?.stickerPerSheet ?? 0 : Math.max(0, Math.trunc(Number(input.stickerPerSheet) || 0)),
       new Date().toISOString(),
@@ -434,8 +439,8 @@ export class CustomerProductRepository {
         (customer_id, system_product_id, name, supplier_product_name, specification, sku, pack_count,
          final_price_cents, cost_price_cents, battery_cost_cents, battery_count, charger_cost_cents, packaging_cost_cents,
          accessory_cost_cents, other_cost_cents, cost_confirmed,
-         freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         freight_per_box_cents, packaging_json, image_relative_path, remark, label_requirement, is_accessory, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       customerId,
       product.id,
@@ -460,6 +465,7 @@ export class CustomerProductRepository {
       overrides?.imageRelativePath ?? product.image_relative_path,
       overrides?.remark ?? '',
       overrides?.labelRequirement ?? '',
+      overrides?.isAccessory ? 1 : 0,
       timestamp,
       timestamp,
     );

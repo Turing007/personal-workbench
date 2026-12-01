@@ -8175,3 +8175,8 @@ select {
 .finance-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 12px; color: var(--color-text-secondary); font-size: 12px; }
 .order-cost-lock-hint { margin-left: 6px; color: var(--color-accent); font-size: 10px; font-weight: 500; }
 .order-level-cost-grid input:disabled { opacity: 0.75; cursor: not-allowed; }
+
+/* 物流费用分摊列表：订单号单行省略，数量右移对齐，长单号不再与数量重叠。 */
+.logistics-fee-alloc-item { grid-template-columns: minmax(0, 1fr) 64px 96px; }
+.logistics-fee-alloc-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logistics-fee-alloc-item > span:nth-child(2) { text-align: right; }

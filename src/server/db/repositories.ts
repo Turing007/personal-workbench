@@ -13,6 +13,7 @@ import { normalizeProductStatus, type ProductStatus } from '../../shared/product
 import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror } from '../../shared/product-purchase-quotes.js';
 import { cartonLabelRequirement } from '../../shared/customers.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
+import { isMonthlyLogistics, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
 import {
   aggregateOrderFinanceForMerge,
   getFinanceMasterSummaryRow,
@@ -121,6 +122,8 @@ export interface OrderItemInput {
   remark?: string;
   /** 箱唛备注：要印在箱面上的作业指令。 */
   labelRequirement?: string;
+  /** 随主机配件（电池/充电器）：不单独打箱唛、不占箱号。 */
+  isAccessory?: boolean;
 }
 
 export interface OrderAttachmentInput {
@@ -170,6 +173,8 @@ export interface CreateOrderInput {
   remark?: string;
   /** 订单渠道：online 线上 / offline 线下；旧接口不传时由服务层默认 online。 */
   channel?: string;
+  /** 物流方式：courier 快递 / platform 平台物流 / offline 线下物流；旧接口不传按线下物流。 */
+  logisticsMethod?: LogisticsMethod;
   /** 结算方式：corporate 对公（需开票）/ personal 对私（免开票），历史订单默认 corporate */
   settlementType?: string;
   /** 对私开普票标记：结算仍为 personal，只标记需要开普票，不生成发票记录。 */
@@ -956,6 +961,9 @@ export class DatabaseRepositories {
     return withTransaction(this.database, (database) => {
       // 订单号按「下单时间」而非保存时刻生成：补录历史订单时单号跟日期一致。
       const orderNo = input.orderNo.trim() || this.orderNumbers.next(input.orderedAt);
+      const logisticsMethod = normalizeLogisticsMethod(input.logisticsMethod);
+      // 快递/平台物流月结，不记单票物流费（毛利也不再要求录这一项）。
+      const logisticsCostCents = isMonthlyLogistics(logisticsMethod) ? 0 : input.logisticsCostCents ?? null;
       const amountCents = input.amountCents ?? Math.round((input.amount ?? 0) * 100);
       const orderId = lastInsertId(
         database
@@ -964,9 +972,9 @@ export class DatabaseRepositories {
           (customer_id, customer_name, customer_contact_name, customer_contact_phone, customer_shipping_info,
            order_no, ordered_at, recipient_name, recipient_info, amount, amount_cents, shipping_cents,
            logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed,
-           tracking_no, payment_note, order_detail, remark, status, channel, source_sales_document_id, settlement_type,
+           tracking_no, payment_note, order_detail, remark, status, channel, logistics_method, source_sales_document_id, settlement_type,
            personal_invoice, company_id, payment_policy, deposit_percent, credit_days, created_at, updated_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
           .run(
             input.customerId ?? null,
@@ -981,7 +989,7 @@ export class DatabaseRepositories {
             input.amount ?? amountCents / 100,
             amountCents,
             input.shippingCents ?? 0,
-            input.logisticsCostCents ?? null,
+            logisticsCostCents,
             input.labelCostCents ?? null,
             input.otherCostCents ?? null,
             input.otherCostNote ?? '',
@@ -992,6 +1000,7 @@ export class DatabaseRepositories {
             input.remark ?? '',
             status,
             input.channel ?? 'offline',
+            logisticsMethod,
             input.sourceSalesDocumentId ?? null,
             settlementType,
             input.personalInvoice ? 1 : 0,
@@ -1052,11 +1061,11 @@ export class DatabaseRepositories {
       const insertItem = database.prepare(
         `INSERT INTO order_items
           (order_id, customer_product_id, product_id, name, sku, specification, packaging_name, pack_count, quantity,
-           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, battery_count,
+           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, is_accessory, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1093,6 +1102,7 @@ export class DatabaseRepositories {
             item.freightPerBoxCents ?? 0,
             item.remark ?? '',
             item.labelRequirement ?? '',
+            item.isAccessory ? 1 : 0,
             Math.max(1, Math.trunc(item.batteryCount ?? 1)),
             item.machineCostCents ?? null,
             item.batteryCostCents ?? null,
@@ -1131,7 +1141,7 @@ export class DatabaseRepositories {
     return withTransaction(this.database, (database) => {
       const existing = database.prepare(`SELECT id, customer_id, customer_name, customer_contact_name, customer_contact_phone,
         customer_shipping_info, recipient_name, recipient_info, shipping_cents, tracking_no, payment_note, order_detail, remark,
-        channel, settlement_type, company_id, payment_policy, deposit_percent, credit_days,
+        channel, logistics_method, settlement_type, company_id, payment_policy, deposit_percent, credit_days,
         logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed,
         finance_master_order_id
         FROM orders WHERE id = ?`).get(orderId) as Record<string, unknown> | undefined;
@@ -1140,15 +1150,20 @@ export class DatabaseRepositories {
       const settlementType = input.settlementType === undefined
         ? (existing.settlement_type === 'personal' ? 'personal' : 'corporate')
         : input.settlementType === 'personal' ? 'personal' : 'corporate';
-      const previousItems = database.prepare(`SELECT id, name, sku, specification, pack_count, quantity, remark, label_requirement,
+      const previousItems = database.prepare(`SELECT id, name, sku, specification, pack_count, quantity, remark, label_requirement, is_accessory,
         machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
         packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;
+      const previousLogisticsMethod = normalizeLogisticsMethod(existing.logistics_method);
+      const logisticsMethod = normalizeLogisticsMethod(input.logisticsMethod, previousLogisticsMethod);
       const preserveNullableCost = (value: number | null | undefined, previous: unknown): number | null => {
         if (value !== undefined) return value;
         return previous == null ? null : Number(previous);
       };
-      const logisticsCostCents = preserveNullableCost(input.logisticsCostCents, existing.logistics_cost_cents);
+      // 快递/平台物流月结：无论前端传什么，单票物流费都归零。
+      const logisticsCostCents = isMonthlyLogistics(logisticsMethod)
+        ? 0
+        : preserveNullableCost(input.logisticsCostCents, existing.logistics_cost_cents);
       const labelCostCents = preserveNullableCost(input.labelCostCents, existing.label_cost_cents);
       const otherCostCents = preserveNullableCost(input.otherCostCents, existing.other_cost_cents);
       const otherCostNote = input.otherCostNote === undefined ? String(existing.other_cost_note ?? '') : input.otherCostNote;
@@ -1162,7 +1177,7 @@ export class DatabaseRepositories {
             customer_shipping_info = ?, order_no = ?, ordered_at = ?,
             recipient_name = ?, recipient_info = ?, amount = ?, amount_cents = ?, shipping_cents = ?,
             logistics_cost_cents = ?, label_cost_cents = ?, other_cost_cents = ?, other_cost_note = ?, cost_confirmed = ?,
-            tracking_no = ?, payment_note = ?, order_detail = ?, remark = ?, channel = ?, settlement_type = ?, personal_invoice = ?, company_id = ?,
+            tracking_no = ?, payment_note = ?, order_detail = ?, remark = ?, channel = ?, logistics_method = ?, settlement_type = ?, personal_invoice = ?, company_id = ?,
             payment_policy = ?, deposit_percent = ?, credit_days = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
@@ -1188,6 +1203,7 @@ export class DatabaseRepositories {
           input.orderDetail === undefined ? String(existing.order_detail ?? '') : input.orderDetail,
           input.remark === undefined ? String(existing.remark ?? '') : input.remark,
           input.channel ?? String(existing.channel ?? 'offline'),
+          logisticsMethod,
           settlementType,
           input.personalInvoice === undefined ? Number(existing.personal_invoice ?? 0) : input.personalInvoice ? 1 : 0,
           input.companyId === undefined ? (existing.company_id == null ? null : Number(existing.company_id)) : input.companyId,
@@ -1310,11 +1326,11 @@ export class DatabaseRepositories {
       const insertItem = database.prepare(
         `INSERT INTO order_items
           (order_id, customer_product_id, product_id, name, sku, specification, packaging_name, pack_count, quantity,
-           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, battery_count,
+           unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, is_accessory, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1353,6 +1369,7 @@ export class DatabaseRepositories {
             item.freightPerBoxCents ?? 0,
             item.remark ?? '',
             item.labelRequirement ?? '',
+            item.isAccessory === undefined ? Number(previousItem.is_accessory ?? 0) : item.isAccessory ? 1 : 0,
             item.batteryCount === undefined ? Math.max(1, Math.trunc(Number(previousItem.battery_count ?? 1))) : Math.max(1, Math.trunc(item.batteryCount)),
             preserveNullableCost(item.machineCostCents, previousItem.machine_cost_cents),
             preserveNullableCost(item.batteryCostCents, previousItem.battery_cost_cents),
@@ -1390,6 +1407,10 @@ export class DatabaseRepositories {
         });
       } else {
         this.createAutomaticLabels(database, orderId, input.items, itemIds, timestamp);
+      }
+      // 物流方式变了：已发货订单的物流费要按新口径重算（月结直接归零）。
+      if (logisticsMethod !== previousLogisticsMethod && this.hasOrderShipments(orderId)) {
+        this.recalculateLogisticsCosts(database, [orderId]);
       }
       return this.getOrderDetail(orderId);
     });
@@ -1578,14 +1599,50 @@ export class DatabaseRepositories {
     itemIds: number[],
     timestamp: string,
   ): void {
-    const orderDetail = String((database.prepare('SELECT order_detail FROM orders WHERE id = ?').get(orderId) as { order_detail?: unknown } | undefined)?.order_detail ?? '');
-    const packed = autoPack(items.map((item, index) => {
+    const orderRow = database.prepare('SELECT order_detail, logistics_method FROM orders WHERE id = ?')
+      .get(orderId) as { order_detail?: unknown; logistics_method?: unknown } | undefined;
+    const orderDetail = String(orderRow?.order_detail ?? '');
+    const logisticsMethod = normalizeLogisticsMethod(orderRow?.logistics_method);
+
+    interface LabelLine {
+      sourceItemId: string | number;
+      productName: string;
+      sku: string;
+      spec: string;
+      packSize: number;
+      boxCount: number;
+      quantity: number;
+      remark: string;
+    }
+
+    // 配件（电池/充电器）不单独成箱：只作为主产品箱唛上的附加行。
+    const accessoryLines: LabelLine[] = [];
+    const mainEntries: Array<{ item: OrderItemInput; itemId: string }> = [];
+    items.forEach((item, index) => {
+      const itemId = String(itemIds[index] ?? index + 1);
+      if (item.isAccessory) {
+        accessoryLines.push({
+          sourceItemId: itemId,
+          productName: item.name,
+          sku: item.sku ?? '',
+          spec: item.specification ?? '',
+          packSize: Math.max(1, Math.trunc(item.packCount ?? 1)),
+          boxCount: 0,
+          quantity: Math.max(1, Math.trunc(item.quantity)),
+          remark: cartonLabelRequirement(item),
+        });
+        return;
+      }
+      mainEntries.push({ item, itemId });
+    });
+
+    const packed = mainEntries.length ? autoPack(mainEntries.map(({ item, itemId }) => {
       const sizes = normalizePackaging(item.packaging, {
         name: item.packagingName,
         packCount: item.packCount ?? 1,
       }).map((size) => Math.trunc(size.packCount)).filter((size) => size > 0);
       return {
-        id: String(itemIds[index] ?? index + 1),
+        id: itemId,
         orderId: String(orderId),
         productName: item.name,
         sku: item.sku ?? '',
@@ -1595,17 +1652,8 @@ export class DatabaseRepositories {
         remark: cartonLabelRequirement(item),
         orderRemark: orderDetail,
       };
-    }));
+    })) : [];
 
-    const grouped = new Map<string, PackedBox[]>();
-    packed.forEach((box) => {
-      const key = `${box.orderId ?? ''}\u0000${box.sku}\u0000${box.spec}`;
-      const current = grouped.get(key) ?? [];
-      current.push(box);
-      grouped.set(key, current);
-    });
-
-    const totalBoxes = packed.length;
     const insertLabel = database.prepare(
       `INSERT INTO carton_labels (order_id, box_no, total_boxes, manual_edited, created_at, updated_at)
        VALUES (?, ?, ?, 0, ?, ?)`,
@@ -1615,35 +1663,69 @@ export class DatabaseRepositories {
         (carton_label_id, order_item_id, name, sku, specification, pack_count, box_count, total_count, remark, sort_order)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    packed.forEach((box, index) => {
-      const labelId = lastInsertId(insertLabel.run(orderId, index + 1, totalBoxes, timestamp, timestamp));
-      const lines = box.tailItems?.length ? box.tailItems : [{
-        sourceItemId: box.sourceItemIds[0],
-        productName: box.productName,
-        sku: box.sku,
-        spec: box.spec,
-        quantity: box.quantity,
-        packSize: box.packSize,
-        boxCount: box.boxCount ?? 1,
-        totalQuantity: box.totalQuantity,
-        remark: box.productRemark,
-      }];
-      lines.forEach((line, lineIndex) => {
+    const writeLines = (labelId: number, lines: LabelLine[], startIndex = 0) => {
+      lines.forEach((line, index) => {
         const sourceId = Number(line.sourceItemId);
-        const itemId = Number.isSafeInteger(sourceId) ? sourceId : null;
         insertLabelItem.run(
           labelId,
-          itemId,
+          Number.isSafeInteger(sourceId) ? sourceId : null,
           line.productName,
           line.sku,
           line.spec,
           Math.max(1, Math.trunc(line.packSize)),
-          Math.max(1, Math.trunc(line.boxCount ?? 1)),
+          Math.max(0, Math.trunc(line.boxCount)),
           Math.max(1, Math.trunc(line.quantity)),
           line.remark ?? '',
-          lineIndex,
+          startIndex + index,
         );
       });
+    };
+    const boxLines = (box: PackedBox): LabelLine[] => box.tailItems?.length
+      ? box.tailItems.map((line) => ({
+        sourceItemId: line.sourceItemId ?? '',
+        productName: line.productName,
+        sku: line.sku,
+        spec: line.spec,
+        packSize: Math.max(1, Math.trunc(line.packSize)),
+        boxCount: Math.max(1, Math.trunc(line.boxCount ?? 1)),
+        quantity: Math.max(1, Math.trunc(line.quantity)),
+        remark: line.remark ?? '',
+      }))
+      : [{
+        sourceItemId: box.sourceItemIds[0] ?? '',
+        productName: box.productName,
+        sku: box.sku,
+        spec: box.spec,
+        packSize: box.packSize,
+        boxCount: Math.max(1, Math.trunc(box.boxCount ?? 1)),
+        quantity: box.quantity,
+        remark: box.productRemark ?? '',
+      }];
+
+    // 快递：整单一张箱唛，所有产品行与数量都列在这一张上。
+    if (logisticsMethod === 'courier' && packed.length) {
+      const labelId = lastInsertId(insertLabel.run(orderId, 1, 1, timestamp, timestamp));
+      const lines = packed.flatMap(boxLines);
+      writeLines(labelId, lines);
+      writeLines(labelId, accessoryLines, lines.length);
+      return;
+    }
+
+    // 纯配件单（全部行都是配件）：仍生成一张箱唛，方便贴箱。
+    if (!packed.length) {
+      if (!accessoryLines.length) return;
+      const labelId = lastInsertId(insertLabel.run(orderId, 1, 1, timestamp, timestamp));
+      writeLines(labelId, accessoryLines);
+      return;
+    }
+
+    const totalBoxes = packed.length;
+    packed.forEach((box, index) => {
+      const labelId = lastInsertId(insertLabel.run(orderId, index + 1, totalBoxes, timestamp, timestamp));
+      const lines = boxLines(box);
+      writeLines(labelId, lines);
+      // 配件行并入第一张箱唛，不占箱号。
+      if (index === 0 && accessoryLines.length) writeLines(labelId, accessoryLines, lines.length);
     });
   }
 
@@ -2808,7 +2890,8 @@ export class DatabaseRepositories {
     const pageSize = Number.isFinite(rawPageSize) ? Math.min(200, Math.max(1, rawPageSize)) : 50;
 
     const values: SqlValue[] = [];
-    const conditions = ["TRIM(s.tracking_no) <> ''"];
+    // 快递/平台物流月结，不进入「物流费用」待录列表。
+    const conditions = ["TRIM(s.tracking_no) <> ''", "COALESCE(o.logistics_method, 'offline') = 'offline'"];
     if (filters.dateFrom) {
       conditions.push("date(s.shipped_at, '+8 hours') >= ?");
       values.push(filters.dateFrom);
@@ -2940,7 +3023,10 @@ export class DatabaseRepositories {
   }
 
   private logisticsFeeOrderIds(database: DatabaseSync, trackingNo: string): number[] {
-    return (database.prepare('SELECT DISTINCT order_id FROM shipments WHERE TRIM(tracking_no) = ?').all(trackingNo) as Array<Record<string, unknown>>)
+    return (database.prepare(
+      `SELECT DISTINCT s.order_id AS order_id FROM shipments s JOIN orders o ON o.id = s.order_id
+       WHERE TRIM(s.tracking_no) = ? AND COALESCE(o.logistics_method, 'offline') = 'offline'`,
+    ).all(trackingNo) as Array<Record<string, unknown>>)
       .map((row) => Number(row.order_id ?? 0))
       .filter((id) => id > 0);
   }
@@ -2956,12 +3042,21 @@ export class DatabaseRepositories {
     const selectMembers = database.prepare(
       `SELECT s.order_id AS order_id,
         COALESCE(SUM(si.quantity), COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = s.order_id), 0)) AS quantity
-       FROM shipments s LEFT JOIN shipment_items si ON si.shipment_id = s.id
-       WHERE TRIM(s.tracking_no) = ? GROUP BY s.order_id`,
+       FROM shipments s JOIN orders o ON o.id = s.order_id
+       LEFT JOIN shipment_items si ON si.shipment_id = s.id
+       WHERE TRIM(s.tracking_no) = ? AND COALESCE(o.logistics_method, 'offline') = 'offline'
+       GROUP BY s.order_id`,
     );
     const selectFee = database.prepare('SELECT fee_cents FROM logistics_fees WHERE tracking_no = ?');
     const updateOrder = database.prepare('UPDATE orders SET logistics_cost_cents = ?, updated_at = ? WHERE id = ?');
+    const selectMethod = database.prepare('SELECT logistics_method FROM orders WHERE id = ?');
     for (const orderId of orderIds) {
+      const method = normalizeLogisticsMethod((selectMethod.get(orderId) as { logistics_method?: unknown } | undefined)?.logistics_method);
+      if (isMonthlyLogistics(method)) {
+        // 快递/平台物流月结：不参与包裹分摊，单票物流费固定为 0。
+        updateOrder.run(0, timestamp, orderId);
+        continue;
+      }
       let total = 0;
       for (const group of selectGroups.all(orderId) as Array<Record<string, unknown>>) {
         const trackingNo = String(group.tracking_no ?? '');

@@ -168,6 +168,14 @@ function parseOrderChannel(value: unknown): string | undefined {
   return value;
 }
 
+function parseOrderLogisticsMethod(value: unknown): 'courier' | 'platform' | 'offline' | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  if (value !== 'courier' && value !== 'platform' && value !== 'offline') {
+    throw new ApiError(400, 'VALIDATION_ERROR', '物流方式必须是快递、平台物流或线下物流', 'logisticsMethod');
+  }
+  return value;
+}
+
 /** 状态卡多选：逗号分隔，去重；空串视为全部。 */
 function parseOrderStatuses(value: unknown): string[] | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined;
@@ -254,6 +262,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
     orderDetail: optionalText(body.orderDetail, 'orderDetail', '订单详情'),
     remark: optionalText(body.remark, 'remark', '订单备注'),
     channel: parseOrderChannel(body.channel ?? body.order_channel),
+    logisticsMethod: parseOrderLogisticsMethod(body.logisticsMethod ?? body.logistics_method),
     settlementType: parseSettlementType(body.settlementType ?? body.settlement_type),
     personalInvoice: optionalBoolean(body.personalInvoice ?? body.personal_invoice),
     companyId: optionalId(body.companyId ?? body.company_id, 'companyId'),
@@ -287,6 +296,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
         packaging: parsePackaging(item.packaging, `${prefix}.packaging`),
         remark: optionalText(item.remark, `${prefix}.remark`, '产品备注'),
         labelRequirement: optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '产品备注'),
+        isAccessory: optionalBoolean(item.isAccessory),
       };
     }),
   };

@@ -1,6 +1,7 @@
 import type { CreateOrderInput, DatabaseRepositories, OrderItemInput } from '../db/repositories.js';
 import { calculateLineAmountCents } from '../../shared/money.js';
 import { isArchivedOrderStatus } from '../../shared/domain.js';
+import { normalizeLogisticsMethod } from '../../shared/logistics-method.js';
 import type { OrderFinanceSnapshot } from '../db/order-finance-group.js';
 import type { FileStore } from '../files/file-store.js';
 
@@ -100,6 +101,7 @@ function itemInput(row: OrderItemRow, quantity: number): OrderItemInput {
     packaging: packagingOf(row),
     remark: text(row.remark),
     labelRequirement: text(row.label_requirement),
+    isAccessory: numberValue(row.is_accessory) === 1,
   };
 }
 
@@ -518,6 +520,7 @@ export class OrderSplitMergeService {
       orderDetail: text(detail.order_detail),
       remark: text(detail.remark),
       channel: text(detail.channel) || 'offline',
+      logisticsMethod: normalizeLogisticsMethod(detail.logistics_method),
       settlementType: text(detail.settlement_type) || 'corporate',
       personalInvoice: numberValue(detail.personal_invoice) === 1,
       companyId: detail.company_id == null ? null : Number(detail.company_id),
@@ -573,6 +576,7 @@ export class OrderSplitMergeService {
       orderDetail: text(detail.order_detail),
       remark: text(detail.remark),
       channel: text(detail.channel) || 'offline',
+      logisticsMethod: normalizeLogisticsMethod(detail.logistics_method),
       settlementType: text(detail.settlement_type) || 'corporate',
       personalInvoice: numberValue(detail.personal_invoice) === 1,
       companyId: detail.company_id == null ? null : Number(detail.company_id),

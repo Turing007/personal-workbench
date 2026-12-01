@@ -205,6 +205,7 @@ export class CustomerProductService {
       freightPerBoxCents: input.freightPerBoxCents,
       remark: input.remark,
       labelRequirement: input.labelRequirement,
+      isAccessory: input.isAccessory,
       packaging: input.packaging,
     });
     const conflicts = items.filter((item) => this.repository.findTemporary(customerId, item.name, item.specification));
@@ -393,6 +394,7 @@ function normalizeInput(input: CustomerProductSaveInput): CustomerProductSaveInp
     labelRequirement: input.labelRequirement === undefined
       ? undefined
       : normalizeText(input.labelRequirement, 'labelRequirement', '产品备注'),
+    isAccessory: input.isAccessory === undefined ? undefined : Boolean(input.isAccessory),
     stickerEnabled: input.stickerEnabled === undefined ? undefined : Boolean(input.stickerEnabled),
     stickerPerSheet: input.stickerPerSheet === undefined
       ? undefined
