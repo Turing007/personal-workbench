@@ -1,7 +1,7 @@
 import { BookmarkPlus, Calculator, Download, ExternalLink, FileText, Library, Plus, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent, MouseEvent as ReactMouseEvent } from 'react';
-import { addCustomerAddress, getNextOrderNumber, deleteOrderDetailImage, getOrderItemImages, getProductsByIds, importCustomerProductWithInput } from '../api';
+import { addCustomerAddress, getNextOrderNumber, deleteOrderDetailImage, getOrderItemImages, getProductsByIds, importCustomerProductWithInput, uploadCustomerProductAttachment, uploadCustomerProductImage } from '../api';
 import { thumbUrl } from '../image-urls';
 import { canPickFilesNatively, pickFilesNatively } from '../app-bridge';
 import { CONTRACT_PICKER_ACCEPT, normalizeUploadContract, SUPPORTED_CONTRACT_HINT } from '../contract-mime';
@@ -17,8 +17,9 @@ import { ORDER_CHANNEL_LABELS, type AnyOrderStatus, type OrderChannel } from '..
 import type { Company } from '../../shared/companies';
 import type { Customer, CustomerAddress, CustomerProduct as CustomerProductRecord, CustomerProductAttachment, CustomerProductSaveInput, CustomerSaveInput } from '../../shared/customers';
 import ImagePasteUpload, { type ImageAttachment } from './ImagePasteUpload';
-import CustomerProductEditorModal from './customer-products/CustomerProductEditorModal';
+import CustomerProductEditorModal, { type CustomerProductAttachmentDraft } from './customer-products/CustomerProductEditorModal';
 import CustomerProductPicker from './customer-products/CustomerProductPicker';
+import type { ProductRecord } from './ProductEditor';
 import NumberField from './NumberField';
 import { useProductPreview } from './ProductPreview';
 import LibraryProductPicker, { type LibraryProductSelection } from './documents/LibraryProductPicker';
@@ -192,6 +193,8 @@ export interface OrderFormProps {
   defaultChannel?: OrderChannel;
   customers: Customer[];
   companies?: Company[];
+  /** 系统产品列表：订单内新增客户产品时用于关联系统产品。 */
+  systemProducts?: ProductRecord[];
   onSubmit: (value: OrderDraft) => void;
   onCancel?: () => void;
   onSaveDraft?: (value: OrderDraft) => void;
@@ -241,7 +244,7 @@ function customerAttachmentLabel(category: string): string {
   return category === 'label' ? '标贴文件' : category === 'instruction' ? '说明书文件' : category === 'packaging' ? '打包文件' : '客户产品附件';
 }
 
-export default function OrderForm({ value, defaultChannel = 'offline', customers, companies = [], onSubmit, onCancel, onSaveDraft, onSaveCustomerProduct, onCreateCustomer, submitLabel = '保存订单', onGetNextOrderNumber, onNotify, onCustomersChanged }: OrderFormProps) {
+export default function OrderForm({ value, defaultChannel = 'offline', customers, companies = [], systemProducts = [], onSubmit, onCancel, onSaveDraft, onSaveCustomerProduct, onCreateCustomer, submitLabel = '保存订单', onGetNextOrderNumber, onNotify, onCustomersChanged }: OrderFormProps) {
   const { bind, previewElement } = useProductPreview();
   const [draft, setDraft] = useState<OrderDraft>(() => defaultDraft(value, defaultChannel));
   const selectedCustomer = customers.find((customer) => customer.id === draft.customerId) ?? null;
@@ -260,12 +263,11 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
     companyAutoFilled.current = true;
     setDraft((current) => ({ ...current, companyId: active[0].id, companyName: active[0].shortName }));
   }, [companies, draft.companyId, draft.settlementType]);
-  const [newProductOpen, setNewProductOpen] = useState(false);
+  const [newProductDraft, setNewProductDraft] = useState<{ itemId?: string; prefill?: Partial<CustomerProductRecord> } | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
   const [profitOpen, setProfitOpen] = useState(false);
   const [systemPickerOpen, setSystemPickerOpen] = useState(false);
   const [zoomImage, setZoomImage] = useState<string | null>(null);
-  const [savingItemIds, setSavingItemIds] = useState<Set<string>>(() => new Set());
   const [initialReceived, setInitialReceived] = useState('');
   /** 单价输入的本地编辑缓冲：允许 “”“12.”“12.3” 等中间态，失焦后再规范化。 */
   const [priceInputs, setPriceInputs] = useState<Record<string, string>>({});
@@ -453,30 +455,90 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
     setDraft((current) => ({ ...current, items: [...current.items, newItem] }));
     setSystemPickerOpen(false);
   };
-  const saveItemToCustomerLibrary = async (item: OrderItemDraft) => {
-    if (!draft.customerId || !item.productId) return;
-    const systemProductId = Number(item.productId);
-    setSavingItemIds((current) => new Set(current).add(item.id));
-    try {
-      const saved = await importCustomerProductWithInput(draft.customerId, systemProductId, {
-        systemProductId,
-        name: item.name,
-        specification: item.specification,
-        sku: item.sku,
-        packCount: item.packSize,
-        finalPriceCents: item.unitPriceCents ?? 0,
-        freightPerBoxCents: item.freightPerBoxCents ?? 0,
-        remark: item.remark,
-        labelRequirement: item.labelRequirement ?? '',
-        packaging: (item.packaging ?? []).map((pack) => ({ name: pack.name, innerSize: pack.innerSize, innerWeight: Number(pack.innerWeight) || 0, outerSize: pack.outerSize, outerWeight: Number(pack.outerWeight) || 0, packCount: pack.packSize })),
-        imageRelativePath: item.imageRelativePath ?? null,
-      });
-      updateItem(item.id, { customerProductId: saved.id });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '存入客户产品库失败');
-    } finally {
-      setSavingItemIds((current) => { const next = new Set(current); next.delete(item.id); return next; });
-    }
+  /** 系统产品行转存客户产品：用当前行数据预填完整编辑器，保存后挂接本行。 */
+  const itemToProductPrefill = (item: OrderItemDraft): Partial<CustomerProductRecord> => {
+    const systemProductId = item.productId ? Number(item.productId) : null;
+    return {
+      systemProductId: systemProductId != null && Number.isSafeInteger(systemProductId) ? systemProductId : null,
+      name: item.name,
+      sku: item.sku,
+      specification: item.specification,
+      packCount: item.packSize,
+      finalPriceCents: item.unitPriceCents ?? 0,
+      costPriceCents: item.machineCostCents ?? null,
+      batteryCostCents: item.batteryCostCents ?? null,
+      chargerCostCents: item.chargerCostCents ?? null,
+      packagingCostCents: item.packagingCostCents ?? null,
+      accessoryCostCents: item.accessoryCostCents ?? null,
+      otherCostCents: item.otherCostCents ?? null,
+      costConfirmed: Boolean(item.costConfirmed),
+      freightPerBoxCents: item.freightPerBoxCents ?? 0,
+      remark: item.remark,
+      labelRequirement: item.labelRequirement ?? '',
+      imageRelativePath: item.imageRelativePath ?? null,
+      packaging: (item.packaging ?? []).map((pack, index) => ({
+        id: pack.id || `pack-${index}`,
+        name: pack.name,
+        innerSize: pack.innerSize,
+        innerWeight: Number(pack.innerWeight) || 0,
+        outerSize: pack.outerSize,
+        outerWeight: Number(pack.outerWeight) || 0,
+        packCount: Math.max(1, Math.trunc(pack.packSize)),
+      })),
+    };
+  };
+  const openSaveToLibrary = (item: OrderItemDraft) => setNewProductDraft({ itemId: item.id, prefill: itemToProductPrefill(item) });
+  /** 转存成功后把保存结果回写到订单行，数量保持用户已填值。 */
+  const applySavedProductToItem = (itemId: string, product: CustomerProductRecord) => {
+    setDraft((current) => ({
+      ...current,
+      items: current.items.map((item) => {
+        if (item.id !== itemId) return item;
+        const quantity = Math.max(1, Math.trunc(item.quantity));
+        const packSize = Math.max(1, Math.trunc(product.packCount ?? item.packSize));
+        const unitPriceCents = product.finalPriceCents ?? item.unitPriceCents ?? 0;
+        return {
+          ...item,
+          customerProductId: product.id,
+          productId: product.systemProductId == null ? item.productId : String(product.systemProductId),
+          name: product.name,
+          sku: product.sku,
+          specification: product.specification,
+          packSize,
+          boxes: calculateOrderBoxes(quantity, packSize),
+          unitPriceCents,
+          amountCents: calculateOrderLineAmountCents({ quantity, unitPriceCents }),
+          freightPerBoxCents: product.freightPerBoxCents ?? 0,
+          machineCostCents: product.costPriceCents ?? null,
+          batteryCostCents: product.batteryCostCents ?? null,
+          chargerCostCents: product.chargerCostCents ?? null,
+          packagingCostCents: product.packagingCostCents ?? null,
+          accessoryCostCents: product.accessoryCostCents ?? null,
+          otherCostCents: product.otherCostCents ?? null,
+          costConfirmed: product.costConfirmed,
+          remark: product.remark,
+          labelRequirement: product.labelRequirement,
+          imageRelativePath: product.imageRelativePath ?? item.imageRelativePath,
+          customerProductAttachments: product.attachments ?? [],
+          packaging: product.packaging.map((pack, index) => ({
+            id: pack.id == null ? `pack-${index}` : String(pack.id),
+            name: pack.name,
+            innerSize: pack.innerSize,
+            innerWeight: String(pack.innerWeight ?? ''),
+            outerSize: pack.outerSize,
+            outerWeight: String(pack.outerWeight ?? ''),
+            packSize: Math.max(1, Math.trunc(pack.packCount)),
+            purchasePrice: '',
+          })),
+        };
+      }),
+    }));
+    setPriceInputs((current) => {
+      if (current[itemId] === undefined) return current;
+      const next = { ...current };
+      delete next[itemId];
+      return next;
+    });
   };
   const updateItem = (id: string, patch: Partial<OrderItemDraft>) => setDraft((current) => ({ ...current, items: current.items.map((item) => {
     if (item.id !== id) return item;
@@ -485,7 +547,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
     const unitPriceCents = patch.unitPriceCents ?? item.unitPriceCents ?? 0;
     return { ...item, ...patch, unitPriceCents, amountCents: calculateOrderLineAmountCents({ quantity, unitPriceCents }), boxes: calculateOrderBoxes(quantity, packSize) };
   }) }));
-  const openNewProduct = () => setNewProductOpen(true);
+  const openNewProduct = () => setNewProductDraft({});
   /** 单价输入中间态：仅当用户正在编辑该行单价时使用缓冲值，否则回显规范化的两位小数。 */
   const priceInputValue = (item: OrderItemDraft) => priceInputs[item.id] ?? ((item.unitPriceCents ?? 0) / 100).toFixed(2);
   const changePriceInput = (id: string, next: string) => {
@@ -505,12 +567,41 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       return rest;
     });
   };
-  const saveNewProduct = async (input: CustomerProductSaveInput) => {
+  const saveNewProduct = async (input: CustomerProductSaveInput, imageFile?: File, attachments?: CustomerProductAttachmentDraft[]) => {
+    const target = newProductDraft;
     if (!draft.customerId || !onSaveCustomerProduct) throw new Error('请先选择客户后再添加客户产品');
-    const saved = await onSaveCustomerProduct(draft.customerId, input);
+    // 关联了系统产品的新客户产品必须走产品库导入接口，普通创建接口会拒绝。
+    const saved = input.systemProductId != null
+      ? await importCustomerProductWithInput(draft.customerId, input.systemProductId, input)
+      : await onSaveCustomerProduct(draft.customerId, input);
     if (!saved) throw new Error('客户产品保存失败');
-    selectProduct(saved);
-    setNewProductOpen(false);
+    if (input.systemProductId != null) {
+      onNotify?.('客户产品已添加并加入订单', 'success');
+      void onCustomersChanged?.();
+    }
+    let product: CustomerProductRecord = saved;
+    const failed: string[] = [];
+    if (imageFile) {
+      try {
+        const updated = await uploadCustomerProductImage(saved.id, imageFile);
+        if (updated) product = updated;
+      } catch {
+        failed.push('产品图片');
+      }
+    }
+    const uploaded: CustomerProductAttachment[] = [];
+    for (const attachment of (attachments ?? []).filter((item) => item.file)) {
+      try {
+        uploaded.push(await uploadCustomerProductAttachment(saved.id, attachment.file!, attachment.category));
+      } catch {
+        failed.push(`附件「${attachment.name}」`);
+      }
+    }
+    const merged: CustomerProductRecord = { ...product, attachments: [...(product.attachments ?? []), ...uploaded] };
+    if (target?.itemId) applySavedProductToItem(target.itemId, merged);
+    else selectProduct(merged);
+    if (failed.length) onNotify?.(`客户产品已保存，但${failed.join('、')}上传失败，可到客户产品库重新上传`, 'error');
+    setNewProductDraft(null);
   };
   const addContractFiles = (files: File[]) => {
     // 以扩展名为准回写 MIME：手机选回的文件常报 application/octet-stream，
@@ -718,7 +809,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       <label style={labelStyle}>订单备注<textarea rows={2} style={{ ...controlStyle, resize: 'vertical' }} value={draft.remark} onChange={(event) => update('remark', event.target.value)} placeholder="付款阶段、特殊要求等" /></label>
       {draft.id && draft.status !== 'draft' && <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11, lineHeight: 1.5 }}>修改产品明细、数量、装箱数、箱唛备注或详情说明会按新明细重排箱唛；只改附件、金额不影响现有箱唛。</p>}
       <div className="order-form-actions">{onSaveDraft && <button type="button" className="button button-secondary" onClick={submitDraft} title="保存为草稿，信息可暂不完整，稍后继续编辑">存草稿</button>}<button type="button" className="button button-secondary" onClick={onCancel}>取消</button><button type="button" className="button button-primary" onClick={!isOnlineNewOrder && (draft.paymentPolicy ?? 'before_ship') === 'prepay' && onSaveDraft ? submitDraft : submit}>{!isOnlineNewOrder && (draft.paymentPolicy ?? 'before_ship') === 'prepay' ? '存草稿（先款后货）' : submitLabel}</button></div>
-      <CustomerProductEditorModal open={newProductOpen} product={null} layer={40} onClose={() => setNewProductOpen(false)} onSave={saveNewProduct} />
+      <CustomerProductEditorModal open={Boolean(newProductDraft)} product={null} prefill={newProductDraft?.prefill ?? null} systemProducts={systemProducts} enableAttachments layer={40} onClose={() => setNewProductDraft(null)} onSave={saveNewProduct} />
       <Modal open={detailOpen} title="填写订单详情" onClose={() => setDetailOpen(false)} width={980}>
         <div style={{ display: 'grid', gap: 12 }}>
           <label style={labelStyle}>详情说明<textarea rows={5} style={{ ...controlStyle, resize: 'vertical' }} value={draft.orderDetail} onChange={(event) => update('orderDetail', event.target.value)} placeholder="记录客户要求、包装方式、交期、颜色、尺寸等订单细节" /></label>
@@ -731,7 +822,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
               : draft.customerId == null && (draft.customerName ?? '').trim()
                 ? <div style={{ padding: 14, border: '1px dashed var(--color-border-control)', borderRadius: 'var(--radius-ui)', color: 'var(--color-text-muted)', textAlign: 'center', fontSize: 12 }}>临时客户暂不能用客户产品库，可从系统产品库选品或手填行；转正后可存入客户产品库。</div>
                 : <CustomerProductPicker customerId={draft.customerId ?? null} onSelect={selectProduct} onAddNew={onSaveCustomerProduct && draft.customerId ? openNewProduct : undefined} />}
-            <div className={itemsLocked ? 'order-items-locked' : undefined} style={{ display: 'grid', gap: 7 }}>{draft.items.length > 0 && <div className="order-items-head"><span>品名</span><span>SKU</span><span>规格</span><span>数量</span><span>装箱数</span><span>箱数</span><span>单价（元）</span><span>金额</span><span /></div>}{draft.items.map((item) => <div key={item.id} className="order-item-card"><div className="order-item-row"><label className="order-item-cell is-name"><small>品名</small><span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>{item.imageRelativePath && <button type="button" title="查看产品大图" {...bind("/files/" + item.imageRelativePath, item.name)} onClick={() => setZoomImage(`/files/${item.imageRelativePath}`)} style={{ flexShrink: 0, width: 34, height: 34, padding: 0, border: '1px solid var(--color-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface-subtle)', cursor: 'zoom-in', overflow: 'hidden' }}><img src={thumbUrl(`/files/${item.imageRelativePath}`, 240)} alt={item.name} loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /></button>}<input aria-label="订单产品品名" value={item.name} onChange={(event) => updateItem(item.id, { name: event.target.value })} style={{ ...controlStyle, flex: 1, minWidth: 0 }} /></span></label><label className="order-item-cell is-sku"><small>SKU</small><input aria-label="订单产品SKU" value={item.sku} onChange={(event) => updateItem(item.id, { sku: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-spec"><small>规格</small><input aria-label="订单产品规格" value={item.specification} onChange={(event) => updateItem(item.id, { specification: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-qty"><small>数量</small><NumberField min={1} integer ariaLabel="订购数量" value={item.quantity} onChange={(next) => updateItem(item.id, { quantity: next })} style={controlStyle} /></label><label className="order-item-cell is-pack"><small>装箱数</small><NumberField min={1} integer ariaLabel="订单装箱数" value={item.packSize} onChange={(next) => updateItem(item.id, { packSize: next })} style={controlStyle} /></label><span className="order-item-cell is-boxes"><small>箱数</small><strong>{item.boxes}</strong></span><label className="order-item-cell is-price"><small>单价（元）</small><input type="number" min="0" step="0.01" inputMode="decimal" aria-label="订单产品单价" value={priceInputValue(item)} onChange={(event) => changePriceInput(item.id, event.target.value)} onBlur={() => commitPriceInput(item)} style={controlStyle} /></label><span className="order-item-cell is-amount"><small>金额</small><strong>¥ {((item.amountCents ?? calculateOrderLineAmountCents({ quantity: item.quantity, unitPriceCents: item.unitPriceCents ?? 0 })) / 100).toFixed(2)}</strong></span><button type="button" className="order-item-cell is-remove" title="删除产品" onClick={() => update('items', draft.items.filter((entry) => entry.id !== item.id))} style={{ border: 0, background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer' }}><Trash2 size={14} /></button></div>{item.productId && !item.customerProductId && <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>{draft.customerId ? <button type="button" disabled={savingItemIds.has(item.id)} onClick={() => { void saveItemToCustomerLibrary(item); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-accent-soft)', color: 'var(--color-accent)', padding: '4px 9px', cursor: savingItemIds.has(item.id) ? 'wait' : 'pointer', fontSize: 11 }}><BookmarkPlus size={13} />{savingItemIds.has(item.id) ? '存入中…' : '存入客户产品库'}</button> : <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>转正后可存入客户产品库</span>}</div>}{(item.remark.trim() || (item.labelRequirement ?? '').trim() || item.customerProductAttachments?.length) ? <div style={{ display: 'grid', gap: 4, padding: '6px 8px', borderLeft: '3px solid var(--color-accent)', background: 'var(--color-accent-soft)', color: 'var(--color-text-secondary)', fontSize: 11 }}><label style={{ display: 'grid', gap: 3 }}><strong style={{ color: 'var(--color-accent)' }}>箱唛备注（印在箱面上）</strong><input aria-label="箱唛备注" value={item.labelRequirement ?? ''} onChange={(event) => updateItem(item.id, { labelRequirement: event.target.value })} placeholder="如：外箱贴条码箱唛" style={{ ...controlStyle, fontSize: 11, padding: '5px 8px' }} /></label>{item.remark.trim() && <div style={{ display: 'grid', gap: 2 }}><strong style={{ color: 'var(--color-text-muted)' }}>内部备注（不打印）</strong><span style={{ whiteSpace: 'pre-wrap' }}>{item.remark}</span></div>}{item.customerProductAttachments?.length ? <span>附件已带入订单：{item.customerProductAttachments.map((attachment) => `${attachment.originalName}`).join('；')}</span> : null}</div> : null}</div>)}{!draft.items.length && <div style={{ padding: 25, textAlign: 'center', color: 'var(--color-text-muted)', fontSize: 12 }}>从上方客户产品库或系统产品库选择产品</div>}<div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 10px', borderTop: '1px solid var(--color-border)', background: 'var(--color-surface-subtle)', color: 'var(--color-text-secondary)', fontSize: 12 }}><span>产品合计</span><strong style={{ color: 'var(--color-accent)', fontSize: 13 }}>¥ {productAmount}</strong><label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>运费（元）{!shippingOverridden && <small style={{ color: 'var(--color-accent)' }}>自动</small>}<input type="text" inputMode="decimal" aria-label="订单运费" value={shippingInput} onChange={(event) => updateShippingInput(event.target.value)} onBlur={commitShippingInput} style={{ ...controlStyle, width: 92 }} /></label><span>订单金额</span><strong style={{ color: 'var(--color-accent)', fontSize: 14 }}>¥ {calculatedAmount}</strong></div></div>
+            <div className={itemsLocked ? 'order-items-locked' : undefined} style={{ display: 'grid', gap: 7 }}>{draft.items.length > 0 && <div className="order-items-head"><span>品名</span><span>SKU</span><span>规格</span><span>数量</span><span>装箱数</span><span>箱数</span><span>单价（元）</span><span>金额</span><span /></div>}{draft.items.map((item) => <div key={item.id} className="order-item-card"><div className="order-item-row"><label className="order-item-cell is-name"><small>品名</small><span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>{item.imageRelativePath && <button type="button" title="查看产品大图" {...bind("/files/" + item.imageRelativePath, item.name)} onClick={() => setZoomImage(`/files/${item.imageRelativePath}`)} style={{ flexShrink: 0, width: 34, height: 34, padding: 0, border: '1px solid var(--color-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface-subtle)', cursor: 'zoom-in', overflow: 'hidden' }}><img src={thumbUrl(`/files/${item.imageRelativePath}`, 240)} alt={item.name} loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /></button>}<input aria-label="订单产品品名" value={item.name} onChange={(event) => updateItem(item.id, { name: event.target.value })} style={{ ...controlStyle, flex: 1, minWidth: 0 }} /></span></label><label className="order-item-cell is-sku"><small>SKU</small><input aria-label="订单产品SKU" value={item.sku} onChange={(event) => updateItem(item.id, { sku: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-spec"><small>规格</small><input aria-label="订单产品规格" value={item.specification} onChange={(event) => updateItem(item.id, { specification: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-qty"><small>数量</small><NumberField min={1} integer ariaLabel="订购数量" value={item.quantity} onChange={(next) => updateItem(item.id, { quantity: next })} style={controlStyle} /></label><label className="order-item-cell is-pack"><small>装箱数</small><NumberField min={1} integer ariaLabel="订单装箱数" value={item.packSize} onChange={(next) => updateItem(item.id, { packSize: next })} style={controlStyle} /></label><span className="order-item-cell is-boxes"><small>箱数</small><strong>{item.boxes}</strong></span><label className="order-item-cell is-price"><small>单价（元）</small><input type="number" min="0" step="0.01" inputMode="decimal" aria-label="订单产品单价" value={priceInputValue(item)} onChange={(event) => changePriceInput(item.id, event.target.value)} onBlur={() => commitPriceInput(item)} style={controlStyle} /></label><span className="order-item-cell is-amount"><small>金额</small><strong>¥ {((item.amountCents ?? calculateOrderLineAmountCents({ quantity: item.quantity, unitPriceCents: item.unitPriceCents ?? 0 })) / 100).toFixed(2)}</strong></span><button type="button" className="order-item-cell is-remove" title="删除产品" onClick={() => update('items', draft.items.filter((entry) => entry.id !== item.id))} style={{ border: 0, background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer' }}><Trash2 size={14} /></button></div>{item.productId && !item.customerProductId && <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>{draft.customerId ? <button type="button" title="打开完整编辑器，保存后挂接本行" onClick={() => openSaveToLibrary(item)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-accent-soft)', color: 'var(--color-accent)', padding: '4px 9px', cursor: 'pointer', fontSize: 11 }}><BookmarkPlus size={13} />存入客户产品库</button> : <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>转正后可存入客户产品库</span>}</div>}{(item.remark.trim() || (item.labelRequirement ?? '').trim() || item.customerProductAttachments?.length) ? <div style={{ display: 'grid', gap: 4, padding: '6px 8px', borderLeft: '3px solid var(--color-accent)', background: 'var(--color-accent-soft)', color: 'var(--color-text-secondary)', fontSize: 11 }}><label style={{ display: 'grid', gap: 3 }}><strong style={{ color: 'var(--color-accent)' }}>箱唛备注（印在箱面上）</strong><input aria-label="箱唛备注" value={item.labelRequirement ?? ''} onChange={(event) => updateItem(item.id, { labelRequirement: event.target.value })} placeholder="如：外箱贴条码箱唛" style={{ ...controlStyle, fontSize: 11, padding: '5px 8px' }} /></label>{item.remark.trim() && <div style={{ display: 'grid', gap: 2 }}><strong style={{ color: 'var(--color-text-muted)' }}>内部备注（不打印）</strong><span style={{ whiteSpace: 'pre-wrap' }}>{item.remark}</span></div>}{item.customerProductAttachments?.length ? <span>附件已带入订单：{item.customerProductAttachments.map((attachment) => `${attachment.originalName}`).join('；')}</span> : null}</div> : null}</div>)}{!draft.items.length && <div style={{ padding: 25, textAlign: 'center', color: 'var(--color-text-muted)', fontSize: 12 }}>从上方客户产品库或系统产品库选择产品</div>}<div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 10px', borderTop: '1px solid var(--color-border)', background: 'var(--color-surface-subtle)', color: 'var(--color-text-secondary)', fontSize: 12 }}><span>产品合计</span><strong style={{ color: 'var(--color-accent)', fontSize: 13 }}>¥ {productAmount}</strong><label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>运费（元）{!shippingOverridden && <small style={{ color: 'var(--color-accent)' }}>自动</small>}<input type="text" inputMode="decimal" aria-label="订单运费" value={shippingInput} onChange={(event) => updateShippingInput(event.target.value)} onBlur={commitShippingInput} style={{ ...controlStyle, width: 92 }} /></label><span>订单金额</span><strong style={{ color: 'var(--color-accent)', fontSize: 14 }}>¥ {calculatedAmount}</strong></div></div>
           </section>
           <div className="order-form-actions"><button type="button" className="button button-primary" onClick={() => setDetailOpen(false)}>完成</button></div>
         </div>

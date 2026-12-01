@@ -58,6 +58,8 @@ export interface OrdersPageProps {
   fetchOrderById?: (id: number | string) => Promise<OrderDraft | undefined>;
   customers: Customer[];
   companies?: Company[];
+  /** 系统产品列表：订单内新增客户产品时用于关联系统产品。 */
+  systemProducts?: import('../components/ProductEditor').ProductRecord[];
   labelsByOrderId?: Record<string, CartonLabel[]>;
   initialOrderId?: number | null;
   /** 工作台跳转：直接设置状态筛选并打开新建订单。 */
@@ -274,7 +276,7 @@ export function fallbackLabels(order: OrderDraft): CartonLabel[] {
 
 const ORDERS_CHANNEL_STORAGE_KEY = 'workbench:orders-channel';
 
-export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, ordersLoading = false, orderStats, onOrdersQueryChange, fetchOrderById, customers, companies = [], labelsByOrderId, initialOrderId, initialStatus, onInitialStatusConsumed, initialChannel, onInitialChannelConsumed, startCreate, onStartCreateConsumed, onSaveOrder, onSaveDraft, onDeleteOrder, onSaveCustomerProduct, onCreateCustomer, onGetNextOrderNumber, onDeleteContract, onGenerateContract, onAdvanceStatus, onRollbackStatus, onBatchAdvance, onPublishOrder, onSaveTracking, onConfirmShipping, onOpenFinance, onSaveLabels, onMergeLabels, onRestoreAutoLabels, onPrintHistory, onRefreshOrders, onNotify }: OrdersPageProps) {
+export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, ordersLoading = false, orderStats, onOrdersQueryChange, fetchOrderById, customers, companies = [], systemProducts = [], labelsByOrderId, initialOrderId, initialStatus, onInitialStatusConsumed, initialChannel, onInitialChannelConsumed, startCreate, onStartCreateConsumed, onSaveOrder, onSaveDraft, onDeleteOrder, onSaveCustomerProduct, onCreateCustomer, onGetNextOrderNumber, onDeleteContract, onGenerateContract, onAdvanceStatus, onRollbackStatus, onBatchAdvance, onPublishOrder, onSaveTracking, onConfirmShipping, onOpenFinance, onSaveLabels, onMergeLabels, onRestoreAutoLabels, onPrintHistory, onRefreshOrders, onNotify }: OrdersPageProps) {
   const activeChannel = ordersQuery.channel;
   const statusFilters = ordersQuery.statuses;
   const selectChannel = (channel: OrderChannel) => {
@@ -997,7 +999,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       </div>}
     </section>
 
-    <Modal open={creating || Boolean(editingOrder) || Boolean(copyingOrder)} title={editingOrder ? `编辑订单 · ${editingOrder.orderNo}` : copyingOrder ? `复制订单 · ${copyingOrder.sourceNo}` : '新建订单'} onClose={() => { setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} width={1040}><OrderForm key={editingOrder?.id ?? (copyingOrder ? `copy-${copyingOrder.draft.copiedFromOrderId}` : creating ? `new-${activeChannel}` : 'closed')} value={editingOrder ?? copyingOrder?.draft} defaultChannel={activeChannel} customers={customers} companies={companies} onSaveCustomerProduct={onSaveCustomerProduct} onCreateCustomer={onCreateCustomer} onGetNextOrderNumber={onGetNextOrderNumber} onNotify={onNotify} onCustomersChanged={onRefreshOrders} onSubmit={(order) => { onSaveOrder(order); setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} onSaveDraft={onSaveDraft ? (order) => { onSaveDraft(order); setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); } : undefined} onCancel={() => { setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} /></Modal>
+    <Modal open={creating || Boolean(editingOrder) || Boolean(copyingOrder)} title={editingOrder ? `编辑订单 · ${editingOrder.orderNo}` : copyingOrder ? `复制订单 · ${copyingOrder.sourceNo}` : '新建订单'} onClose={() => { setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} width={1040}><OrderForm key={editingOrder?.id ?? (copyingOrder ? `copy-${copyingOrder.draft.copiedFromOrderId}` : creating ? `new-${activeChannel}` : 'closed')} value={editingOrder ?? copyingOrder?.draft} defaultChannel={activeChannel} customers={customers} companies={companies} systemProducts={systemProducts} onSaveCustomerProduct={onSaveCustomerProduct} onCreateCustomer={onCreateCustomer} onGetNextOrderNumber={onGetNextOrderNumber} onNotify={onNotify} onCustomersChanged={onRefreshOrders} onSubmit={(order) => { onSaveOrder(order); setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} onSaveDraft={onSaveDraft ? (order) => { onSaveDraft(order); setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); } : undefined} onCancel={() => { setCreating(false); setEditingOrder(undefined); setCopyingOrder(undefined); }} /></Modal>
     <Modal open={Boolean(remarkOrder)} title={remarkOrder ? `订单备注 · ${remarkOrder.orderNo}` : '订单备注'} onClose={() => setRemarkOrder(undefined)} width={520}>
       <div style={{ display: 'grid', gap: 12 }}>
         <label style={{ display: 'grid', gap: 6 }}>
