@@ -267,20 +267,31 @@ export class LabelService {
       remark: group.remark,
       orderRemark: String((detail as Record<string, unknown>).order_detail ?? ''),
     })), { mergeTail: productGroups.size > 1 });
-    const productBoxCounts = new Map<string, number>();
+    const firstIndex = Math.min(...selected.map((label) => labels.findIndex((entry) => entry.id === label.id)));
+    const selectedSet = new Set(uniqueIds);
+    // 箱数按整单统计：只数参与合箱的箱唛会让同一产品的箱数在合箱前后不一致。
+    const boxCountKey = (name: unknown, sku: unknown, spec: unknown, packSize: number) => `${productKey(name, sku, spec)}\u0000${packSize}`;
+    const fullBoxCounts = new Map<string, number>();
+    const countFullBox = (name: unknown, sku: unknown, spec: unknown, quantity: unknown, packSize: unknown) => {
+      const size = numberOr(packSize, 0);
+      if (size <= 0 || numberOr(quantity, 0) < size) return;
+      const key = boxCountKey(name, sku, spec, size);
+      fullBoxCounts.set(key, (fullBoxCounts.get(key) ?? 0) + 1);
+    };
+    labels.filter((label) => !selectedSet.has(label.id)).forEach((label) => {
+      label.items.forEach((line) => countFullBox(line.name, line.sku, line.specification, line.quantity, line.packSize));
+    });
     packed.forEach((box) => {
       const lines = box.tailItems?.length ? box.tailItems : [{
         productName: box.productName,
         sku: box.sku,
         spec: box.spec,
+        quantity: box.quantity,
+        packSize: box.packSize,
       }];
-      new Set(lines.map((line) => productKey(line.productName, line.sku, line.spec))).forEach((key) => {
-        productBoxCounts.set(key, (productBoxCounts.get(key) ?? 0) + 1);
-      });
+      lines.forEach((line) => countFullBox(line.productName, line.sku, line.spec, line.quantity, line.packSize));
     });
-    const firstIndex = Math.min(...selected.map((label) => labels.findIndex((entry) => entry.id === label.id)));
-    const selectedSet = new Set(uniqueIds);
-    const merged = packed.map((box) => this.packedBoxToLabel(box, detail, productBoxCounts));
+    const merged = packed.map((box) => this.packedBoxToLabel(box, detail, fullBoxCounts));
     const next: Array<Record<string, unknown>> = [];
     labels.forEach((label, index) => {
       if (index === firstIndex) next.push(...merged);
@@ -360,7 +371,7 @@ export class LabelService {
     return this.repositories.listPrintHistories(orderId);
   }
 
-  private packedBoxToLabel(box: PackedBox, detail: Record<string, unknown>, productBoxCounts: Map<string, number>) {
+  private packedBoxToLabel(box: PackedBox, detail: Record<string, unknown>, fullBoxCounts: Map<string, number>) {
     const sourceLines = box.tailItems?.length ? box.tailItems : [{
       sourceItemId: box.sourceItemIds[0],
       productName: box.productName,
@@ -389,7 +400,9 @@ export class LabelService {
         spec: line.spec,
         packCount: line.packSize,
         packSize: line.packSize,
-        boxCount: productBoxCounts.get(productKey(line.productName, line.sku, line.spec)) ?? line.boxCount ?? 1,
+        boxCount: box.isTail
+          ? 1
+          : (fullBoxCounts.get(`${productKey(line.productName, line.sku, line.spec)}\u0000${line.packSize}`) ?? line.boxCount ?? 1),
         totalCount: line.quantity,
         quantity: line.quantity,
         remark: line.remark ?? '',
