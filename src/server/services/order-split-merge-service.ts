@@ -92,7 +92,7 @@ function itemInput(row: OrderItemRow, quantity: number): OrderItemInput {
     freightPerBoxCents: numberValue(row.freight_per_box_cents),
     machineCostCents: nullableNumber(row.machine_cost_cents),
     batteryCostCents: nullableNumber(row.battery_cost_cents),
-    batteryCount: Math.max(1, Math.trunc(numberValue(row.battery_count, 1))),
+    batteryCount: Math.max(0, Math.trunc(numberValue(row.battery_count, 1))),
     chargerCostCents: nullableNumber(row.charger_cost_cents),
     packagingCostCents: nullableNumber(row.packaging_cost_cents),
     accessoryCostCents: nullableNumber(row.accessory_cost_cents),

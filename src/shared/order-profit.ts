@@ -75,7 +75,8 @@ export function normalizeOptionalCostCents(value: unknown): number | null {
 export function orderItemUnitCostCents(item: OrderItemCostFieldsInput): number | null {
   if (item.costConfirmed !== true) return null;
 
-  const batteryCount = Number.isSafeInteger(Number(item.batteryCount)) && Number(item.batteryCount) > 0
+  // 0 表示无电池（充电器/裸机等）：电池成本不计入，不能回落到 1。
+  const batteryCount = Number.isSafeInteger(Number(item.batteryCount)) && Number(item.batteryCount) >= 0
     ? Number(item.batteryCount)
     : 1;
   let total = 0;

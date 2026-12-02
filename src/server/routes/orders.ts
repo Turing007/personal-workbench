@@ -168,10 +168,10 @@ function parseOrderChannel(value: unknown): string | undefined {
   return value;
 }
 
-function parseOrderLogisticsMethod(value: unknown): 'courier' | 'platform' | 'offline' | undefined {
+function parseOrderLogisticsMethod(value: unknown): 'courier' | 'platform' | 'pickup' | 'offline' | undefined {
   if (value === undefined || value === null || value === '') return undefined;
-  if (value !== 'courier' && value !== 'platform' && value !== 'offline') {
-    throw new ApiError(400, 'VALIDATION_ERROR', '物流方式必须是快递、平台物流或线下物流', 'logisticsMethod');
+  if (value !== 'courier' && value !== 'platform' && value !== 'pickup' && value !== 'offline') {
+    throw new ApiError(400, 'VALIDATION_ERROR', '物流方式必须是快递、平台物流、自提或线下物流', 'logisticsMethod');
   }
   return value;
 }
@@ -283,7 +283,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean 
         packagingName: optionalText(item.packagingName, `${prefix}.packagingName`, '包装名称'),
         packCount: optionalPositiveInteger(item.packCount, `${prefix}.packCount`, '装箱数'),
         quantity: positiveInteger(item.quantity, `${prefix}.quantity`, '产品数量'),
-        batteryCount: optionalPositiveInteger(item.batteryCount, `${prefix}.batteryCount`, '电池数量'),
+        batteryCount: optionalNonNegativeInteger(item.batteryCount, `${prefix}.batteryCount`, '电池数量'),
         unitPriceCents: optionalCents(item.unitPriceCents, `${prefix}.unitPriceCents`, '单价'),
         freightPerBoxCents: optionalCents(item.freightPerBoxCents, `${prefix}.freightPerBoxCents`, '运费/箱'),
         machineCostCents: nullableCents(item.machineCostCents, `${prefix}.machineCostCents`, '机头成本'),

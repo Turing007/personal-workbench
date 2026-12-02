@@ -13,7 +13,7 @@ import { normalizeProductStatus, type ProductStatus } from '../../shared/product
 import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror } from '../../shared/product-purchase-quotes.js';
 import { cartonLabelRequirement } from '../../shared/customers.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
-import { isMonthlyLogistics, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
+import { isSelfPickup, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
 import {
   aggregateOrderFinanceForMerge,
   getFinanceMasterSummaryRow,
@@ -963,7 +963,7 @@ export class DatabaseRepositories {
       const orderNo = input.orderNo.trim() || this.orderNumbers.next(input.orderedAt);
       const logisticsMethod = normalizeLogisticsMethod(input.logisticsMethod);
       // 快递/平台物流月结，不记单票物流费（毛利也不再要求录这一项）。
-      const logisticsCostCents = isMonthlyLogistics(logisticsMethod) ? 0 : input.logisticsCostCents ?? null;
+      const logisticsCostCents = needsLogisticsFee(logisticsMethod) ? input.logisticsCostCents ?? null : 0;
       const amountCents = input.amountCents ?? Math.round((input.amount ?? 0) * 100);
       const orderId = lastInsertId(
         database
@@ -1103,7 +1103,7 @@ export class DatabaseRepositories {
             item.remark ?? '',
             item.labelRequirement ?? '',
             item.isAccessory ? 1 : 0,
-            Math.max(1, Math.trunc(item.batteryCount ?? 1)),
+            Math.max(0, Math.trunc(item.batteryCount ?? 1)),
             item.machineCostCents ?? null,
             item.batteryCostCents ?? null,
             item.chargerCostCents ?? null,
@@ -1160,10 +1160,10 @@ export class DatabaseRepositories {
         if (value !== undefined) return value;
         return previous == null ? null : Number(previous);
       };
-      // 快递/平台物流月结：无论前端传什么，单票物流费都归零。
-      const logisticsCostCents = isMonthlyLogistics(logisticsMethod)
-        ? 0
-        : preserveNullableCost(input.logisticsCostCents, existing.logistics_cost_cents);
+      // 只有线下物流记单票物流费；快递/平台物流（月结）和自提一律归零。
+      const logisticsCostCents = needsLogisticsFee(logisticsMethod)
+        ? preserveNullableCost(input.logisticsCostCents, existing.logistics_cost_cents)
+        : 0;
       const labelCostCents = preserveNullableCost(input.labelCostCents, existing.label_cost_cents);
       const otherCostCents = preserveNullableCost(input.otherCostCents, existing.other_cost_cents);
       const otherCostNote = input.otherCostNote === undefined ? String(existing.other_cost_note ?? '') : input.otherCostNote;
@@ -1259,7 +1259,7 @@ export class DatabaseRepositories {
           if (!previousItem) return;
           const batteryCount = item.batteryCount === undefined
             ? Math.max(1, Math.trunc(Number(previousItem.battery_count ?? 1)))
-            : Math.max(1, Math.trunc(item.batteryCount));
+            : Math.max(0, Math.trunc(item.batteryCount));
           updateItemCosts.run(
             item.machineCostCents ?? null,
             item.batteryCostCents ?? null,
@@ -1370,7 +1370,7 @@ export class DatabaseRepositories {
             item.remark ?? '',
             item.labelRequirement ?? '',
             item.isAccessory === undefined ? Number(previousItem.is_accessory ?? 0) : item.isAccessory ? 1 : 0,
-            item.batteryCount === undefined ? Math.max(1, Math.trunc(Number(previousItem.battery_count ?? 1))) : Math.max(1, Math.trunc(item.batteryCount)),
+            item.batteryCount === undefined ? Math.max(0, Math.trunc(Number(previousItem.battery_count ?? 1))) : Math.max(0, Math.trunc(item.batteryCount)),
             preserveNullableCost(item.machineCostCents, previousItem.machine_cost_cents),
             preserveNullableCost(item.batteryCostCents, previousItem.battery_cost_cents),
             preserveNullableCost(item.chargerCostCents, previousItem.charger_cost_cents),
@@ -2314,7 +2314,7 @@ export class DatabaseRepositories {
     const orders = this.database
       .prepare(
         `SELECT sbo.id AS batch_order_id, sbo.order_id, sbo.tracking_no, sbo.sort_order,
-            ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info,
+            ${orderDisplayNoSql('o')} AS order_no, o.status, o.logistics_method, o.recipient_info,
             COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
          FROM shipment_batch_orders sbo JOIN orders o ON o.id = sbo.order_id
          WHERE sbo.batch_id = ? ORDER BY sbo.sort_order, sbo.id`,
@@ -2532,7 +2532,7 @@ export class DatabaseRepositories {
       if (!batch) throw new Error('发货批次不存在');
       const orders = database
         .prepare(
-          `SELECT sbo.*, o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
+          `SELECT sbo.*, o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.logistics_method, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
             f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents,
             COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
            FROM shipment_batch_orders sbo JOIN orders o ON o.id = sbo.order_id
@@ -2541,7 +2541,7 @@ export class DatabaseRepositories {
         )
         .all(batchId);
       if (!orders.length) throw new Error('发货批次没有订单');
-      const missing = orders.filter((order) => !String(order.tracking_no ?? '').trim());
+      const missing = orders.filter((order) => !isSelfPickup(order.logistics_method as string) && !String(order.tracking_no ?? '').trim());
       if (missing.length) throw new Error(`以下订单缺少物流单号：${missing.map((order) => order.order_no).join('、')}`);
       const insertShipment = database.prepare(
         `INSERT INTO shipments (order_id, tracking_no, shipped_at, total_boxes, recipient_info, remark) VALUES (?, ?, ?, ?, ?, '')`,
@@ -2568,7 +2568,7 @@ export class DatabaseRepositories {
           .run(`BATCH-${timestamp.replace(/[-:TZ.]/g, '').slice(0, 14)}-${randomUUID().slice(0, 8)}`, timestamp),
       );
       const selectOrder = database.prepare(
-        `SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
+        `SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, o.status, o.logistics_method, o.recipient_info, o.amount_cents, o.payment_policy, o.customer_id,
           f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents,
           COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
          FROM orders o LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id) WHERE o.id = ?`,
@@ -2582,8 +2582,8 @@ export class DatabaseRepositories {
         const order = selectOrder.get(entry.orderId) as Record<string, unknown> | undefined;
         if (!order) throw new Error(`订单不存在：${entry.orderId}`);
         if (order.status !== 'ship_pending') throw new Error(`订单 ${order.order_no} 当前不可发货`);
-        const trackingNo = entry.trackingNo.trim();
-        if (!trackingNo) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
+        const trackingNo = isSelfPickup(order.logistics_method as string) ? '' : entry.trackingNo.trim();
+        if (!trackingNo && !isSelfPickup(order.logistics_method as string)) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
         this.assertShipmentAllowed(database, order);
         insertBatchOrder.run(batchId, entry.orderId, trackingNo, index);
         const shipmentId = Number(insertShipment.run(entry.orderId, trackingNo, timestamp, Math.max(1, Number(order.total_boxes)), String(order.recipient_info ?? '')).lastInsertRowid);
@@ -2759,7 +2759,7 @@ export class DatabaseRepositories {
       );
       const selectOrder = database.prepare(`
         SELECT o.id, ${orderDisplayNoSql('o')} AS order_no, ${splitChildIndexSql('o')} AS split_child_index,
-          o.status, o.customer_name, o.recipient_name, o.recipient_info, o.amount_cents,
+          o.status, o.logistics_method, o.customer_name, o.recipient_name, o.recipient_info, o.amount_cents,
           o.payment_policy, o.customer_id,
           f.receivable_cents AS finance_receivable_cents, f.received_cents AS finance_received_cents
         FROM orders o LEFT JOIN order_finance f ON f.order_id = COALESCE(o.finance_master_order_id, o.id) WHERE o.id = ?
@@ -2788,8 +2788,9 @@ export class DatabaseRepositories {
         // 新流程在发货中确认；旧的待发货直接确认保留兼容，避免缓存页面整批失败。
         if (order.status !== 'shipping' && order.status !== 'ship_pending') throw new Error(`订单 ${order.order_no} 当前不可发货`);
         this.assertShipmentAllowed(database, order);
-        const trackingNo = String(entry.trackingNo ?? '').trim();
-        if (!trackingNo) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
+        const selfPickup = isSelfPickup(order.logistics_method as string);
+        const trackingNo = selfPickup ? '' : String(entry.trackingNo ?? '').trim();
+        if (!trackingNo && !selfPickup) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
         const available = new Map((selectItems.all(entry.orderId) as Array<Record<string, unknown>>).map((item) => [Number(item.id), item]));
         const selected: Array<{ item: Record<string, unknown>; quantity: number; boxes: number; remainingAfter: number }> = [];
         const seen = new Set<number>();
@@ -2908,6 +2909,7 @@ export class DatabaseRepositories {
           COALESCE(NULLIF(s.recipient_name, ''), o.recipient_name, '') AS recipient_name,
           COALESCE(NULLIF(s.recipient_info, ''), o.recipient_info, '') AS recipient_info,
           MAX(s.shipped_at) AS shipped_at,
+          SUM(s.total_boxes) AS boxes,
           COALESCE(SUM(si.quantity), COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = s.order_id), 0)) AS quantity
          FROM shipments s JOIN orders o ON o.id = s.order_id
          LEFT JOIN shipment_items si ON si.shipment_id = s.id
@@ -2933,6 +2935,7 @@ export class DatabaseRepositories {
       feeCents: number | null;
       note: string;
       totalQuantity: number;
+      shippedBoxes: number;
       orders: Array<{ orderId: number; orderNo: string; customerName: string; recipientName: string; quantity: number; allocatedCents: number | null }>;
     }>();
     for (const row of rows) {
@@ -2948,6 +2951,7 @@ export class DatabaseRepositories {
           feeCents: fee ? fee.feeCents : null,
           note: fee?.note ?? '',
           totalQuantity: 0,
+          shippedBoxes: 0,
           orders: [],
         };
         grouped.set(trackingNo, group);
@@ -2957,6 +2961,7 @@ export class DatabaseRepositories {
       if (!group.recipientInfo && String(row.recipient_info ?? '')) group.recipientInfo = String(row.recipient_info ?? '');
       const quantity = Math.max(0, Number(row.quantity ?? 0));
       group.totalQuantity += quantity;
+      group.shippedBoxes += Math.max(0, Number(row.boxes ?? 0));
       group.orders.push({
         orderId: Number(row.order_id ?? 0),
         orderNo: String(row.order_no ?? ''),
@@ -3052,7 +3057,7 @@ export class DatabaseRepositories {
     const selectMethod = database.prepare('SELECT logistics_method FROM orders WHERE id = ?');
     for (const orderId of orderIds) {
       const method = normalizeLogisticsMethod((selectMethod.get(orderId) as { logistics_method?: unknown } | undefined)?.logistics_method);
-      if (isMonthlyLogistics(method)) {
+      if (!needsLogisticsFee(method)) {
         // 快递/平台物流月结：不参与包裹分摊，单票物流费固定为 0。
         updateOrder.run(0, timestamp, orderId);
         continue;

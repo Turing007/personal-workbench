@@ -5,6 +5,7 @@ import type { OrderDraft, OrderStatus } from '../OrderForm';
 import ShippingProductEditor from './ShippingProductEditor';
 import { downloadOrderShippingList } from './download-order-shipping-list';
 import { useShippingDraft } from './use-shipping-draft';
+import { isSelfPickup } from '../../../shared/logistics-method';
 
 export interface ShippingOrderTableRowProps {
   order: OrderDraft;
@@ -63,7 +64,9 @@ export default function ShippingOrderTableRow({ order, selected = false, onToggl
       {!draft.paid && <span className="badge badge-danger">{draft.paymentStatus === 'partial' ? '部分收款' : '未收款'}</span>}
     </td>
     <td className="order-tracking-cell">
-      <input className="input orders-shipping-tracking-input" aria-label={`${order.orderNo}物流单号`} value={draft.trackingNo} onChange={(event) => draft.setTrackingNo(event.target.value)} onBlur={() => { void draft.saveTracking(); }} placeholder="回填物流单号" />
+      {isSelfPickup(order.logisticsMethod)
+        ? <span className="orders-shipping-row-reason">自提，无需物流单号</span>
+        : <input className="input orders-shipping-tracking-input" aria-label={`${order.orderNo}物流单号`} value={draft.trackingNo} onChange={(event) => draft.setTrackingNo(event.target.value)} onBlur={() => { void draft.saveTracking(); }} placeholder="回填物流单号" />}
       {draft.reason && <span className="orders-shipping-row-reason">{draft.reason}</span>}
     </td>
     <td className="order-ops-cell">

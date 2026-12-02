@@ -142,7 +142,7 @@ export default function LogisticsFeeTab({ onNotify }: LogisticsFeeTabProps) {
     </div>
     <div className="table-scroll finance-table-desktop">
       <table className="data-table logistics-fee-table">
-        <thead><tr><th>发货时间</th><th>订单号</th><th>收件人</th><th>物流单号</th><th className="is-right">物流费用</th><th>操作</th></tr></thead>
+        <thead><tr><th>发货时间</th><th>订单号</th><th className="is-right">发货箱数</th><th>收件人</th><th>物流单号</th><th className="is-right">物流费用</th><th>操作</th></tr></thead>
         <tbody>
           {groups.map((group) => {
             const merged = group.orders.length > 1;
@@ -154,6 +154,7 @@ export default function LogisticsFeeTab({ onNotify }: LogisticsFeeTabProps) {
                   {merged ? <button type="button" className="logistics-fee-merge-toggle" title="展开每单分摊" onClick={() => toggleExpand(group.trackingNo)}><ChevronsUpDown size={13} />{group.orders.length} 单合并</button> : null}
                   <span title={orderChips(group)}>{merged ? orderChips(group) : group.orders[0]?.orderNo || '—'}</span>
                 </td>
+                <td className="is-right">{group.shippedBoxes} 箱</td>
                 <td>{group.recipientName || '—'}</td>
                 <td className="logistics-fee-tracking">{group.trackingNo}</td>
                 <td className="is-right">{group.feeCents == null
@@ -161,7 +162,7 @@ export default function LogisticsFeeTab({ onNotify }: LogisticsFeeTabProps) {
                   : <button type="button" className="logistics-fee-amount" title="修改物流费用" onClick={() => openEditor(group)}>{money(group.feeCents)}</button>}</td>
                 <td><button type="button" className="button button-ghost" onClick={() => openEditor(group)}>{group.feeCents == null ? '录入' : '修改'}</button></td>
               </tr>,
-              open ? <tr key={`${group.trackingNo}-alloc`} className="logistics-fee-alloc-row"><td colSpan={6}>
+              open ? <tr key={`${group.trackingNo}-alloc`} className="logistics-fee-alloc-row"><td colSpan={7}>
                 <div className="logistics-fee-alloc-list">
                   {group.orders.map((order) => <div key={order.orderId} className="logistics-fee-alloc-item">
                     <span>{order.orderNo}</span>
@@ -187,6 +188,7 @@ export default function LogisticsFeeTab({ onNotify }: LogisticsFeeTabProps) {
         </div>
         <div className="finance-card-amounts">
           <div><span>物流费用</span><strong>{group.feeCents == null ? '未记录' : money(group.feeCents)}</strong></div>
+          <div><span>箱数</span><strong>{group.shippedBoxes} 箱</strong></div>
           <div><span>件数</span><strong>{group.totalQuantity} 件</strong></div>
           <div><span>订单</span><strong>{group.orders.length} 单</strong></div>
         </div>

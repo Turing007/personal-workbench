@@ -1,16 +1,17 @@
-/** 订单物流方式：快递/平台物流月结不录单票费用；线下物流发货后按包裹录费分摊。 */
-export type LogisticsMethod = 'courier' | 'platform' | 'offline';
+/** 订单物流方式：快递/平台物流月结、自提都不录单票费用；线下物流发货后按包裹录费分摊。 */
+export type LogisticsMethod = 'courier' | 'platform' | 'pickup' | 'offline';
 
 export const LOGISTICS_METHOD_LABELS: Record<LogisticsMethod, string> = {
   courier: '快递',
   platform: '平台物流',
+  pickup: '自提',
   offline: '线下物流',
 };
 
-export const LOGISTICS_METHOD_OPTIONS: LogisticsMethod[] = ['courier', 'platform', 'offline'];
+export const LOGISTICS_METHOD_OPTIONS: LogisticsMethod[] = ['courier', 'platform', 'pickup', 'offline'];
 
 export function isLogisticsMethod(value: unknown): value is LogisticsMethod {
-  return value === 'courier' || value === 'platform' || value === 'offline';
+  return value === 'courier' || value === 'platform' || value === 'pickup' || value === 'offline';
 }
 
 export function normalizeLogisticsMethod(value: unknown, fallback: LogisticsMethod = 'offline'): LogisticsMethod {
@@ -18,6 +19,16 @@ export function normalizeLogisticsMethod(value: unknown, fallback: LogisticsMeth
 }
 
 /** 月结物流（快递/平台物流）不需要录单票物流费。 */
-export function isMonthlyLogistics(method: LogisticsMethod | null | undefined): boolean {
+export function isMonthlyLogistics(method: unknown): boolean {
   return method === 'courier' || method === 'platform';
+}
+
+/** 自提：确认发货即完结，不填物流单号、不录物流费。 */
+export function isSelfPickup(method: unknown): boolean {
+  return method === 'pickup';
+}
+
+/** 只有线下物流需要按包裹录物流费并分摊。 */
+export function needsLogisticsFee(method: unknown): boolean {
+  return method === 'offline';
 }

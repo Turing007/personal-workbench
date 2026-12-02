@@ -268,7 +268,7 @@ export function customerProductStandardCostCents(product: Pick<CustomerProduct,
   'accessoryCostCents' | 'otherCostCents' | 'costConfirmed'
 >): number | null {
   if (!product.costConfirmed) return null;
-  const batteryCount = Math.max(1, Math.trunc(Number(product.batteryCount) || 1));
+  const batteryCount = Math.max(0, Math.trunc(Number(product.batteryCount) || 0));
   return [
     product.costPriceCents,
     (product.batteryCostCents ?? 0) * batteryCount,

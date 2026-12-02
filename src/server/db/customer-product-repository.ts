@@ -135,7 +135,7 @@ function mapCustomerProduct(row: CustomerProductRow | undefined): CustomerProduc
     finalPriceCents: row.final_price_cents === null ? null : Number(row.final_price_cents),
     costPriceCents: row.cost_price_cents == null ? null : Number(row.cost_price_cents),
     batteryCostCents: row.battery_cost_cents == null ? null : Number(row.battery_cost_cents),
-    batteryCount: Math.max(1, Math.trunc(Number(row.battery_count ?? 1))),
+    batteryCount: Math.max(0, Math.trunc(Number(row.battery_count ?? 1))),
     chargerCostCents: row.charger_cost_cents == null ? null : Number(row.charger_cost_cents),
     packagingCostCents: row.packaging_cost_cents == null ? null : Number(row.packaging_cost_cents),
     accessoryCostCents: row.accessory_cost_cents == null ? null : Number(row.accessory_cost_cents),
@@ -360,7 +360,7 @@ export class CustomerProductRepository {
       input.costPriceCents ?? null,
       input.batteryCostCents === undefined ? existing?.batteryCostCents ?? null : input.batteryCostCents,
 
-      input.batteryCount === undefined ? Math.max(1, Math.trunc(existing?.batteryCount ?? 1)) : Math.max(1, Math.trunc(input.batteryCount)),
+      input.batteryCount === undefined ? Math.max(0, Math.trunc(existing?.batteryCount ?? 1)) : Math.max(0, Math.trunc(input.batteryCount)),
       input.chargerCostCents === undefined ? existing?.chargerCostCents ?? null : input.chargerCostCents,
       input.packagingCostCents === undefined ? existing?.packagingCostCents ?? null : input.packagingCostCents,
       input.accessoryCostCents === undefined ? existing?.accessoryCostCents ?? null : input.accessoryCostCents,

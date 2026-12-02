@@ -14,10 +14,10 @@ const baseItem = {
 };
 
 describe('电池数量成本口径', () => {
-  it('电池成本按电池数量乘算，缺省或非法值按 1', () => {
+  it('电池成本按电池数量乘算；0 表示无电池，缺省或非法值按 1', () => {
     expect(orderItemUnitCostCents(baseItem)).toBe(1500);
     expect(orderItemUnitCostCents({ ...baseItem, batteryCount: 2 })).toBe(2000);
-    expect(orderItemUnitCostCents({ ...baseItem, batteryCount: 0 })).toBe(1500);
+    expect(orderItemUnitCostCents({ ...baseItem, batteryCount: 0 })).toBe(1000);
     expect(orderItemUnitCostCents({ ...baseItem, batteryCount: -3 })).toBe(1500);
   });
 
@@ -38,6 +38,7 @@ describe('电池数量成本口径', () => {
     };
     expect(customerProductStandardCostCents(product)).toBe(2000);
     expect(customerProductStandardCostCents({ ...product, batteryCount: 1 })).toBe(1500);
+    expect(customerProductStandardCostCents({ ...product, batteryCount: 0 })).toBe(1000);
     expect(customerProductStandardCostCents({ ...product, costConfirmed: false })).toBeNull();
   });
 });

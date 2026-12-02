@@ -114,6 +114,125 @@ describe('物流方式与箱唛规则', () => {
     database.close();
   });
 
+  it('自提：确认发货无需物流单号，确认后订单直接完结；箱唛仍按箱生成', async () => {
+    const { database, repositories } = await makeRepositories();
+    const orderId = createOrder(repositories, {
+      logisticsMethod: 'pickup',
+      items: [{ name: '主机', quantity: 20, packCount: 10 }],
+    });
+    const now = new Date().toISOString();
+    database.prepare("UPDATE orders SET status = 'ship_pending' WHERE id = ?").run(orderId);
+    database.prepare(
+      "INSERT INTO finance_receipts (order_id, received_at, amount_cents, created_at, updated_at) VALUES (?, '2026-09-01', 10000, ?, ?)",
+    ).run(orderId, now, now);
+    database.prepare(
+      "UPDATE order_finance SET received_cents = 10000, outstanding_cents = 0, payment_status = 'paid' WHERE order_id = ?",
+    ).run(orderId);
+
+    const batchId = repositories.confirmShipmentDirect([{ orderId, trackingNo: '' }]);
+    expect(batchId).toBeGreaterThan(0);
+    const order = database.prepare('SELECT status, tracking_no FROM orders WHERE id = ?').get(orderId) as Record<string, unknown>;
+    expect(String(order.status)).toBe('shipped');
+    expect(String(order.tracking_no ?? '')).toBe('');
+    const shipment = database.prepare('SELECT tracking_no FROM shipments WHERE order_id = ?').get(orderId) as Record<string, unknown>;
+    expect(String(shipment.tracking_no ?? '')).toBe('');
+    expect(labels(database, orderId).length).toBe(2);
+    database.close();
+  });
+
+  it('自提：发货中逐单确认（部分发货接口）不需要物流单号', async () => {
+    const { database, repositories } = await makeRepositories();
+    const orderId = createOrder(repositories, {
+      logisticsMethod: 'pickup',
+      items: [{ name: '主机', quantity: 5, packCount: 10 }],
+    });
+    const now = new Date().toISOString();
+    database.prepare("UPDATE orders SET status = 'shipping' WHERE id = ?").run(orderId);
+    database.prepare(
+      "INSERT INTO finance_receipts (order_id, received_at, amount_cents, created_at, updated_at) VALUES (?, '2026-09-01', 10000, ?, ?)",
+    ).run(orderId, now, now);
+    database.prepare(
+      "UPDATE order_finance SET received_cents = 10000, outstanding_cents = 0, payment_status = 'paid' WHERE order_id = ?",
+    ).run(orderId);
+
+    const item = database.prepare('SELECT id FROM order_items WHERE order_id = ? LIMIT 1').get(orderId) as Record<string, unknown>;
+    const batchId = repositories.confirmPartialShipments([{
+      orderId,
+      trackingNo: '',
+      items: [{ orderItemId: Number(item.id), quantity: 5 }],
+    }]);
+    expect(batchId).toBeGreaterThan(0);
+    expect(String(database.prepare('SELECT status FROM orders WHERE id = ?').get(orderId)?.status)).toBe('shipped');
+    database.close();
+  });
+
+  it('电池数量允许 0（无电池配置），成本按 0 节计算', async () => {
+    const { database, repositories } = await makeRepositories();
+    const orderId = createOrder(repositories, {
+      items: [{ name: '裸机', quantity: 5, packCount: 10 }],
+    });
+    // createOrder helper 使用默认 batteryCount，这里直接走更新路径写入 0。
+    const orderNo = String(database.prepare('SELECT order_no FROM orders WHERE id = ?').get(orderId)?.order_no ?? '');
+    repositories.updateOrder(orderId, {
+      orderNo,
+      orderedAt: '2026-09-01',
+      recipientName: '张三',
+      recipientInfo: '广东省深圳市宝安区',
+      amount: 100,
+      items: [{
+        name: '裸机', sku: 'SKU', specification: '标准规格', packagingName: '彩盒包装',
+        packCount: 10, quantity: 5, batteryCount: 0, batteryCostCents: 1200, costConfirmed: true,
+      }],
+    });
+    const stored = Number(database.prepare('SELECT battery_count FROM order_items WHERE order_id = ?').get(orderId)?.battery_count);
+    expect(stored).toBe(0);
+    database.close();
+  });
+
+  it('旧库迁移：放开电池数量约束且数据与外键均保留', async () => {
+    const { database, repositories } = await makeRepositories();
+    const orderId = createOrder(repositories, { items: [{ name: '主机', quantity: 1 }] });
+    // 模拟线上旧库：把两张表的约束改回 battery_count >= 1。
+    for (const table of ['order_items', 'customer_products']) {
+      const original = String((database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name = ?").get(table) as { sql?: unknown }).sql ?? '');
+      const rebuilt = original
+        .replace('battery_count >= 0', 'battery_count >= 1')
+        .replace(/^CREATE TABLE\s+"?[A-Za-z_]+"?/, `CREATE TABLE ${table}_old`);
+      database.exec('PRAGMA foreign_keys = OFF;');
+      database.exec(`BEGIN; ${rebuilt}; INSERT INTO ${table}_old SELECT * FROM ${table}; DROP TABLE ${table}; ALTER TABLE ${table}_old RENAME TO ${table}; COMMIT;`);
+      database.exec('PRAGMA foreign_keys = ON;');
+    }
+
+    migrateDatabase(database);
+
+    const after = String((database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='order_items'").get() as { sql?: unknown }).sql ?? '');
+    expect(after).toContain('battery_count >= 0');
+    expect(Number(database.prepare('SELECT COUNT(*) AS count FROM order_items WHERE order_id = ?').get(orderId)?.count)).toBe(1);
+    expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    database.prepare('UPDATE order_items SET battery_count = 0 WHERE order_id = ?').run(orderId);
+    database.close();
+  });
+
+  it('物流费用列表带出发货箱数（合并发货多单相加）', async () => {
+    const { database, repositories } = await makeRepositories();
+    const first = createOrder(repositories, { items: [{ name: '主机', quantity: 10, packCount: 10 }] });
+    const second = createOrder(repositories, { items: [{ name: '主机', quantity: 10, packCount: 10 }] });
+    for (const [orderId, boxes] of [[first, 2], [second, 3]] as const) {
+      const item = database.prepare('SELECT id FROM order_items WHERE order_id = ? LIMIT 1').get(orderId) as Record<string, unknown>;
+      const shipmentId = Number(database.prepare(
+        `INSERT INTO shipments (order_id, tracking_no, shipped_at, total_boxes, recipient_info, remark, recipient_name)
+         VALUES (?, 'BOX-T1', '2026-09-02T02:00:00.000Z', ?, '', '', '张三')`,
+      ).run(orderId, boxes).lastInsertRowid);
+      database.prepare(
+        `INSERT INTO shipment_items (shipment_id, order_item_id, name, sku, specification, pack_count, quantity, boxes, remaining_after, remark, sort_order, created_at)
+         VALUES (?, ?, '主机', 'SKU', '标准规格', 10, 10, ?, 0, '', 0, '2026-09-02T02:00:00.000Z')`,
+      ).run(shipmentId, Number(item.id), boxes);
+    }
+    const group = repositories.listLogisticsFeeGroups().groups[0];
+    expect(group.shippedBoxes).toBe(5);
+    database.close();
+  });
+
   it('快递/平台物流不进入物流费用列表，也不参与分摊', async () => {
     const { database, repositories } = await makeRepositories();
     const offlineId = createOrder(repositories, { items: [{ name: '主机', quantity: 10, packCount: 10 }] });

@@ -58,8 +58,8 @@ function parseConfirmOrders(value: unknown): Array<{ orderId: number; trackingNo
     const order = asRecord(raw);
     const orderId = Number(order.orderId);
     if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new ApiError(400, 'VALIDATION_ERROR', '订单 ID 必须是正整数', `orders[${index}].orderId`);
-    const trackingNo = optionalText(order.trackingNo, `orders[${index}].trackingNo`, '物流单号');
-    if (!trackingNo) throw new ApiError(400, 'VALIDATION_ERROR', '物流单号不能为空', `orders[${index}].trackingNo`);
+    const trackingNo = optionalText(order.trackingNo, `orders[${index}].trackingNo`, '物流单号') ?? '';
+    // 自提订单允许空单号；非自提缺单号在仓储层按物流方式拦。
     return { orderId, trackingNo };
   });
 }
@@ -70,8 +70,8 @@ function parsePartialEntries(value: unknown): PartialShipmentEntryInput[] {
     const entry = asRecord(raw);
     const orderId = Number(entry.orderId);
     if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new ApiError(400, 'VALIDATION_ERROR', '订单 ID 必须是正整数', `orders[${index}].orderId`);
-    const trackingNo = optionalText(entry.trackingNo, `orders[${index}].trackingNo`, '物流单号');
-    if (!trackingNo) throw new ApiError(400, 'VALIDATION_ERROR', '物流单号不能为空', `orders[${index}].trackingNo`);
+    const trackingNo = optionalText(entry.trackingNo, `orders[${index}].trackingNo`, '物流单号') ?? '';
+    // 自提订单允许空单号；非自提缺单号在仓储层按物流方式拦。
     if (!Array.isArray(entry.items) || entry.items.length === 0) throw new ApiError(400, 'VALIDATION_ERROR', '每单至少选择一个发货产品', `orders[${index}].items`);
     return {
       orderId,

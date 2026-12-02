@@ -5,6 +5,7 @@ import type { OrderDraft, OrderStatus } from '../OrderForm';
 import ShippingProductEditor from './ShippingProductEditor';
 import { downloadOrderShippingList } from './download-order-shipping-list';
 import { useShippingDraft } from './use-shipping-draft';
+import { isSelfPickup } from '../../../shared/logistics-method';
 
 export interface ShippingOrderMobileCardProps {
   order: OrderDraft;
@@ -69,10 +70,12 @@ export default function ShippingOrderMobileCard({ order, selected = false, onTog
 
     <ShippingProductEditor orderNo={order.orderNo} items={draft.remainingItems} quantities={draft.quantities} onQuantityChange={draft.setQuantity} />
 
-    <label className="orders-shipping-mobile-tracking">
-      <span>物流单号</span>
-      <input className="input" aria-label={`${order.orderNo}物流单号`} value={draft.trackingNo} onChange={(event) => draft.setTrackingNo(event.target.value)} onBlur={() => { void draft.saveTracking(); }} placeholder="回填物流单号" />
-    </label>
+    {isSelfPickup(order.logisticsMethod)
+      ? <div className="orders-shipping-row-reason">自提，无需物流单号</div>
+      : <label className="orders-shipping-mobile-tracking">
+        <span>物流单号</span>
+        <input className="input" aria-label={`${order.orderNo}物流单号`} value={draft.trackingNo} onChange={(event) => draft.setTrackingNo(event.target.value)} onBlur={() => { void draft.saveTracking(); }} placeholder="回填物流单号" />
+      </label>}
     {draft.reason && <span className="orders-shipping-row-reason">{draft.reason}</span>}
 
     <div className="orders-shipping-mobile-actions">

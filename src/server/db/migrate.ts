@@ -6,7 +6,7 @@ import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesT
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 59;
+const CURRENT_SCHEMA_VERSION = 60;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -1973,6 +1973,48 @@ function migrateVersionFiftyNine(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '59', now);
 }
 
+/** 电池数量允许 0（充电器/裸机等无电池配置）；约束在 migrateDatabase 前置重建中放开。 */
+function migrateVersionSixty(database: DatabaseSync, now: string): void {
+  upsertSetting(database, 'schema_version', '60', now);
+}
+
+/**
+ * 旧库的 order_items / customer_products 上 battery_count 带 CHECK (>= 1)；
+ * SQLite 改约束必须重建表，而重建要在事务外关掉外键，避免子表链接被清空。
+ */
+function rebuildTablesAllowingZeroBatteryCount(database: DatabaseSync): void {
+  for (const table of ['order_items', 'customer_products'] as const) {
+    const createSql = String((database.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+    ).get(table) as { sql?: unknown } | undefined)?.sql ?? '');
+    const oldConstraint = /battery_count INTEGER NOT NULL DEFAULT 1 CHECK \(battery_count >= 1\)/;
+    if (!oldConstraint.test(createSql)) continue;
+    const rebuiltSql = createSql
+      .replace(oldConstraint, 'battery_count INTEGER NOT NULL DEFAULT 1 CHECK (battery_count >= 0)')
+      .replace(/^CREATE TABLE\s+"?[A-Za-z_]+"?/, `CREATE TABLE ${table}_v2`);
+    const indexes = database.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL",
+    ).all(table) as Array<{ sql?: unknown }>;
+    database.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      database.exec('BEGIN IMMEDIATE;');
+      database.exec(`${rebuiltSql};`);
+      database.exec(`INSERT INTO ${table}_v2 SELECT * FROM ${table};`);
+      database.exec(`DROP TABLE ${table};`);
+      database.exec(`ALTER TABLE ${table}_v2 RENAME TO ${table};`);
+      for (const index of indexes) {
+        if (index.sql) database.exec(`${String(index.sql)};`);
+      }
+      database.exec('COMMIT;');
+    } catch (error) {
+      database.exec('ROLLBACK;');
+      throw error;
+    } finally {
+      database.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+}
+
 /** 物流费用：按物流单号（一个包裹）记一笔实际物流费，合并发货的多张订单共用这条记录。 */
 function migrateVersionFiftyEight(database: DatabaseSync, now: string): void {
   database.exec(`
@@ -2020,7 +2062,7 @@ function migrateVersionFortyFour(database: DatabaseSync, now: string): void {
   const orderItemColumns: Array<[string, string]> = [
     ['machine_cost_cents', 'INTEGER CHECK (machine_cost_cents IS NULL OR machine_cost_cents >= 0)'],
     ['battery_cost_cents', 'INTEGER CHECK (battery_cost_cents IS NULL OR battery_cost_cents >= 0)'],
-    ['battery_count', 'INTEGER NOT NULL DEFAULT 1 CHECK (battery_count >= 1)'],
+    ['battery_count', 'INTEGER NOT NULL DEFAULT 1 CHECK (battery_count >= 0)'],
     ['charger_cost_cents', 'INTEGER CHECK (charger_cost_cents IS NULL OR charger_cost_cents >= 0)'],
     ['packaging_cost_cents', 'INTEGER CHECK (packaging_cost_cents IS NULL OR packaging_cost_cents >= 0)'],
     ['accessory_cost_cents', 'INTEGER CHECK (accessory_cost_cents IS NULL OR accessory_cost_cents >= 0)'],
@@ -2034,7 +2076,7 @@ function migrateVersionFortyFour(database: DatabaseSync, now: string): void {
 
   const customerProductColumns: Array<[string, string]> = [
     ['battery_cost_cents', 'INTEGER CHECK (battery_cost_cents IS NULL OR battery_cost_cents >= 0)'],
-    ['battery_count', 'INTEGER NOT NULL DEFAULT 1 CHECK (battery_count >= 1)'],
+    ['battery_count', 'INTEGER NOT NULL DEFAULT 1 CHECK (battery_count >= 0)'],
     ['charger_cost_cents', 'INTEGER CHECK (charger_cost_cents IS NULL OR charger_cost_cents >= 0)'],
     ['packaging_cost_cents', 'INTEGER CHECK (packaging_cost_cents IS NULL OR packaging_cost_cents >= 0)'],
     ['accessory_cost_cents', 'INTEGER CHECK (accessory_cost_cents IS NULL OR accessory_cost_cents >= 0)'],
@@ -2086,6 +2128,8 @@ export function migrateDatabase(database: DatabaseSync): void {
 
   const preflight = preflightMigration(database);
   database.exec('PRAGMA foreign_keys = ON;');
+  // 旧库先把电池数量约束放开（重建表必须在事务外完成）。
+  rebuildTablesAllowingZeroBatteryCount(database);
 
   withTransaction(database, (transactionDatabase: DatabaseSync) => {
     transactionDatabase.exec(schemaSql);
@@ -2164,6 +2208,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftySeven(transactionDatabase, now);
     migrateVersionFiftyEight(transactionDatabase, now);
     migrateVersionFiftyNine(transactionDatabase, now);
+    migrateVersionSixty(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)
