@@ -32,3 +32,8 @@ export function isSelfPickup(method: unknown): boolean {
 export function needsLogisticsFee(method: unknown): boolean {
   return method === 'offline';
 }
+
+/** 快递（月结）与自提都不需要回填物流单号。 */
+export function allowsEmptyTracking(method: unknown): boolean {
+  return method === 'pickup' || method === 'courier';
+}

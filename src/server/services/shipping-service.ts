@@ -2,7 +2,7 @@ import type { DatabaseRepositories } from '../db/repositories.js';
 import { formatShippingText } from '../../shared/formatters.js';
 import type { PartialShipmentEntryInput } from '../../shared/shipping.js';
 import { OrderService } from './order-service.js';
-import { isSelfPickup } from '../../shared/logistics-method.js';
+import { allowsEmptyTracking } from '../../shared/logistics-method.js';
 
 export interface ShippingServiceOptions {
   repositories: DatabaseRepositories;
@@ -67,7 +67,7 @@ export class ShippingService {
     const batch = this.repositories.getShipmentBatch(batchId);
     if (!batch) return undefined;
     // 自提订单不需要物流单号：确认发货即完结。
-    const missing = batch.orders.filter((order) => !isSelfPickup(order.logistics_method) && !String(order.tracking_no ?? '').trim());
+    const missing = batch.orders.filter((order) => !allowsEmptyTracking(order.logistics_method) && !String(order.tracking_no ?? '').trim());
     if (missing.length) throw new Error(`以下订单缺少物流单号：${missing.map((order) => order.order_no).join('、')}`);
     batch.orders.forEach((order) => {
       if (order.status !== 'ship_pending') throw new Error(`订单 ${order.order_no} 当前不可发货`);

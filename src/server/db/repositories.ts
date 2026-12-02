@@ -13,7 +13,7 @@ import { normalizeProductStatus, type ProductStatus } from '../../shared/product
 import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror } from '../../shared/product-purchase-quotes.js';
 import { cartonLabelRequirement } from '../../shared/customers.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
-import { isSelfPickup, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
+import { allowsEmptyTracking, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
 import {
   aggregateOrderFinanceForMerge,
   getFinanceMasterSummaryRow,
@@ -2541,7 +2541,7 @@ export class DatabaseRepositories {
         )
         .all(batchId);
       if (!orders.length) throw new Error('发货批次没有订单');
-      const missing = orders.filter((order) => !isSelfPickup(order.logistics_method as string) && !String(order.tracking_no ?? '').trim());
+      const missing = orders.filter((order) => !allowsEmptyTracking(order.logistics_method) && !String(order.tracking_no ?? '').trim());
       if (missing.length) throw new Error(`以下订单缺少物流单号：${missing.map((order) => order.order_no).join('、')}`);
       const insertShipment = database.prepare(
         `INSERT INTO shipments (order_id, tracking_no, shipped_at, total_boxes, recipient_info, remark) VALUES (?, ?, ?, ?, ?, '')`,
@@ -2582,8 +2582,8 @@ export class DatabaseRepositories {
         const order = selectOrder.get(entry.orderId) as Record<string, unknown> | undefined;
         if (!order) throw new Error(`订单不存在：${entry.orderId}`);
         if (order.status !== 'ship_pending') throw new Error(`订单 ${order.order_no} 当前不可发货`);
-        const trackingNo = isSelfPickup(order.logistics_method as string) ? '' : entry.trackingNo.trim();
-        if (!trackingNo && !isSelfPickup(order.logistics_method as string)) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
+        const trackingNo = allowsEmptyTracking(order.logistics_method) ? '' : entry.trackingNo.trim();
+        if (!trackingNo && !allowsEmptyTracking(order.logistics_method)) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
         this.assertShipmentAllowed(database, order);
         insertBatchOrder.run(batchId, entry.orderId, trackingNo, index);
         const shipmentId = Number(insertShipment.run(entry.orderId, trackingNo, timestamp, Math.max(1, Number(order.total_boxes)), String(order.recipient_info ?? '')).lastInsertRowid);
@@ -2788,9 +2788,9 @@ export class DatabaseRepositories {
         // 新流程在发货中确认；旧的待发货直接确认保留兼容，避免缓存页面整批失败。
         if (order.status !== 'shipping' && order.status !== 'ship_pending') throw new Error(`订单 ${order.order_no} 当前不可发货`);
         this.assertShipmentAllowed(database, order);
-        const selfPickup = isSelfPickup(order.logistics_method as string);
-        const trackingNo = selfPickup ? '' : String(entry.trackingNo ?? '').trim();
-        if (!trackingNo && !selfPickup) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
+        const skipTracking = allowsEmptyTracking(order.logistics_method);
+        const trackingNo = skipTracking ? '' : String(entry.trackingNo ?? '').trim();
+        if (!trackingNo && !skipTracking) throw new Error(`订单 ${order.order_no} 缺少物流单号`);
         const available = new Map((selectItems.all(entry.orderId) as Array<Record<string, unknown>>).map((item) => [Number(item.id), item]));
         const selected: Array<{ item: Record<string, unknown>; quantity: number; boxes: number; remainingAfter: number }> = [];
         const seen = new Set<number>();

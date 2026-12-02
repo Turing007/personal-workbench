@@ -202,6 +202,15 @@ function paymentGateReason(order: OrderDraft, target: OrderStatus): string {
   return '';
 }
 
+/** 确认发货的收款门槛：账期客户不受限，其余需收齐全款（与服务端一致）。 */
+function shipmentPaymentGateReason(order: OrderDraft): string {
+  if (normalizePaymentPolicy(order.paymentPolicy) === 'credit') return '';
+  const receivableCents = order.financeSummary?.receivableCents ?? Math.round(Number(order.amount || 0) * 100);
+  const receivedCents = order.financeSummary?.receivedCents ?? 0;
+  if (receivedCents >= receivableCents) return '';
+  return `已收 ¥${(receivedCents / 100).toFixed(2)} / 应收 ¥${(receivableCents / 100).toFixed(2)}，收齐全款才能确认发货`;
+}
+
 function orderBoxCount(order: OrderDraft): number {
   return order.totalBoxes && order.totalBoxes > 0
     ? order.totalBoxes
@@ -721,6 +730,28 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     onOrdersQueryChange({ statuses: ['shipping'], page: 1 });
   };
 
+  /** 快递月结订单：待发货即可直接确认发货，不进发货中、不填物流单号。 */
+  const isCourierDirect = (order: OrderDraft) => order.status === 'ship_pending'
+    && order.logisticsMethod === 'courier'
+    && Boolean(onConfirmShipping);
+
+  const confirmCourierOrder = async (order: OrderDraft) => {
+    if (!order.id || !onConfirmShipping) return;
+    const entries = order.items
+      .map((item) => ({ item, quantity: remainingQuantity(item) }))
+      .filter((entry) => entry.quantity > 0);
+    if (!entries.length) {
+      onNotify?.('订单没有待发货数量', 'error');
+      return;
+    }
+    if (!window.confirm(`确认订单 ${order.orderNo} 已发货？快递月结无需物流单号。`)) return;
+    await onConfirmShipping([{
+      orderId: Number(order.id),
+      trackingNo: '',
+      items: entries.map(({ item, quantity }) => ({ orderItemId: Number(item.id), quantity })),
+    }]);
+  };
+
   // 手机卡片把状态胶囊本身做成「一键推进」按钮：胶囊上直接写着下一步动作，点一下完成本步。
   // 缺对应回调时返回 undefined，让胶囊退回只读徽章，避免出现「点了没反应」的按钮。
   const cardStatusAction = (order: OrderDraft) => {
@@ -733,6 +764,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   };
 
   const runCardStatusAction = (order: OrderDraft, nextAction: OrderNextAction) => {
+    if (isCourierDirect(order)) { void confirmCourierOrder(order); return; }
     if (nextAction.kind === 'advance') onAdvanceStatus?.(order, nextAction.target);
     else if (nextAction.kind === 'shipping-view') openShippingView();
     else publishOrder(order);
@@ -744,8 +776,10 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     const label = order.status ? statusLabels[order.status] : '-';
     const progressText = order.status === 'shipping' ? `已发 ${progress.shippedQuantity}/${progress.totalQuantity} 件 · 剩余 ${progress.remainingQuantity} 件` : undefined;
     if (!nextAction) return <span className={statusBadgeClass(order.status)} title={progressText}>{label}</span>;
-    const nextLabel = nextAction.label;
-    const gate = nextAction.kind === 'advance' ? paymentGateReason(order, nextAction.target) : nextAction.kind === 'shipping-view' ? '' : paymentGateReason(order, 'pending_stock');
+    const nextLabel = isCourierDirect(order) ? '确认发货' : nextAction.label;
+    const gate = isCourierDirect(order)
+      ? shipmentPaymentGateReason(order)
+      : nextAction.kind === 'advance' ? paymentGateReason(order, nextAction.target) : nextAction.kind === 'shipping-view' ? '' : paymentGateReason(order, 'pending_stock');
     return <button type="button" className={`status-action-pill tone-${(order.status ?? 'draft').replace(/_/g, '-')}`} aria-label={`${label}，一键${nextLabel}`} title={gate || `一键${nextLabel}${progressText ? ` · ${progressText}` : ''}`} disabled={Boolean(gate)} onClick={() => runCardStatusAction(order, nextAction)}><span className="status-action-pill-next">{nextLabel}</span></button>;
   };
 
@@ -771,8 +805,12 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       ? <button type="button" className="link-button muted" disabled={Boolean(publishGate)} title={publishGate || '校验并发布草稿订单，进入正式流程'} onClick={() => publishOrder(order)}>发布</button>
       : null;
     const advanceGate = nextAction?.kind === 'advance' ? paymentGateReason(order, nextAction.target) : '';
+    const courierDirect = isCourierDirect(order);
+    const courierGate = courierDirect ? shipmentPaymentGateReason(order) : '';
     const advanceButton = order.status !== 'draft' && showNextAction
-      ? nextAction?.kind === 'advance' && onAdvanceStatus
+      ? courierDirect
+        ? <button type="button" className="link-button muted" disabled={Boolean(courierGate)} title={courierGate || '快递月结订单：直接确认发货，无需物流单号'} onClick={() => { void confirmCourierOrder(order); }}>确认发货</button>
+        : nextAction?.kind === 'advance' && onAdvanceStatus
         ? <button type="button" className="link-button muted" disabled={Boolean(advanceGate)} title={advanceGate || nextAction.label} onClick={() => onAdvanceStatus(order, nextAction.target)}>{nextAction.label}</button>
         : nextAction?.kind === 'shipping-view'
           ? <button type="button" className="link-button muted" title="切到发货中页签直接填写本次发货" onClick={() => openShippingView()}>{nextAction.label}</button>

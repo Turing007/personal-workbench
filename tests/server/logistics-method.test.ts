@@ -140,6 +140,34 @@ describe('物流方式与箱唛规则', () => {
     database.close();
   });
 
+  it('快递：待发货直接确认发货（无需物流单号）', async () => {
+    const { database, repositories } = await makeRepositories();
+    const orderId = createOrder(repositories, {
+      logisticsMethod: 'courier',
+      items: [{ name: '主机', quantity: 10, packCount: 10 }],
+    });
+    const now = new Date().toISOString();
+    database.prepare("UPDATE orders SET status = 'ship_pending' WHERE id = ?").run(orderId);
+    database.prepare(
+      "INSERT INTO finance_receipts (order_id, received_at, amount_cents, created_at, updated_at) VALUES (?, '2026-09-01', 10000, ?, ?)",
+    ).run(orderId, now, now);
+    database.prepare(
+      "UPDATE order_finance SET received_cents = 10000, outstanding_cents = 0, payment_status = 'paid' WHERE order_id = ?",
+    ).run(orderId);
+
+    const item = database.prepare('SELECT id FROM order_items WHERE order_id = ? LIMIT 1').get(orderId) as Record<string, unknown>;
+    const batchId = repositories.confirmPartialShipments([{
+      orderId,
+      trackingNo: '',
+      items: [{ orderItemId: Number(item.id), quantity: 10 }],
+    }]);
+    expect(batchId).toBeGreaterThan(0);
+    const order = database.prepare('SELECT status, tracking_no FROM orders WHERE id = ?').get(orderId) as Record<string, unknown>;
+    expect(String(order.status)).toBe('shipped');
+    expect(String(order.tracking_no ?? '')).toBe('');
+    database.close();
+  });
+
   it('自提：发货中逐单确认（部分发货接口）不需要物流单号', async () => {
     const { database, repositories } = await makeRepositories();
     const orderId = createOrder(repositories, {

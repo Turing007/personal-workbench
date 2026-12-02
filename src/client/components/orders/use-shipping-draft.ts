@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { isOrderPaymentCleared } from '../../../shared/finance';
 import { boxesForQuantity, remainingQuantity, type PartialShipmentEntryInput } from '../../../shared/shipping';
 import { normalizePaymentPolicy } from '../../../shared/payment-policy';
-import { isSelfPickup } from '../../../shared/logistics-method';
+import { allowsEmptyTracking } from '../../../shared/logistics-method';
 import type { OrderDraft, OrderItemDraft } from '../OrderForm';
 
 export interface UseShippingDraftOptions {
@@ -42,10 +42,10 @@ export function useShippingDraft({ order, onConfirmShipping, onSaveTracking, onR
     .filter((entry) => entry.quantity > 0);
   const totalQuantity = selections.reduce((sum, entry) => sum + entry.quantity, 0);
   const totalBoxes = selections.reduce((sum, entry) => sum + boxesForQuantity(entry.quantity, entry.item.packSize), 0);
-  const selfPickup = isSelfPickup(order.logisticsMethod);
+  const skipTracking = allowsEmptyTracking(order.logisticsMethod);
   const reason = !selections.length
     ? '本次未选数量'
-    : !selfPickup && !trackingNo.trim()
+    : !skipTracking && !trackingNo.trim()
       ? '缺物流单号'
       : requiresPayment && !paid
         ? '未收齐全款，暂不能发货'
@@ -70,7 +70,7 @@ export function useShippingDraft({ order, onConfirmShipping, onSaveTracking, onR
     }
     const entry: PartialShipmentEntryInput = {
       orderId: Number(order.id),
-      trackingNo: selfPickup ? '' : trackingNo.trim(),
+      trackingNo: skipTracking ? '' : trackingNo.trim(),
       items: selections.map(({ item, quantity }) => ({ orderItemId: Number(item.id), quantity })),
     };
     setSubmitting(true);
