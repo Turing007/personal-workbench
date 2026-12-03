@@ -30,6 +30,7 @@ export function buildOrderCopyDraft(source: OrderDraft): OrderDraft {
     orderNoAuto: true,
     orderedAt: dateInputValue(),
     status: 'pending_stock',
+    quickOrder: false,
     trackingNo: '',
     paymentNote: '',
     paymentProofs: [],

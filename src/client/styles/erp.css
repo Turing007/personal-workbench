@@ -1258,7 +1258,7 @@
     flex-direction: row;
     align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 4px;
     height: 32px;
     min-height: 32px;
     padding: 0 9px;
@@ -1301,6 +1301,7 @@
 
   .orders-page .orders-table-toolbar .status-card-label {
     overflow: hidden;
+    flex: 0 0 auto;
     max-width: none;
     color: inherit;
     font-size: 12px;
@@ -1485,6 +1486,16 @@
     height: 30px;
     min-height: 30px;
     padding: 0 8px;
+  }
+
+  .orders-page .orders-create-actions {
+    order: 3;
+    justify-self: end;
+    gap: 6px;
+  }
+
+  .orders-page .orders-create-actions .orders-create-button {
+    order: 0;
   }
 
   .orders-page .orders-create-button,
@@ -4892,6 +4903,9 @@
 }
 
 .orders-date-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 线上渠道同时保留「快速建单 / 新建订单」两个入口，窄屏也并排显示不收起。 */
+.orders-create-actions { display: flex; align-items: center; gap: 8px; }
 
 /* ===== 订单列表状态多选筛选 ===== */
 .orders-status-panel { display: grid; gap: 6px; }

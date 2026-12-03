@@ -4,6 +4,8 @@ import { FINANCE_PAYMENT_STATUS_LABELS, INVOICE_STATUS_LABELS, PAYMENT_PROOF_STA
 import { settlementLabel, invoiceDisplayLabel } from '../../shared/settlement';
 import { getOrderFulfillmentProgress } from '../../shared/shipping';
 import { normalizePaymentPolicy, paymentPolicySummary } from '../../shared/payment-policy';
+import { LOGISTICS_METHOD_LABELS } from '../../shared/logistics-method';
+import { quickCostLineTotals, quickCostSheetTotals } from '../../shared/quick-order-cost';
 import { ORDER_STATUS_LABELS_WITH_DRAFT, isArchivedOrderStatus } from '../../shared/domain';
 import { formatDateTime } from '../../shared/formatters';
 import { thumbUrl } from '../image-urls';
@@ -67,6 +69,56 @@ const requirementAttachmentLabels: Record<string, string> = {
   other: '其他文件',
 };
 
+function moneyCents(value: number | null | undefined): string {
+  return `¥ ${((value ?? 0) / 100).toFixed(2)}`;
+}
+
+function QuickCostBreakdown({ order }: { order: OrderDraft }) {
+  const sheet = order.quickCost;
+  if (!sheet) return null;
+  const totals = quickCostSheetTotals(sheet);
+  const shippingCents = order.logisticsCostCents ?? 0;
+  const totalCostCents = totals.totalCostCents + shippingCents;
+  const amountCents = Math.max(0, Math.round(Number(order.amount || 0) * 100));
+  const profitCents = amountCents - totalCostCents;
+  return <section style={{ display: 'grid', gap: 8, padding: 12, border: '1px solid var(--tone-border-soft)', borderRadius: 'var(--radius-ui)', background: 'var(--tone-surface-frost)' }}>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+      <strong style={{ fontSize: 13 }}>快速单成本明细</strong>
+      <span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>发货渠道：{LOGISTICS_METHOD_LABELS[order.logisticsMethod ?? 'courier']} · 收款人：{sheet.payeeName || '—'}</span>
+    </div>
+    <div style={{ display: 'grid', gap: 6 }}>
+      {sheet.lines.map((line) => {
+        const lineTotals = quickCostLineTotals(line);
+        const pieces = [
+          ['裸机', lineTotals.bareTotalCents],
+          [`电池${line.batteryCount ? ` ×${line.batteryCount}` : ''}`, lineTotals.batteryTotalCents],
+          [`充电器${line.chargerCount ? ` ×${line.chargerCount}` : ''}`, lineTotals.chargerTotalCents],
+          ['配件', lineTotals.accessoryTotalCents],
+          ['纸盒外箱', lineTotals.boxTotalCents],
+          ['快递袋', lineTotals.expressBagTotalCents],
+          ['标贴/说明书', lineTotals.labelManualTotalCents],
+        ] as Array<[string, number]>;
+        return <div key={line.id} style={{ display: 'grid', gap: 4, padding: '7px 8px', border: '1px solid var(--tone-border-soft)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+            <strong style={{ color: 'var(--tone-text-strong)', fontSize: 12 }}>{line.name || '未填销售明细'} × {line.quantity}</strong>
+            <strong style={{ color: 'var(--tone-accent-text)', fontSize: 12 }}>{moneyCents(lineTotals.lineTotalCents)}</strong>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 10px', color: 'var(--tone-text-soft)', fontSize: 11 }}>
+            {pieces.map(([label, value]) => <span key={label}>{label} {moneyCents(value)}</span>)}
+          </div>
+        </div>;
+      })}
+    </div>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px 14px', paddingTop: 6, borderTop: '1px solid var(--tone-border-soft)', color: 'var(--tone-text-soft)', fontSize: 11 }}>
+      <span>发货运费 <b>{moneyCents(shippingCents)}</b></span>
+      <span>平台佣金 <b>{moneyCents(totals.platformFeeCents)}</b></span>
+      <span>总成本 <b style={{ color: 'var(--tone-accent-text)' }}>{moneyCents(totalCostCents)}</b></span>
+      <span>收款金额 <b>{moneyCents(amountCents)}</b></span>
+      <span>产生利润 <b style={{ color: profitCents < 0 ? 'var(--color-danger)' : 'var(--color-success)' }}>{moneyCents(profitCents)}</b></span>
+    </div>
+  </section>;
+}
+
 export default function OrderDetailModal({
   open,
   order,
@@ -105,7 +157,8 @@ export default function OrderDetailModal({
   const financeInvoiceStatus = (order.financeSummary?.invoiceStatus ?? 'not_requested') as keyof typeof INVOICE_STATUS_LABELS;
   const fulfillment = getOrderFulfillmentProgress(order.items);
   const shippingInProgress = order.status === 'shipping';
-  const hasShipments = order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
+  const quickOrder = Boolean(order.quickOrder);
+  const hasShipments = !quickOrder && order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
   const archived = isArchivedOrderStatus(order.status);
   const splitChild = order.splitFromOrderId != null;
   const splitChildren = order.splitChildren ?? [];
@@ -153,12 +206,12 @@ export default function OrderDetailModal({
     <Modal open={open} title={`订单详情 · ${order.orderNo}${order.splitChildIndex ? ` · 子单 ${order.splitChildIndex}` : ''}`} onClose={onClose} width={760} variant="drawer" className="order-detail-drawer">
       <div style={{ display: 'grid', gap: 16 }}>
         <div className="order-detail-summary">
-          <div style={detailStyle}><span style={labelStyle}>订单状态</span><strong style={{ color: order.status === 'draft' ? 'var(--tone-text-soft)' : shippingInProgress ? 'var(--status-shipping)' : 'var(--tone-accent-text)', fontSize: 13 }}>{order.status ? statusLabels[order.status] : '未设置'}</strong><span style={{ color: archived ? 'var(--tone-text-soft)' : shippingInProgress ? 'var(--status-shipping)' : order.status === 'draft' ? 'var(--tone-text-soft)' : order.labelPrintedAt ? 'var(--tone-accent-text)' : 'var(--color-warning-text)', fontSize: 11 }}>{archived ? (order.status === 'split' ? (splitChildCount > 0 ? `拆分主单 · ${splitChildCount} 张子单` : '已归档，保留为财务主单') : '已归档，财务挂主单') : shippingInProgress ? `已发 ${fulfillment.shippedQuantity}/${fulfillment.totalQuantity} 件 · 剩余 ${fulfillment.remainingQuantity} 件` : order.status === 'draft' ? '草稿订单，发布后进入正式流程' : order.labelPrintedAt ? `箱唛已打印 · ${formatDateTime(order.labelPrintedAt)}` : '箱唛待打印（不影响流程）'}</span></div>
+          <div style={detailStyle}><span style={labelStyle}>订单状态</span><strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: order.status === 'draft' ? 'var(--tone-text-soft)' : shippingInProgress ? 'var(--status-shipping)' : 'var(--tone-accent-text)', fontSize: 13 }}>{order.status ? statusLabels[order.status] : '未设置'}{quickOrder && <span className="badge badge-accent">快速</span>}</strong><span style={{ color: quickOrder ? 'var(--tone-accent-text)' : archived ? 'var(--tone-text-soft)' : shippingInProgress ? 'var(--status-shipping)' : order.status === 'draft' ? 'var(--tone-text-soft)' : order.labelPrintedAt ? 'var(--tone-accent-text)' : 'var(--color-warning-text)', fontSize: 11 }}>{quickOrder ? '快速单 · 已直接发货，无需备货/打包/箱唛' : archived ? (order.status === 'split' ? (splitChildCount > 0 ? `拆分主单 · ${splitChildCount} 张子单` : '已归档，保留为财务主单') : '已归档，财务挂主单') : shippingInProgress ? `已发 ${fulfillment.shippedQuantity}/${fulfillment.totalQuantity} 件 · 剩余 ${fulfillment.remainingQuantity} 件` : order.status === 'draft' ? '草稿订单，发布后进入正式流程' : order.labelPrintedAt ? `箱唛已打印 · ${formatDateTime(order.labelPrintedAt)}` : '箱唛待打印（不影响流程）'}</span></div>
           <div style={detailStyle}><span style={labelStyle}>下单时间</span><strong style={{ fontSize: 13 }}>{formatDate(order.orderedAt)}</strong>{order.createdBy && <span style={{ color: 'var(--tone-text-soft)', fontSize: 11 }}>创建人 · {order.createdBy}</span>}</div>
           <div style={detailStyle}><span style={labelStyle}>订单金额</span><strong style={{ fontSize: 13 }}>¥ {order.amount || '0.00'}</strong></div>
-          <div style={detailStyle}><span style={labelStyle}>运费</span><strong style={{ fontSize: 13 }}>¥ {((order.shippingCents ?? 0) / 100).toFixed(2)}</strong></div>
+          <div style={detailStyle}><span style={labelStyle}>{quickOrder ? '客户运费' : '运费'}</span><strong style={{ fontSize: 13 }}>¥ {((order.shippingCents ?? 0) / 100).toFixed(2)}</strong></div>
           <div style={detailStyle}><span style={labelStyle}>付款方式</span><strong style={{ fontSize: 13 }}>{paymentPolicySummary(normalizePaymentPolicy(order.paymentPolicy), order.depositPercent ?? 0, order.creditDays ?? 0)}</strong></div>
-          <div style={detailStyle}><span style={labelStyle}>总箱数</span><strong style={{ fontSize: 13 }}>{splitChildCount > 0 ? '—' : (order.totalBoxes ?? order.items.reduce((sum, item) => sum + item.boxes, 0))}</strong></div>
+          <div style={detailStyle}><span style={labelStyle}>总箱数</span><strong style={{ fontSize: 13 }}>{quickOrder || splitChildCount > 0 ? '—' : (order.totalBoxes ?? order.items.reduce((sum, item) => sum + item.boxes, 0))}</strong></div>
           <div style={detailStyle}><span style={labelStyle}>物流单号</span><strong style={{ fontSize: 13 }}>{order.trackingNo || '未填写'}</strong></div>
         </div>
 
@@ -199,7 +252,8 @@ export default function OrderDetailModal({
           </div>
         </section>}
 
-        {order.items.length > 0 && <OrderProfitSummaryCard order={order} onEdit={onEditOrder ? () => onEditOrder(order) : undefined} />}
+        {quickOrder && <QuickCostBreakdown order={order} />}
+        {order.items.length > 0 && !quickOrder && <OrderProfitSummaryCard order={order} onEdit={onEditOrder ? () => onEditOrder(order) : undefined} />}
 
         <section style={{ display: 'grid', gap: 9, padding: 12, background: 'var(--tone-surface-frost)', borderRadius: 'var(--radius-ui)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><UserRound size={15} /><strong style={{ fontSize: 13 }}>客户与收件信息</strong></div>
@@ -224,12 +278,12 @@ export default function OrderDetailModal({
           ) : <span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}><ImageIcon size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />暂无详情图片</span>}
         </section>
 
-        {order.items.length > 0 ? <section style={{ display: 'grid', gap: 7 }}>
+        {quickOrder ? null : order.items.length > 0 ? <section style={{ display: 'grid', gap: 7 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Package size={15} /><strong style={{ fontSize: 13 }}>产品明细</strong><span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>（金额按数量 × 单价自动计算）</span></div>
           <OrderItemCards order={order} />
         </section> : splitChildCount > 0 ? <div className="order-split-empty-products">该主单不再保留产品，产品明细、箱唛和发货都在上方子订单中完成。</div> : null}
 
-        <OrderShipmentsPanel order={order} onChanged={onShipmentChanged} onNotify={onNotify} />
+        {!quickOrder && <OrderShipmentsPanel order={order} onChanged={onShipmentChanged} onNotify={onNotify} />}
 
         {order.items.some((item) => item.customerProductAttachments?.length) && <section style={{ display: 'none' }} />}
         {contracts.length > 0 && <section style={{ display: 'grid', gap: 7 }}><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><FileText size={15} /><strong style={{ fontSize: 13 }}>订单附件</strong><span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>（{contracts.length}）</span></div><div style={{ display: 'grid', gap: 6 }}>{contracts.map((contract) => <div key={`contract-${contract.id}`} style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, padding: '7px 9px', border: '1px solid var(--tone-border-soft)', borderRadius: 'var(--radius-ui)', background: 'var(--tone-surface-tint)' }}><FileText size={18} color="var(--tone-accent-text)" /><div style={{ minWidth: 0, flex: 1 }}><div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--tone-text-strong)', fontSize: 12 }}>{/^\d+$/.test(String(contract.id)) ? <AttachmentNameEditor scope="order_contract" fileId={Number(contract.id)} name={contract.name} onNotify={onNotify} /> : <span title={contract.name}>{contract.name}</span>}</div><span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>{formatFileSize(contract.size)} · {contract.category && contract.category !== 'other' ? requirementAttachmentLabels[contract.category] ?? '订单附件' : '订单附件'}</span></div>{contract.url && <><a href={contract.url} target="_blank" rel="noreferrer" title="打开订单附件" style={{ color: 'var(--tone-accent-text)' }}><ExternalLink size={14} /></a><a href={contract.url} download={contract.name} title="下载订单附件" style={{ color: 'var(--color-text-secondary)' }}><Download size={14} /></a></>}{onDeleteContract && <button type="button" onClick={() => { void deleteContract(contract); }} title="删除订单附件" style={{ border: 0, background: 'transparent', color: 'var(--tone-danger-text)', cursor: 'pointer' }}><Trash2 size={14} /></button>}</div>)}</div></section>}
@@ -249,18 +303,18 @@ export default function OrderDetailModal({
         {order.remark && <div style={{ display: 'grid', gap: 4 }}><span style={labelStyle}>订单备注</span><span style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{order.remark}</span></div>}
         <div className="order-detail-actions">
           {onEditOrder && !archived && !splitChild && <button type="button" onClick={() => onEditOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}>编辑订单</button>}
-          {onCopyOrder && !archived && order.items.length > 0 && <button type="button" title="复制为新订单，改单号即可重复下单" onClick={() => onCopyOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Copy size={14} />复制订单</button>}
+          {onCopyOrder && !archived && !quickOrder && order.items.length > 0 && <button type="button" title="复制为新订单，改单号即可重复下单" onClick={() => onCopyOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Copy size={14} />复制订单</button>}
           {onSplitOrder && canSplit && <button type="button" title="把全部产品自由分到两张以上子单" onClick={() => onSplitOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Scissors size={14} />拆分订单</button>}
           {onMergeOrder && canMerge && <button type="button" title={splitChild ? '把同一主单下的子单合并回主单' : '合并同客户、同渠道、同收件信息的其他未发货订单'} onClick={() => onMergeOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Merge size={14} />{splitChild ? '合并子单' : '合并订单'}</button>}
           {onPromoteCustomer && !archived && !splitChild && order.customerId == null && order.customerName?.trim() && <button type="button" title="把临时客户转成正式客户档案，并挂接同名历史订单" onClick={() => onPromoteCustomer(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: 'pointer', fontSize: 12 }}><UserRound size={14} />转正为客户</button>}
           {order.status === 'draft'
             ? onPublishOrder && <button type="button" title="校验并发布草稿订单，进入正式流程" onClick={() => { if (window.confirm(`确定发布草稿订单“${order.orderNo}”吗？发布后将进入待备货流程。`)) onPublishOrder(order); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: 0, borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-fill)', color: '#fff', cursor: 'pointer', fontSize: 12 }}><Truck size={14} />发布订单</button>
-            : !archived ? <>{onEditLabels && <button type="button" onClick={() => onEditLabels(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><ExternalLink size={14} />编辑箱唛</button>}
+            : !archived && !quickOrder ? <>{onEditLabels && <button type="button" onClick={() => onEditLabels(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><ExternalLink size={14} />编辑箱唛</button>}
           {onPrintLabels && <button type="button" onClick={() => onPrintLabels(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-accent-text)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: 'pointer', fontSize: 12 }}><Printer size={14} />打印箱唛</button>}</> : null}
-          {onGenerateContract && !archived && !splitChild && <button type="button" onClick={() => { void generateContract(); }} disabled={generatingContract} title="按设置中的合同模板生成购销合同 PDF，并归档到订单附件" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-accent-text)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: generatingContract ? 'wait' : 'pointer', opacity: generatingContract ? 0.6 : 1, fontSize: 12 }}><FileText size={14} />{generatingContract ? '正在生成…' : '生成购销合同'}</button>}
+          {onGenerateContract && !archived && !splitChild && !quickOrder && <button type="button" onClick={() => { void generateContract(); }} disabled={generatingContract} title="按设置中的合同模板生成购销合同 PDF，并归档到订单附件" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-accent-text)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: generatingContract ? 'wait' : 'pointer', opacity: generatingContract ? 0.6 : 1, fontSize: 12 }}><FileText size={14} />{generatingContract ? '正在生成…' : '生成购销合同'}</button>}
           {onOpenFinance && <button type="button" onClick={() => onOpenFinance(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: 'pointer', fontSize: 12 }}>财务详情</button>}
           {onDeleteOrder && !hasShipments && !archived && !splitChild && <button type="button" onClick={() => onDeleteOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--color-danger-border)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', color: 'var(--tone-danger-text)', cursor: 'pointer', fontSize: 12 }}><Trash2 size={14} />删除订单</button>}
-          {rollbackAction && onRollbackStatus && !hasShipments && !splitChild && <button type="button" title={`${rollbackAction.label}（保留物流、附件与收款数据）`} onClick={() => onRollbackStatus(order, rollbackAction.target)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 12 }}><Undo2 size={14} />{rollbackAction.label}</button>}
+          {rollbackAction && onRollbackStatus && !hasShipments && !splitChild && !quickOrder && <button type="button" title={`${rollbackAction.label}（保留物流、附件与收款数据）`} onClick={() => onRollbackStatus(order, rollbackAction.target)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 12 }}><Undo2 size={14} />{rollbackAction.label}</button>}
           {nextAction?.kind === 'advance' && onAdvanceStatus && <button type="button" onClick={() => onAdvanceStatus(order, nextAction.target)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: 0, borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-fill)', color: '#fff', cursor: 'pointer', fontSize: 12 }}><Truck size={14} />{nextAction.label}</button>}
         </div>
       </div>

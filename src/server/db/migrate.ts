@@ -6,7 +6,7 @@ import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesT
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 60;
+const CURRENT_SCHEMA_VERSION = 62;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -169,6 +169,8 @@ CREATE TABLE IF NOT EXISTS orders (
   remark TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending_stock',
   channel TEXT NOT NULL DEFAULT 'offline' CHECK (channel IN ('online', 'offline')),
+  quick_order INTEGER NOT NULL DEFAULT 0 CHECK (quick_order IN (0, 1)),
+  quick_cost_json TEXT NOT NULL DEFAULT '[]',
   label_printed_at TEXT,
   source_sales_document_id INTEGER REFERENCES sales_documents(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
@@ -1978,6 +1980,25 @@ function migrateVersionSixty(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '60', now);
 }
 
+/** 快速单成本明细：完整保存裸机/电池/充电器/配件/纸盒/快递袋/标贴等费用项。 */
+function migrateVersionSixtyTwo(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'quick_cost_json', "TEXT NOT NULL DEFAULT '[]'");
+  upsertSetting(database, 'schema_version', '62', now);
+}
+
+/** 快速单：线上零散订单直接记为已发货，不走箱唛/发货流程。 */
+function migrateVersionSixtyOne(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'quick_order', 'INTEGER NOT NULL DEFAULT 0 CHECK (quick_order IN (0, 1))');
+  // 旧迁移会把所有已发货订单的已发数量补满；快速单没有发货记录，每次启动都复位为 0，
+  // 否则重启后会被当成有发货记录，编辑/删除被误拦。
+  database.exec(`
+    UPDATE order_items
+    SET shipped_quantity = 0
+    WHERE order_id IN (SELECT id FROM orders WHERE quick_order = 1)
+  `);
+  upsertSetting(database, 'schema_version', '61', now);
+}
+
 /**
  * 旧库的 order_items / customer_products 上 battery_count 带 CHECK (>= 1)；
  * SQLite 改约束必须重建表，而重建要在事务外关掉外键，避免子表链接被清空。
@@ -2209,6 +2230,8 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftyEight(transactionDatabase, now);
     migrateVersionFiftyNine(transactionDatabase, now);
     migrateVersionSixty(transactionDatabase, now);
+    migrateVersionSixtyOne(transactionDatabase, now);
+    migrateVersionSixtyTwo(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

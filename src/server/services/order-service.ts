@@ -9,6 +9,7 @@ import { calculateOrderAmountCents } from '../../shared/order-prices.js';
 import { isOrderPaymentCleared } from '../../shared/finance.js';
 import { depositCents, normalizePaymentPolicy } from '../../shared/payment-policy.js';
 import type { CustomerProduct, CustomerSaveInput } from '../../shared/customers.js';
+import { parseQuickCostSheet } from '../../shared/quick-order-cost.js';
 
 import {
   ORDER_STATUS_LABELS,
@@ -190,6 +191,45 @@ export function normalizeAnyOrderStatus(value: unknown): OrderStatus | 'draft' {
   return normalized;
 }
 
+/** 批量推进里的一单：steps 允许写多步（如已备货 → 待打包 → 待发货），事务内依次推进。 */
+export interface OrderStatusBatchItem {
+  id: number;
+  steps: OrderStatus[];
+}
+
+export interface OrderStatusBatchResultItem {
+  id: number;
+  orderNo: string;
+  from: OrderStatus;
+  to: OrderStatus;
+  /** 本次真正写入的状态序列；订单已经在目标状态时为空数组。 */
+  applied: OrderStatus[];
+  /** true 表示订单已在目标状态，本次没有写库（重复提交同一批视为成功）。 */
+  unchanged: boolean;
+}
+
+export interface OrderStatusBatchFailure {
+  id: number;
+  orderNo: string;
+  reason: string;
+}
+
+/**
+ * 批量推进失败：整批已经回滚，failures 里是逐单原因。
+ * 路由层把它映射成 409，前端直接展示这些原因。
+ */
+export class OrderStatusBatchError extends Error {
+  readonly failures: OrderStatusBatchFailure[];
+
+  constructor(failures: OrderStatusBatchFailure[]) {
+    const shown = failures.slice(0, 5).map((failure) => `${failure.orderNo}（${failure.reason}）`).join('；');
+    const rest = failures.length > 5 ? `；等 ${failures.length} 单` : '';
+    super(`批量推进失败，本批 ${failures.length} 单全部未生效：${shown}${rest}`);
+    this.name = 'OrderStatusBatchError';
+    this.failures = failures;
+  }
+}
+
 export class OrderService {
   readonly repositories: DatabaseRepositories;
   readonly customerRepository?: CustomerRepository;
@@ -248,12 +288,21 @@ export class OrderService {
   }
 
   async create(input: CreateOrderInput) {
-    const isDraft = Boolean(input.isDraft);
-    const normalized = this.defaultCompany(this.normalizeInput({ ...input, channel: normalizeOrderChannel(input.channel, 'online') }));
+    const quick = Boolean(input.quick);
+    if (quick && input.isDraft) throw new Error('快速单不能保存为草稿');
+    if (quick && !input.orderNo?.trim()) throw new Error('快速单必须填写订单编号');
+    if (quick && input.quickCostJson !== undefined) {
+      const sheet = parseQuickCostSheet(input.quickCostJson);
+      if (!sheet) throw new Error('快速单成本明细格式无效');
+      if (sheet.lines.length !== input.items.length) throw new Error('快速单成本明细行数与产品行不一致');
+    }
+    const source = quick ? this.applyQuickDefaults(input) : input;
+    const isDraft = Boolean(source.isDraft);
+    const normalized = this.defaultCompany(this.normalizeInput({ ...source, channel: normalizeOrderChannel(source.channel, 'online') }));
     let withCustomerProducts: CreateOrderInput | undefined;
     try {
       withCustomerProducts = await this.validateCustomerProductReferences(normalized, true, undefined, { draft: isDraft });
-      this.validateInput(withCustomerProducts, { allowEmptyOrderNo: true, draft: isDraft });
+      this.validateInput(withCustomerProducts, { allowEmptyOrderNo: true, draft: isDraft, quick });
       const receiptsTotal = (withCustomerProducts.receipts ?? []).reduce((sum, receipt) => sum + Math.max(0, Math.trunc(Number(receipt.amountCents) || 0)), 0);
       const receivableCents = withCustomerProducts.amountCents ?? Math.round((withCustomerProducts.amount ?? 0) * 100);
       if (receiptsTotal > receivableCents) throw new Error('收款金额不能超过订单应收金额');
@@ -273,34 +322,45 @@ export class OrderService {
     if (previous?.finance_master_order_id != null) {
       throw new Error('拆分子单不能修改订单内容；产品与金额以主单拆分为准');
     }
+    const isQuick = Number(previous?.quick_order ?? 0) === 1;
+    if (input.quick !== undefined && Boolean(input.quick) !== isQuick) {
+      throw new Error('快速单标记不能修改');
+    }
+    if (isQuick && input.isDraft) throw new Error('快速单不能保存为草稿');
+    if (isQuick && input.quickCostJson !== undefined) {
+      const sheet = parseQuickCostSheet(input.quickCostJson);
+      if (!sheet) throw new Error('快速单成本明细格式无效');
+      if (sheet.lines.length !== input.items.length) throw new Error('快速单成本明细行数与产品行不一致');
+    }
+    const source = isQuick ? this.applyQuickDefaults(input) : input;
     const wasDraft = isDraftStatus(previous?.status);
-    const isDraft = input.isDraft === undefined ? wasDraft : Boolean(input.isDraft);
+    const isDraft = source.isDraft === undefined ? wasDraft : Boolean(source.isDraft);
     const previousCompanyId = previous?.company_id == null ? null : Number(previous.company_id);
     const previousCustomerId = previous?.customer_id == null ? null : Number(previous.customer_id);
     const previousSettlementType = previous?.settlement_type === 'personal' ? 'personal' : 'corporate';
     const previousChannel = normalizeOrderChannel(previous?.channel, 'offline');
     // 旧手机端不传 companyId：沿用原公司，不能把它当成“清空公司”。
-    const nextCompanyId = input.companyId === undefined ? previousCompanyId : input.companyId;
-    const nextCustomerId = input.customerId === undefined ? previousCustomerId : input.customerId;
-    const nextSettlementType = input.settlementType === undefined
+    const nextCompanyId = source.companyId === undefined ? previousCompanyId : source.companyId;
+    const nextCustomerId = source.customerId === undefined ? previousCustomerId : source.customerId;
+    const nextSettlementType = source.settlementType === undefined
       ? previousSettlementType
-      : input.settlementType === 'personal' ? 'personal' : 'corporate';
-    const nextChannel = input.channel === undefined ? previousChannel : normalizeOrderChannel(input.channel, previousChannel);
+      : source.settlementType === 'personal' ? 'personal' : 'corporate';
+    const nextChannel = source.channel === undefined ? previousChannel : normalizeOrderChannel(source.channel, previousChannel);
     const locks = this.repositories.getOrderFinanceLocks(orderId);
     const financeLocked = locks.hasReceipt || locks.hasValidInvoice || locks.hasPendingProof;
     if (financeLocked && (previousCompanyId !== nextCompanyId || previousCustomerId !== nextCustomerId || previousSettlementType !== nextSettlementType)) {
       throw new Error('已有入账水单、待审水单或有效发票，不能修改收款/开票公司，也不能修改客户或结算方式；请先作废相关记录');
     }
     const previousItems = Array.isArray(previous?.items) ? previous.items as Array<Record<string, unknown>> : [];
-    const hasShipments = previousItems.some((item) => Number(item.shipped_quantity ?? 0) > 0)
-      || this.repositories.hasOrderShipments(orderId);
+    const hasShipments = !isQuick && (previousItems.some((item) => Number(item.shipped_quantity ?? 0) > 0)
+      || this.repositories.hasOrderShipments(orderId));
     const normalized = this.fillMissingItemPrices(
-      this.normalizeInput({ ...input, companyId: nextCompanyId, channel: nextChannel }),
+      this.normalizeInput({ ...source, companyId: nextCompanyId, channel: nextChannel }),
       previousItems,
     );
     const previousRecipientName = String(previous?.recipient_name ?? '').trim();
     const previousRecipientInfo = String(previous?.recipient_info ?? '').trim();
-    if (previous?.status === 'shipped'
+    if (!isQuick && previous?.status === 'shipped'
       && (String(normalized.recipientName ?? '').trim() !== previousRecipientName || String(normalized.recipientInfo ?? '').trim() !== previousRecipientInfo)) {
       throw new Error('已发货订单不能修改收件信息');
     }
@@ -336,7 +396,7 @@ export class OrderService {
     let updated;
     try {
       withCustomerProducts = await this.validateCustomerProductReferences(normalizedWithAttachments, false, new Set(previousPaths), { draft: isDraft });
-      this.validateInput(withCustomerProducts, { draft: isDraft });
+      this.validateInput(withCustomerProducts, { draft: isDraft, quick: isQuick });
       const resolvedSettlementType = withCustomerProducts.settlementType === 'personal' ? 'personal' : 'corporate';
       if (locks.hasValidInvoice && resolvedSettlementType !== previousSettlementType) {
         throw new Error('已有有效发票，不能修改结算方式；请先作废相关发票');
@@ -360,12 +420,13 @@ export class OrderService {
   async delete(orderId: number): Promise<boolean> {
     const order = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
     if (!order) return false;
+    const isQuick = Number(order.quick_order ?? 0) === 1;
     if (isArchivedOrderStatus(order.status)) throw new Error('已合并或已拆分的订单已归档，不能删除');
     if (order.finance_master_order_id != null) throw new Error('拆分子单不能删除；如需调整请以主单为准');
     if (this.repositories.hasFinanceChildren(orderId)) throw new Error('订单存在拆分/合并关联，不能删除；请先处理关联订单');
-    if (order.status === 'shipped') throw new Error('已发货订单不能删除；请先撤销发货');
+    if (order.status === 'shipped' && !isQuick) throw new Error('已发货订单不能删除；请先撤销发货');
     const items = Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [];
-    if (items.some((item) => Number(item.shipped_quantity ?? 0) > 0) || this.repositories.hasOrderShipments(orderId)) {
+    if (!isQuick && (items.some((item) => Number(item.shipped_quantity ?? 0) > 0) || this.repositories.hasOrderShipments(orderId))) {
       throw new Error('订单已有发货记录，不能删除；请先撤销发货记录');
     }
     const locks = this.repositories.getOrderFinanceLocks(orderId);
@@ -378,6 +439,21 @@ export class OrderService {
       await Promise.all(result.filePaths.map((path) => this.fileStore!.deleteFile(path).catch(() => undefined)));
     }
     return true;
+  }
+
+  /** 快速单固定为线上快递、对私免票，不参与公司/账期。 */
+  private applyQuickDefaults(input: CreateOrderInput): CreateOrderInput {
+    return {
+      ...input,
+      channel: 'online',
+      logisticsMethod: 'courier',
+      settlementType: 'personal',
+      personalInvoice: false,
+      companyId: null,
+      paymentPolicy: 'before_ship',
+      depositPercent: 0,
+      creditDays: 0,
+    };
   }
 
   /** 对公订单未指定公司时，若系统只有一家启用公司则自动归属，避免新订单落入“未分配公司”。 */
@@ -426,6 +502,7 @@ export class OrderService {
     return {
       orderNo: String(detail.order_no ?? ''),
       orderedAt: String(detail.ordered_at ?? ''),
+      quickCostJson: detail.quick_cost_json == null ? undefined : String(detail.quick_cost_json),
       customerId: detail.customer_id == null ? null : Number(detail.customer_id),
       customerName: String(detail.customer_name ?? ''),
       customerContactName: String(detail.customer_contact_name ?? ''),
@@ -481,6 +558,9 @@ export class OrderService {
       tracking_no?: unknown;
     }) | undefined;
     if (!order) return undefined;
+    if (Number((order as Record<string, unknown>).quick_order ?? 0) === 1) {
+      throw new Error('快速单已直接记为已发货，不支持状态流转或回退');
+    }
     if (isArchivedOrderStatus(order.status)) {
       throw new Error('已合并或已拆分的订单已归档，不能再推进状态');
     }
@@ -523,6 +603,67 @@ export class OrderService {
     const changed = this.repositories.transitionOrderStatus(orderId, from, to, nextTrackingNo, deductStickers);
     if (!changed) return undefined;
     return this.repositories.getOrderDetail(orderId);
+  }
+
+  /**
+   * 批量推进状态：整批放在同一个事务里，任何一单不合法都整体回滚，
+   * 不会出现「一部分已推进、一部分没动」的中间态。
+   * 每次调用只回一条失败汇总，逐单原因在 failures 里。
+   */
+  transitionBatch(
+    items: OrderStatusBatchItem[],
+    reason: TransitionReason = 'manual',
+    options: { deductStickers?: boolean } = {},
+  ): OrderStatusBatchResultItem[] {
+    return this.repositories.runInTransaction(() => {
+      const results: OrderStatusBatchResultItem[] = [];
+      const failures: OrderStatusBatchFailure[] = [];
+      for (const item of items) {
+        try {
+          results.push(this.applyBatchItem(item, reason, options));
+        } catch (error) {
+          failures.push({
+            id: item.id,
+            orderNo: this.batchOrderNo(item.id),
+            reason: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      // 抛错让外层事务回滚：已经改过的订单也会一起撤销。
+      if (failures.length) throw new OrderStatusBatchError(failures);
+      return results;
+    });
+  }
+
+  private applyBatchItem(
+    item: OrderStatusBatchItem,
+    reason: TransitionReason,
+    options: { deductStickers?: boolean },
+  ): OrderStatusBatchResultItem {
+    const row = this.repositories.getOrderDetail(item.id) as (Record<string, unknown> & { status?: unknown }) | undefined;
+    if (!row) throw new Error('订单不存在');
+    const orderNo = String(row.order_no ?? '');
+    if (isDraftStatus(row.status)) throw new Error('草稿订单需先发布才能推进状态');
+    const from = normalizeOrderStatus(row.status);
+    if (!item.steps.length) throw new Error('目标状态不能为空');
+    let current: OrderStatus = from;
+    const applied: OrderStatus[] = [];
+    for (const step of item.steps) {
+      // 幂等：已经在目标状态就跳过，重复提交同一批不算失败。
+      if (current === step) continue;
+      const error = getTransitionError(current, step, { reason });
+      if (error) throw new Error(error);
+      const updated = this.transition(item.id, step, reason, undefined, options);
+      if (!updated) throw new Error('订单状态已被其他操作修改，请刷新后重试');
+      applied.push(step);
+      current = step;
+    }
+    return { id: item.id, orderNo, from, to: current, applied, unchanged: applied.length === 0 };
+  }
+
+  private batchOrderNo(orderId: number): string {
+    const row = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
+    return String(row?.order_no ?? `#${orderId}`);
   }
 
   listPaymentProofs(orderId: number): PaymentProofRecord[] {
@@ -781,13 +922,16 @@ export class OrderService {
       throw error;
     }
 
-    const amountCents = calculateOrderAmountCents(
-      normalizedItems.map((item) => ({
-        quantity: item.quantity,
-        unitPriceCents: item.unitPriceCents ?? 0,
-      })),
-      input.shippingCents ?? 0,
-    );
+    // 快速单的应收就是收款金额，不再按销售单价重算；普通订单仍按行金额 + 运费计算。
+    const amountCents = input.quick && input.amountCents != null
+      ? Math.max(0, Math.trunc(input.amountCents))
+      : calculateOrderAmountCents(
+        normalizedItems.map((item) => ({
+          quantity: item.quantity,
+          unitPriceCents: item.unitPriceCents ?? 0,
+        })),
+        input.shippingCents ?? 0,
+      );
 
     return {
       ...input,
@@ -855,8 +999,9 @@ export class OrderService {
     return { ...input, orderedAt: normalizeOrderDate(input.orderedAt) };
   }
 
-  private validateInput(input: CreateOrderInput, options: { allowEmptyOrderNo?: boolean; draft?: boolean } = {}): void {
+  private validateInput(input: CreateOrderInput, options: { allowEmptyOrderNo?: boolean; draft?: boolean; quick?: boolean } = {}): void {
     if (!input || typeof input !== 'object') throw new Error('订单数据无效');
+    if (options.quick && !input.orderNo?.trim()) throw new Error('快速单必须填写订单编号');
     if (!options.allowEmptyOrderNo && !input.orderNo?.trim()) throw new Error('订单号不能为空');
     normalizeOrderDate(input.orderedAt);
     if (!Array.isArray(input.items) || input.items.length === 0) throw new Error('订单至少需要一行产品');
@@ -870,8 +1015,8 @@ export class OrderService {
     for (const value of [input.logisticsCostCents, input.labelCostCents, input.otherCostCents]) {
       if (value != null && (!Number.isSafeInteger(value) || value < 0)) throw new Error('订单级成本必须是非负整数分');
     }
-    // 草稿允许收件人为空，发布时才强制。
-    if (!options.draft && !input.recipientName?.trim()) throw new Error('收件人名称不能为空');
+    // 草稿和快速单允许收件人为空；普通正式订单发布/保存时强制。
+    if (!options.draft && !options.quick && !input.recipientName?.trim()) throw new Error('收件人名称不能为空');
     if (this.companyRepository && input.companyId != null && !this.companyRepository.get(input.companyId)) {
       throw new Error('收款/开票公司不存在');
     }
