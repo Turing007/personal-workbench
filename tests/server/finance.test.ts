@@ -693,7 +693,7 @@ describe('线上收款统一收款方', () => {
     migrateDatabase(database);
     const receipt = database.prepare('SELECT payee_name FROM finance_receipts WHERE order_id = ?').get(onlineId) as Record<string, unknown>;
     expect(String(receipt.payee_name)).toBe('南通威克拓克工具有限公司');
-    expect(String(database.prepare("SELECT value FROM settings WHERE key='schema_version'").get()?.value)).toBe('61');
+    expect(String(database.prepare("SELECT value FROM settings WHERE key='schema_version'").get()?.value)).toBe('63');
     await app.close();
     database.close();
   });

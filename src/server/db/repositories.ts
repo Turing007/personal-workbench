@@ -185,6 +185,10 @@ export interface CreateOrderInput {
   sourceSalesDocumentId?: number | null;
   /** 草稿订单：宽松校验，status 存为 draft，发布后回到正式流程。 */
   isDraft?: boolean;
+  /** 快速单：线上零散订单直接记为已发货，不生成箱唛和发货记录。 */
+  quick?: boolean;
+  /** 快速单成本明细 JSON（裸机/电池/充电器/配件/纸盒/快递袋/标贴/平台佣金/收款人）。 */
+  quickCostJson?: string;
   /** 付款方式快照：prepay 先款后货 / before_ship 发货前付清 / credit 账期。 */
   paymentPolicy?: string;
   /** 先款后货的定金比例（%）。 */
@@ -955,15 +959,15 @@ export class DatabaseRepositories {
   createOrder(input: CreateOrderInput) {
     const timestamp = now();
     const paymentPolicy = normalizePaymentPolicy(input.paymentPolicy);
-    // 先款后货订单在收到定金前只能是草稿，不能进入待备货。
-    const status = input.isDraft || paymentPolicy === 'prepay' ? 'draft' : 'pending_stock';
+    // 快速单创建即视为已发货；先款后货订单在收到定金前只能是草稿，不能进入待备货。
+    const status = input.quick ? 'shipped' : input.isDraft || paymentPolicy === 'prepay' ? 'draft' : 'pending_stock';
     const settlementType = input.settlementType === 'personal' ? 'personal' : 'corporate';
     return withTransaction(this.database, (database) => {
       // 订单号按「下单时间」而非保存时刻生成：补录历史订单时单号跟日期一致。
       const orderNo = input.orderNo.trim() || this.orderNumbers.next(input.orderedAt);
       const logisticsMethod = normalizeLogisticsMethod(input.logisticsMethod);
-      // 快递/平台物流月结，不记单票物流费（毛利也不再要求录这一项）。
-      const logisticsCostCents = needsLogisticsFee(logisticsMethod) ? input.logisticsCostCents ?? null : 0;
+      // 快递/平台物流月结，不记单票物流费（毛利也不再要求录这一项）；快速单允许直接记本单快递成本。
+      const logisticsCostCents = input.quick || needsLogisticsFee(logisticsMethod) ? input.logisticsCostCents ?? null : 0;
       const amountCents = input.amountCents ?? Math.round((input.amount ?? 0) * 100);
       const orderId = lastInsertId(
         database
@@ -972,9 +976,9 @@ export class DatabaseRepositories {
           (customer_id, customer_name, customer_contact_name, customer_contact_phone, customer_shipping_info,
            order_no, ordered_at, recipient_name, recipient_info, amount, amount_cents, shipping_cents,
            logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed,
-           tracking_no, payment_note, order_detail, remark, status, channel, logistics_method, source_sales_document_id, settlement_type,
+           tracking_no, payment_note, order_detail, remark, status, channel, quick_order, quick_cost_json, logistics_method, source_sales_document_id, settlement_type,
            personal_invoice, company_id, payment_policy, deposit_percent, credit_days, created_at, updated_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
           .run(
             input.customerId ?? null,
@@ -1000,6 +1004,8 @@ export class DatabaseRepositories {
             input.remark ?? '',
             status,
             input.channel ?? 'offline',
+            input.quick ? 1 : 0,
+            input.quick ? input.quickCostJson ?? '[]' : '[]',
             logisticsMethod,
             input.sourceSalesDocumentId ?? null,
             settlementType,
@@ -1132,7 +1138,8 @@ export class DatabaseRepositories {
         });
       });
 
-      this.createAutomaticLabels(database, orderId, input.items, itemIds, timestamp);
+      // 快速单没有箱唛/发货流程，不生成箱唛。
+      if (!input.quick) this.createAutomaticLabels(database, orderId, input.items, itemIds, timestamp);
       return this.getOrderDetail(orderId);
     });
   }
@@ -1144,9 +1151,13 @@ export class DatabaseRepositories {
         customer_shipping_info, recipient_name, recipient_info, shipping_cents, tracking_no, payment_note, order_detail, remark,
         channel, logistics_method, settlement_type, company_id, payment_policy, deposit_percent, credit_days,
         logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed,
-        finance_master_order_id
+        quick_order, quick_cost_json, finance_master_order_id
         FROM orders WHERE id = ?`).get(orderId) as Record<string, unknown> | undefined;
       if (!existing) return undefined;
+      const isQuick = Number(existing.quick_order ?? 0) === 1;
+      const quickCostJson = isQuick
+        ? (input.quickCostJson === undefined ? String(existing.quick_cost_json ?? '[]') : input.quickCostJson)
+        : String(existing.quick_cost_json ?? '[]');
       // 更新接口允许旧客户端只提交部分字段：字段缺失时沿用原值，不能用默认值把已有数据清空。
       const settlementType = input.settlementType === undefined
         ? (existing.settlement_type === 'personal' ? 'personal' : 'corporate')
@@ -1161,8 +1172,8 @@ export class DatabaseRepositories {
         if (value !== undefined) return value;
         return previous == null ? null : Number(previous);
       };
-      // 只有线下物流记单票物流费；快递/平台物流（月结）和自提一律归零。
-      const logisticsCostCents = needsLogisticsFee(logisticsMethod)
+      // 只有线下物流记单票物流费；快递/平台物流（月结）和自提一律归零；快速单允许直接记本单快递成本。
+      const logisticsCostCents = isQuick || needsLogisticsFee(logisticsMethod)
         ? preserveNullableCost(input.logisticsCostCents, existing.logistics_cost_cents)
         : 0;
       const labelCostCents = preserveNullableCost(input.labelCostCents, existing.label_cost_cents);
@@ -1178,7 +1189,7 @@ export class DatabaseRepositories {
             customer_shipping_info = ?, order_no = ?, ordered_at = ?,
             recipient_name = ?, recipient_info = ?, amount = ?, amount_cents = ?, shipping_cents = ?,
             logistics_cost_cents = ?, label_cost_cents = ?, other_cost_cents = ?, other_cost_note = ?, cost_confirmed = ?,
-            tracking_no = ?, payment_note = ?, order_detail = ?, remark = ?, channel = ?, logistics_method = ?, settlement_type = ?, personal_invoice = ?, company_id = ?,
+            tracking_no = ?, payment_note = ?, order_detail = ?, remark = ?, channel = ?, logistics_method = ?, quick_cost_json = ?, settlement_type = ?, personal_invoice = ?, company_id = ?,
             payment_policy = ?, deposit_percent = ?, credit_days = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
@@ -1205,6 +1216,7 @@ export class DatabaseRepositories {
           input.remark === undefined ? String(existing.remark ?? '') : input.remark,
           input.channel ?? String(existing.channel ?? 'offline'),
           logisticsMethod,
+          quickCostJson,
           settlementType,
           input.personalInvoice === undefined ? Number(existing.personal_invoice ?? 0) : input.personalInvoice ? 1 : 0,
           input.companyId === undefined ? (existing.company_id == null ? null : Number(existing.company_id)) : input.companyId,
@@ -1406,7 +1418,7 @@ export class DatabaseRepositories {
           const nextItemId = index >= 0 ? itemIds[index] : undefined;
           if (nextItemId != null) updateLabelItemSource.run(nextItemId, Number(link.id));
         });
-      } else {
+      } else if (!isQuick) {
         this.createAutomaticLabels(database, orderId, input.items, itemIds, timestamp);
       }
       // 物流方式变了：已发货订单的物流费要按新口径重算（月结直接归零）。

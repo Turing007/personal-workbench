@@ -173,6 +173,10 @@ export interface ApiOrderRow {
   updated_at?: string;
   /** 含 draft（草稿）在内的全部订单状态。 */
   status: AnyOrderStatus;
+  /** 快速单标记：1 表示线上零散订单直接记已发货。 */
+  quick_order?: number;
+  /** 快速单成本明细 JSON。 */
+  quick_cost_json?: string;
   /** 收款/开票公司；历史订单可能为空 */
   company_id?: number | null;
   company_name?: string;
@@ -553,14 +557,18 @@ export function draftToInput(draft: OrderDraft) {
     quantity: Math.max(1, Math.trunc(item.quantity)),
     unitPriceCents: Math.max(0, Math.trunc(item.unitPriceCents ?? 0)),
   }));
-  const shippingCents = Math.max(0, Math.trunc(draft.shippingCents ?? 0));
-  const amountCents = calculateOrderAmountCents(itemInputs, shippingCents);
+  const shippingCents = draft.quickOrder ? 0 : Math.max(0, Math.trunc(draft.shippingCents ?? 0));
+  // 快速单的应收就是收款金额，不再按销售单价重算；普通订单仍按行金额 + 运费。
+  const amountCents = draft.quickOrder
+    ? Math.max(0, Math.round((Number(draft.amount) || 0) * 100))
+    : calculateOrderAmountCents(itemInputs, shippingCents);
   return {
     // 放最前面：审计正文超长会截断，复制来源必须留在预览里。
     ...(!draft.id && draft.copiedFromOrderId ? { copiedFromOrderId: draft.copiedFromOrderId } : {}),
     orderNo: draft.orderNo.trim(),
     orderedAt: draft.orderedAt.slice(0, 10),
     isDraft: isDraft || undefined,
+    ...(draft.quickOrder ? { quick: true, quickCostJson: JSON.stringify(draft.quickCost ?? { version: 1, lines: [], platformFeeCents: null, payeeName: '' }) } : {}),
     customerId: draft.customerId ?? null,
     customerName: draft.customerName ?? '',
     customerContactName: draft.customerContactName ?? '',
@@ -591,7 +599,7 @@ export function draftToInput(draft: OrderDraft) {
     items: draft.items.map((item) => ({ customerProductId: item.customerProductId ?? null, productId: item.productId ? Number(item.productId) : null, name: item.name.trim(), sku: item.sku.trim(), specification: item.specification.trim(), packCount: Math.max(1, Math.trunc(item.packSize)), quantity: Math.max(1, Math.trunc(item.quantity)), unitPriceCents: Math.max(0, Math.trunc(item.unitPriceCents ?? 0)), freightPerBoxCents: Math.max(0, Math.trunc(item.freightPerBoxCents ?? 0)), machineCostCents: item.machineCostCents ?? null, batteryCostCents: item.batteryCostCents ?? null, batteryCount: Math.max(0, Math.trunc(item.batteryCount ?? 1)), chargerCostCents: item.chargerCostCents ?? null, packagingCostCents: item.packagingCostCents ?? null, accessoryCostCents: item.accessoryCostCents ?? null, otherCostCents: item.otherCostCents ?? null, costConfirmed: Boolean(item.costConfirmed), packaging: item.packaging?.length ? item.packaging.map((pack) => ({ name: pack.name, innerSize: pack.innerSize, innerWeight: Number(pack.innerWeight) || 0, outerSize: pack.outerSize, outerWeight: Number(pack.outerWeight) || 0, packCount: Math.max(1, Math.trunc(pack.packSize)) })) : [{ name: '', packCount: Math.max(1, Math.trunc(item.packSize)) }], remark: item.remark, labelRequirement: (item.labelRequirement ?? '').trim(), isAccessory: Boolean(item.isAccessory) }))
     , orderAttachments: draft.items.flatMap((item) => (item.customerProductAttachments ?? []).map((attachment) => ({ category: attachment.category, sourceCustomerProductId: item.customerProductId ?? null, relativePath: attachment.relativePath, originalName: attachment.originalName, mimeType: attachment.mimeType, size: attachment.size }))),
     ...(!draft.id && (draft.channel ?? 'offline') === 'online' && draft.initialReceivedCents && draft.initialReceivedCents > 0
-      ? { receipts: [{ receivedAt: draft.orderedAt.slice(0, 10), amountCents: draft.initialReceivedCents, paymentMethod: '线上收款', note: '' }] }
+      ? { receipts: [{ receivedAt: draft.orderedAt.slice(0, 10), amountCents: draft.initialReceivedCents, paymentMethod: '线上收款', payeeName: draft.quickCost?.payeeName ?? '', note: '' }] }
       : {}),
   };
 }
@@ -749,6 +757,26 @@ export function generateOrderContractPdf(orderId: number | string) {
 
 export function advanceOrderStatus(id: number | string, to: OrderStatus, reason: 'manual' | 'rollback' = 'manual', options?: { deductStickers?: boolean }) { return request(`/api/orders/${id}/status`, { method: 'POST', body: JSON.stringify({ to, reason, ...(options?.deductStickers === false ? { deductStickers: false } : {}) }) }); }
 export function rollbackOrderStatus(id: number | string, to: OrderStatus) { return advanceOrderStatus(id, to, 'rollback'); }
+
+export interface OrderStatusBatchResult {
+  items: Array<{ id: number; orderNo: string; from: OrderStatus; to: OrderStatus; applied: OrderStatus[]; unchanged: boolean }>;
+  updated: number;
+  unchanged: number;
+}
+
+/**
+ * 批量推进状态：服务端把整批放进一个事务，任何一单不合法都会整体回滚，
+ * 失败时抛出带逐单原因的 409。to 可以给状态数组，表示依次推进多步。
+ */
+export function advanceOrderStatusBatch(
+  items: Array<{ id: number | string; to: OrderStatus | OrderStatus[] }>,
+  options?: { deductStickers?: boolean },
+) {
+  return request<OrderStatusBatchResult>('/api/orders/status/batch', {
+    method: 'POST',
+    body: JSON.stringify({ items, ...(options?.deductStickers === false ? { deductStickers: false } : {}) }),
+  });
+}
 
 // 服务端单次最多返回 200 条，产品库列表要全量（页面自己做显示分页），按页循环取回直到 total。
 const PRODUCTS_FETCH_SIZE = 200;

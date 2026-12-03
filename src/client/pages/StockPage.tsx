@@ -1,7 +1,7 @@
 import { CalendarDays, Copy, History, Link2, PackageOpen, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  advanceOrderStatus,
+  advanceOrderStatusBatch,
   confirmSupplierStock,
   getStockPreparation,
   linkCustomerProductToSystem,
@@ -106,16 +106,15 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     if (!orderIds.length) return;
     setMarking(true);
     setConfirmMarkOpen(false);
-    let failureCount = 0;
-    for (const orderId of orderIds) {
-      try {
-        await advanceOrderStatus(orderId, 'stock_reported');
-      } catch {
-        failureCount += 1;
-      }
+    // 只调一次批量接口：服务端整批一个事务，不会出现一部分单子已备货、一部分没动。
+    try {
+      await advanceOrderStatusBatch(orderIds.map((orderId) => ({ id: orderId, to: 'stock_reported' })));
+      onNotify?.(`已把 ${orderIds.length} 张订单标记为已备货`, 'success');
+    } catch (error) {
+      onNotify?.((error as { message?: string }).message ?? '标记已备货失败，请重试', 'error');
+    } finally {
+      setMarking(false);
     }
-    setMarking(false);
-    onNotify?.(failureCount ? `已备货标记完成，${failureCount} 张订单推进失败，请重试` : `已把 ${orderIds.length} 张订单标记为已备货`, failureCount ? 'error' : 'success');
     await load();
   };
 

@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 61;
+const CURRENT_SCHEMA_VERSION = 63;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -170,6 +170,8 @@ CREATE TABLE IF NOT EXISTS orders (
   remark TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'pending_stock',
   channel TEXT NOT NULL DEFAULT 'offline' CHECK (channel IN ('online', 'offline')),
+  quick_order INTEGER NOT NULL DEFAULT 0 CHECK (quick_order IN (0, 1)),
+  quick_cost_json TEXT NOT NULL DEFAULT '[]',
   label_printed_at TEXT,
   source_sales_document_id INTEGER REFERENCES sales_documents(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL,
@@ -1979,12 +1981,31 @@ function migrateVersionSixty(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '60', now);
 }
 
-/** 线上订单收款统一归到固定收款方（南通威克拓克工具有限公司）。 */
+/** 快速单成本明细：完整保存裸机/电池/充电器/配件/纸盒/快递袋/标贴等费用项。 */
+function migrateVersionSixtyTwo(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'quick_cost_json', "TEXT NOT NULL DEFAULT '[]'");
+  upsertSetting(database, 'schema_version', '62', now);
+}
+
+/** 快速单：线上零散订单直接记为已发货，不走箱唛/发货流程。 */
 function migrateVersionSixtyOne(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'quick_order', 'INTEGER NOT NULL DEFAULT 0 CHECK (quick_order IN (0, 1))');
+  // 旧迁移会把所有已发货订单的已发数量补满；快速单没有发货记录，每次启动都复位为 0，
+  // 否则重启后会被当成有发货记录，编辑/删除被误拦。
+  database.exec(`
+    UPDATE order_items
+    SET shipped_quantity = 0
+    WHERE order_id IN (SELECT id FROM orders WHERE quick_order = 1)
+  `);
+  upsertSetting(database, 'schema_version', '61', now);
+}
+
+/** 线上订单收款统一归到固定收款方（南通威克拓克工具有限公司）。 */
+function migrateVersionSixtyThree(database: DatabaseSync, now: string): void {
   database.prepare(
     "UPDATE finance_receipts SET payee_name = ? WHERE order_id IN (SELECT id FROM orders WHERE channel = 'online')",
   ).run(ONLINE_RECEIPT_PAYEE);
-  upsertSetting(database, 'schema_version', '61', now);
+  upsertSetting(database, 'schema_version', '63', now);
 }
 
 /**
@@ -2219,6 +2240,8 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftyNine(transactionDatabase, now);
     migrateVersionSixty(transactionDatabase, now);
     migrateVersionSixtyOne(transactionDatabase, now);
+    migrateVersionSixtyTwo(transactionDatabase, now);
+    migrateVersionSixtyThree(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

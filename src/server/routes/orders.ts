@@ -17,7 +17,7 @@ import {
   sendFailure,
   sendSuccess,
 } from './api-response.js';
-import { normalizeOrderDate, normalizeOrderStatus, OrderCustomerError, OrderService } from '../services/order-service.js';
+import { normalizeOrderDate, normalizeOrderStatus, OrderCustomerError, OrderService, OrderStatusBatchError, type OrderStatusBatchItem } from '../services/order-service.js';
 import {
   OrderSplitMergeService,
   type SplitOrderGroupInput,
@@ -229,23 +229,26 @@ function queryPositiveInteger(value: string | undefined, field: string, label: s
   return parsed;
 }
 
-function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean } = {}): CreateOrderInput {
+function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean; allowEmptyRecipient?: boolean } = {}): CreateOrderInput {
   const body = asRecord(value);
   if (!Array.isArray(body.items)) throw new ApiError(400, 'VALIDATION_ERROR', '订单至少需要一行产品', 'items');
-  // 草稿允许收件人暂缺，由服务层在发布时强制校验。
+  // 草稿允许收件人暂缺，由服务层在发布时强制校验；快速单允许客户/收件信息全部留空。
   const isDraft = body.isDraft === true || body.isDraft === 'true';
+  const isQuick = body.quick === true || body.quick === 'true' || body.quick_order === true || body.quick_order === 'true';
   return {
     orderNo: options.allowEmptyOrderNo
       ? optionalText(body.orderNo, 'orderNo', '订单号')
       : requiredText(body.orderNo, 'orderNo', '订单号'),
     orderedAt: requiredText(body.orderedAt, 'orderedAt', '下单时间'),
     isDraft: isDraft || undefined,
+    quick: isQuick || undefined,
+    quickCostJson: optionalText(body.quickCostJson ?? body.quick_cost_json, 'quickCostJson', '快速单成本明细') || undefined,
     customerId: optionalId(body.customerId, 'customerId'),
     customerName: optionalText(body.customerName, 'customerName', '客户名称'),
     customerContactName: optionalText(body.customerContactName, 'customerContactName', '客户联系人'),
     customerContactPhone: optionalText(body.customerContactPhone, 'customerContactPhone', '客户联系电话'),
     customerShippingInfo: optionalText(body.customerShippingInfo, 'customerShippingInfo', '客户常用收件信息'),
-    recipientName: isDraft
+    recipientName: isDraft || isQuick || options.allowEmptyRecipient
       ? optionalText(body.recipientName, 'recipientName', '收件人名称')
       : requiredText(body.recipientName, 'recipientName', '收件人名称'),
     recipientInfo: optionalText(body.recipientInfo, 'recipientInfo', '收件信息'),
@@ -309,8 +312,81 @@ function parseOrderDateQuery(value: string | undefined, field: string): string |
   return normalizeOrderDate(trimmed);
 }
 
+/** 一次批量推进最多多少单：给个上限，避免一个请求里塞几千单把事务拖住。 */
+const MAX_BATCH_STATUS_ORDERS = 200;
+const MAX_BATCH_STATUS_STEPS = 8;
+
+function parseBatchOrderId(value: unknown, field: string): number {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return value;
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) return parseId(value.trim(), field);
+  throw new ApiError(400, 'INVALID_ID', '订单 ID 无效', field);
+}
+
+/** to 可以是单个状态，也可以是状态数组（批量打包要依次经过待打包再进待发货）。 */
+function parseBatchStatusSteps(value: unknown, field: string): OrderStatusBatchItem['steps'] {
+  const raw = Array.isArray(value) ? value : [value];
+  if (!raw.length) throw new ApiError(400, 'VALIDATION_ERROR', '目标状态不能为空', field);
+  if (raw.length > MAX_BATCH_STATUS_STEPS) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `一次最多推进 ${MAX_BATCH_STATUS_STEPS} 个状态`, field);
+  }
+  return raw.map((item) => {
+    if (typeof item !== 'string' || !item.trim()) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '目标状态必须是文本', field);
+    }
+    try {
+      return normalizeOrderStatus(item);
+    } catch (error) {
+      throw new ApiError(400, 'VALIDATION_ERROR', error instanceof Error ? error.message : '订单状态无效', field);
+    }
+  });
+}
+
+/**
+ * 批量推进的请求体，两种写法都接受：
+ * - { items: [{ id, to: 状态 | 状态[] }] }：逐单目标可以不同；
+ * - { ids: [1, 2], to: 状态 }：所有单子同一个目标。
+ */
+function parseBatchStatusItems(body: Record<string, unknown>): OrderStatusBatchItem[] {
+  const rawItems = body.items;
+  const items: OrderStatusBatchItem[] = [];
+  if (rawItems !== undefined) {
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'items 必须是非空数组', 'items');
+    }
+    rawItems.forEach((raw, index) => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', `items[${index}] 必须是对象`, `items[${index}]`);
+      }
+      const record = raw as Record<string, unknown>;
+      items.push({
+        id: parseBatchOrderId(record.id, `items[${index}].id`),
+        steps: parseBatchStatusSteps(record.to ?? record.steps, `items[${index}].to`),
+      });
+    });
+  } else {
+    if (!Array.isArray(body.ids) || body.ids.length === 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '请提供 items，或 ids 加 to', 'items');
+    }
+    const steps = parseBatchStatusSteps(body.to, 'to');
+    body.ids.forEach((raw, index) => {
+      items.push({ id: parseBatchOrderId(raw, `ids[${index}]`), steps });
+    });
+  }
+  if (items.length > MAX_BATCH_STATUS_ORDERS) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `一次最多批量处理 ${MAX_BATCH_STATUS_ORDERS} 单`, 'items');
+  }
+  const seen = new Set<number>();
+  for (const item of items) {
+    if (seen.has(item.id)) throw new ApiError(400, 'VALIDATION_ERROR', `订单 ${item.id} 在批量请求中重复出现`, 'items');
+    seen.add(item.id);
+  }
+  return items;
+}
+
 function serviceError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
+  // 批量推进：整批已回滚，message 里带着逐单原因，用 409 让前端区分「冲突」和「请求格式错」。
+  if (error instanceof OrderStatusBatchError) return new ApiError(409, 'ORDER_STATUS_BATCH_CONFLICT', error.message);
   if (error instanceof PdfRendererError) return new ApiError(500, error.code, error.message);
   if (error instanceof FileStoreError) {
     if (error.code === 'UNSUPPORTED_CONTRACT_TYPE') return new ApiError(415, error.code, error.message, 'file');
@@ -590,7 +666,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
 
   app.put('/api/orders/:id', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
     safeRoute(async () => {
-      const order = await service.update(parseId(request.params.id), parseOrderInput(request.body));
+      const order = await service.update(parseId(request.params.id), parseOrderInput(request.body, { allowEmptyRecipient: true }));
       if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
       return sendSuccess(reply, order);
     }, reply),
@@ -628,6 +704,27 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
       );
       if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
       return sendSuccess(reply, order);
+    }, reply),
+  );
+
+  // 批量推进状态：整批一个事务，任何一单不合法都整体回滚（前端一键备货/打包/进入发货中）。
+  // 单订单接口 POST /api/orders/:id/status 保持原样，其它调用方不受影响。
+  app.post('/api/orders/status/batch', async (request: FastifyRequest, reply) =>
+    safeRoute(() => {
+      const body = asRecord(request.body);
+      const reason = body.reason === undefined ? 'manual' : body.reason;
+      if (reason !== 'manual' && reason !== 'rollback') {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'reason 必须是 manual 或 rollback', 'reason');
+      }
+      const items = parseBatchStatusItems(body);
+      const results = service.transitionBatch(items, reason, {
+        deductStickers: body.deductStickers === false ? false : undefined,
+      });
+      return sendSuccess(reply, {
+        items: results,
+        updated: results.filter((item) => !item.unchanged).length,
+        unchanged: results.filter((item) => item.unchanged).length,
+      });
     }, reply),
   );
 

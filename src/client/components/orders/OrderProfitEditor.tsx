@@ -136,9 +136,11 @@ export function OrderCostEditor({
     costConfirmed: order.costConfirmed,
   });
   // 已发货后物流费由「财务-物流费用」按包裹分摊写回；快递/平台物流月结、自提都不录单票费用，也只读。
+  // 快速单例外：没有发货记录、也不走物流费用页签，允许直接录本单快递成本。
   const pickupLogistics = isSelfPickup(order.logisticsMethod);
   const nonOfflineLogistics = order.logisticsMethod !== 'offline';
-  const logisticsLocked = nonOfflineLogistics || order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
+  const quickOrder = Boolean(order.quickOrder);
+  const logisticsLocked = !quickOrder && (nonOfflineLogistics || order.items.some((item) => (item.shippedQuantity ?? 0) > 0));
   return <section className="order-cost-editor">
     <div className="order-cost-editor-head">
       <div><strong><Calculator size={14} />订单费用</strong><span>实际支出，不是向客户收取的运费</span></div>
@@ -148,7 +150,7 @@ export function OrderCostEditor({
     </div>
     <div className="order-level-cost-grid">
       <label>
-        <span>实际物流费（元）{logisticsLocked && <small className="order-cost-lock-hint">{pickupLogistics ? '自提免录' : nonOfflineLogistics ? '月结免录' : '按发货分摊'}</small>}</span>
+        <span>实际物流费（元）{quickOrder ? <small className="order-cost-lock-hint">快速单可直接录</small> : logisticsLocked && <small className="order-cost-lock-hint">{pickupLogistics ? '自提免录' : nonOfflineLogistics ? '月结免录' : '按发货分摊'}</small>}</span>
         {logisticsLocked
           ? <input aria-label="实际物流费" value={nonOfflineLogistics ? '0.00' : order.logisticsCostCents == null ? '0.00' : costInputValue(order.logisticsCostCents)} readOnly disabled title={pickupLogistics ? '自提订单不录物流费' : nonOfflineLogistics ? '快递/平台物流月结，不录单票物流费' : '已发货订单的物流费在「财务-物流费用」页签按包裹录入并分摊，这里只读'} />
           : <CostInput label="实际物流费" value={order.logisticsCostCents} onChange={(cents) => onChange({ logisticsCostCents: cents })} />}
