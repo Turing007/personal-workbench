@@ -13,6 +13,7 @@ import type {
   PaymentProofStatus,
   PayeeBreakdownRow,
 } from '../../shared/finance.js';
+import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 import type { OrderProfitSummary } from '../../shared/order-profit.js';
 
 function now(): string { return new Date().toISOString(); }
@@ -203,7 +204,7 @@ export class FinanceService {
         receivedAt,
         amountCents,
         paymentMethod: '线上收款',
-        payeeName: '',
+        payeeName: ONLINE_RECEIPT_PAYEE,
         note: '',
         createdAt: now(),
         updatedAt: now(),
@@ -298,8 +299,10 @@ export class FinanceService {
         if (String(current.status) === 'void') throw new FinanceServiceError('PROOF_ALREADY_VOID', '已作废水单不能审核');
         const existing = this.repository.findReceiptByProof(database, proofId);
         if (!existing) {
+          // 线上订单收款统一归到固定收款方；线下仍用审核时填的收款人。
+          const orderChannel = String((database.prepare('SELECT channel FROM orders WHERE id = ?').get(Number(current.order_id)) as { channel?: unknown } | undefined)?.channel ?? '');
           this.repository.insertReceipt(database, {
-            orderId: Number(current.order_id), paymentProofId: proofId, receivedAt: String(current.payment_date), amountCents: Number(current.amount_cents), paymentMethod: String(current.payment_method ?? ''), payeeName: normalizeText(payeeName), note: String(current.note ?? ''), createdAt: now(), updatedAt: now(),
+            orderId: Number(current.order_id), paymentProofId: proofId, receivedAt: String(current.payment_date), amountCents: Number(current.amount_cents), paymentMethod: String(current.payment_method ?? ''), payeeName: orderChannel === 'online' ? ONLINE_RECEIPT_PAYEE : normalizeText(payeeName), note: String(current.note ?? ''), createdAt: now(), updatedAt: now(),
           });
         }
         this.repository.setProofReview(database, proofId, 'approved', '', now());

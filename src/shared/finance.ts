@@ -148,6 +148,9 @@ export interface FinanceInvoice {
   files: FinanceInvoiceFile[];
 }
 
+/** 线上订单收款统一记到这家公司名下（按收款人统计时显示这个名字）。 */
+export const ONLINE_RECEIPT_PAYEE = '南通威克拓克工具有限公司';
+
 export interface FinanceListFilters {
   query?: string;
   orderNo?: string;
@@ -195,6 +198,10 @@ export interface FinanceListRow {
   /** 订单所属收款/开票公司；历史订单可能为空 */
   companyId: number | null;
   companyName: string;
+  /** 收款方：线上固定公司；对公取公司；对私取最近一张入账水单的收款人。 */
+  /** 订单渠道：online/offline，收款方展示用。 */
+  channel: string;
+  payeeName: string;
   updatedAt: string;
   /** 订单成本完整时给出成本与毛利；否则为 null，UI 显示成本待补。 */
   costCents: number | null;

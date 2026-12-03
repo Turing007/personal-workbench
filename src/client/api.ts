@@ -1629,7 +1629,13 @@ export async function uploadFinanceProof(orderId: number | string, file: File, i
 
 export function updateFinanceProof(id: number, input: Record<string, unknown>) { return request<PaymentProofRecord & { url: string }>(`/api/finance/proofs/${id}`, { method: 'PUT', body: JSON.stringify(input) }); }
 export function approveFinanceProof(id: number, payeeName = '') { return request<ApiFinanceDetail>(`/api/finance/proofs/${id}/approve`, { method: 'POST', body: JSON.stringify({ payeeName }) }); }
-export function listReceivedByPayee(month?: string) { return request<{ items: PayeeBreakdownRow[] }>(`/api/finance/receipts/by-payee${month ? `?month=${encodeURIComponent(month)}` : ''}`); }
+export function listReceivedByPayee(month?: string, channel?: OrderChannel) {
+  const query = new URLSearchParams();
+  if (month) query.set('month', month);
+  if (channel) query.set('channel', channel);
+  const suffix = query.toString();
+  return request<{ items: PayeeBreakdownRow[] }>(`/api/finance/receipts/by-payee${suffix ? `?${suffix}` : ''}`);
+}
 export function rejectFinanceProof(id: number, note: string) { return request<ApiFinanceDetail>(`/api/finance/proofs/${id}/reject`, { method: 'POST', body: JSON.stringify({ note }) }); }
 export function voidFinanceProof(id: number, note: string) { return request<ApiFinanceDetail>(`/api/finance/proofs/${id}/void`, { method: 'POST', body: JSON.stringify({ note }) }); }
 export function deleteFinanceProof(id: number) { return request<PaymentProofRecord>(`/api/finance/proofs/${id}`, { method: 'DELETE' }); }

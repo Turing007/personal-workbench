@@ -6,7 +6,7 @@ import { normalizeAccessoryPrices } from '../../shared/accessory-prices.js';
 import type { PackagingSourceRow } from '../../shared/packaging-presets.js';
 import { OrderNumberService } from '../services/order-number-service.js';
 import { autoPack, type PackedBox } from '../../shared/packing.js';
-import { calculateOutstandingCents, deriveFinancePaymentStatus, isOrderPaymentCleared } from '../../shared/finance.js';
+import { calculateOutstandingCents, deriveFinancePaymentStatus, isOrderPaymentCleared, ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 import { normalizePaymentPolicy } from '../../shared/payment-policy.js';
 import { DEFAULT_PRODUCT_IMAGE_CATEGORY } from '../../shared/product-image-categories.js';
 import { normalizeProductStatus, type ProductStatus } from '../../shared/product-status.js';
@@ -1018,7 +1018,8 @@ export class DatabaseRepositories {
           receivedAt: String(receipt.receivedAt ?? '').trim() || timestamp.slice(0, 10),
           amountCents: Math.max(0, Math.trunc(Number(receipt.amountCents) || 0)),
           paymentMethod: String(receipt.paymentMethod ?? '').trim(),
-          payeeName: String(receipt.payeeName ?? '').trim(),
+          // 线上订单收款统一归到固定收款方。
+          payeeName: (input.channel ?? 'offline') === 'online' ? ONLINE_RECEIPT_PAYEE : String(receipt.payeeName ?? '').trim(),
           note: String(receipt.note ?? '').trim(),
           createdAt: receipt.createdAt ? String(receipt.createdAt) : timestamp,
         }))

@@ -4,9 +4,10 @@ import { migratePackagingColumns } from './packaging.js';
 import { sortByImageLeadNumber } from '../../shared/product-image-order.js';
 import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesText } from '../../shared/accessory-prices.js';
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
+import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 60;
+const CURRENT_SCHEMA_VERSION = 61;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -1978,6 +1979,14 @@ function migrateVersionSixty(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '60', now);
 }
 
+/** 线上订单收款统一归到固定收款方（南通威克拓克工具有限公司）。 */
+function migrateVersionSixtyOne(database: DatabaseSync, now: string): void {
+  database.prepare(
+    "UPDATE finance_receipts SET payee_name = ? WHERE order_id IN (SELECT id FROM orders WHERE channel = 'online')",
+  ).run(ONLINE_RECEIPT_PAYEE);
+  upsertSetting(database, 'schema_version', '61', now);
+}
+
 /**
  * 旧库的 order_items / customer_products 上 battery_count 带 CHECK (>= 1)；
  * SQLite 改约束必须重建表，而重建要在事务外关掉外键，避免子表链接被清空。
@@ -2209,6 +2218,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionFiftyEight(transactionDatabase, now);
     migrateVersionFiftyNine(transactionDatabase, now);
     migrateVersionSixty(transactionDatabase, now);
+    migrateVersionSixtyOne(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

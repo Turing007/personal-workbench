@@ -46,7 +46,7 @@ function insertOrder(database: DatabaseSync, amountCents = 10000, companyId: num
 type TestApp = Awaited<ReturnType<typeof setup>>['app'];
 
 /** 上传并审核一张水单，返回水单 id；用于让订单产生真实收款记录。 */
-async function uploadAndApprove(app: TestApp, orderId: number, amountCents: number, transactionNo: string, paymentDate = '2026-08-20'): Promise<number> {
+async function uploadAndApprove(app: TestApp, orderId: number, amountCents: number, transactionNo: string, paymentDate = '2026-08-20', payeeName = ''): Promise<number> {
   const form = new FormData();
   form.append('file', new Blob([Buffer.from('proof')], { type: 'image/png' }), 'proof.png');
   form.append('paymentDate', paymentDate);
@@ -56,7 +56,7 @@ async function uploadAndApprove(app: TestApp, orderId: number, amountCents: numb
   const uploaded = await authInject(app, { method: 'POST', url: `/api/finance/orders/${orderId}/proofs`, payload: form as unknown as BodyInit, headers: Object.fromEntries(form.entries()) });
   expect(uploaded.statusCode).toBe(201);
   const proofId = Number(uploaded.json().data.id);
-  const approved = await authInject(app, { method: 'POST', url: `/api/finance/proofs/${proofId}/approve`, payload: {} });
+  const approved = await authInject(app, { method: 'POST', url: `/api/finance/proofs/${proofId}/approve`, payload: payeeName ? { payeeName } : {} });
   expect(approved.statusCode).toBe(200);
   return proofId;
 }
@@ -634,6 +634,83 @@ describe('财务列表按日期筛选', () => {
     expect(invoice.statusCode).toBe(400);
     expect(invoice.body).toContain('对私开普票仅做标记，不生成发票记录');
     expect(database.prepare('SELECT COUNT(*) AS count FROM finance_invoices WHERE order_id = ?').get(orderId)?.count).toBe(0);
+    await app.close();
+    database.close();
+  });
+});
+
+describe('财务列表收款方', () => {
+  it('对私取水单收款人，对公取公司', async () => {
+    const { database, app, companyId } = await setup();
+    const personalId = insertOrder(database, 10000);
+    database.prepare("UPDATE orders SET settlement_type = 'personal' WHERE id = ?").run(personalId);
+    await uploadAndApprove(app, personalId, 10000, 'TX-PAYEE-1', '2026-08-20', '张三');
+
+    const corporateId = insertOrder(database, 10000, companyId);
+    await uploadAndApprove(app, corporateId, 10000, 'TX-PAYEE-2', '2026-08-20', '李四');
+
+    const list = await authInject(app, { method: 'GET', url: '/api/finance/orders' });
+    const rows = list.json().data.rows as Array<Record<string, unknown>>;
+    const personal = rows.find((row) => row.orderId === personalId);
+    const corporate = rows.find((row) => row.orderId === corporateId);
+    expect(personal?.payeeName).toBe('张三');
+    expect(corporate?.companyName).toBe('测试公司全称');
+    expect(corporate?.payeeName).toBe('李四');
+    await app.close();
+    database.close();
+  });
+});
+
+describe('线上收款统一收款方', () => {
+  it('线上直收与水单审核都归到南通威克拓克工具有限公司，按收款人汇总合并为一行', async () => {
+    const { database, app } = await setup();
+    const onlineId = insertOrder(database, 10000, null, 'online');
+    const direct = await authInject(app, { method: 'POST', url: `/api/finance/orders/${onlineId}/receipts`, payload: { amountCents: 4000 } });
+    expect(direct.statusCode).toBe(201);
+    const directReceipt = (direct.json().data.receipts as Array<Record<string, unknown>>).find((receipt) => Number(receipt.amountCents) === 4000);
+    expect(directReceipt?.payeeName).toBe('南通威克拓克工具有限公司');
+
+    await uploadAndApprove(app, onlineId, 6000, 'TX-ONLINE-PROOF', '2026-08-20', '李四');
+    const detail = await authInject(app, { method: 'GET', url: `/api/finance/orders/${onlineId}` });
+    const receipts = detail.json().data.receipts as Array<Record<string, unknown>>;
+    expect(receipts.map((receipt) => receipt.payeeName)).toEqual(['南通威克拓克工具有限公司', '南通威克拓克工具有限公司']);
+
+    const breakdown = await authInject(app, { method: 'GET', url: '/api/finance/receipts/by-payee' });
+    const row = (breakdown.json().data.items as Array<Record<string, unknown>>).find((item) => item.payeeName === '南通威克拓克工具有限公司');
+    expect(row).toMatchObject({ receiptCount: 2, amountCents: 10000 });
+    await app.close();
+    database.close();
+  });
+
+  it('迁移会回填旧线上收款的收款方', async () => {
+    const { database, app } = await setup();
+    const onlineId = insertOrder(database, 10000, null, 'online');
+    const now = new Date().toISOString();
+    database.prepare(
+      "INSERT INTO finance_receipts (order_id, received_at, amount_cents, payment_method, payee_name, note, created_at, updated_at) VALUES (?, '2026-08-20', 10000, '线上收款', '', '', ?, ?)",
+    ).run(onlineId, now, now);
+    database.prepare("UPDATE settings SET value = '60' WHERE key = 'schema_version'").run();
+    migrateDatabase(database);
+    const receipt = database.prepare('SELECT payee_name FROM finance_receipts WHERE order_id = ?').get(onlineId) as Record<string, unknown>;
+    expect(String(receipt.payee_name)).toBe('南通威克拓克工具有限公司');
+    expect(String(database.prepare("SELECT value FROM settings WHERE key='schema_version'").get()?.value)).toBe('61');
+    await app.close();
+    database.close();
+  });
+
+  it('按收款人汇总：对公按公司合并，对私按水单收款人', async () => {
+    const { database, app, companyId } = await setup();
+    const personalId = insertOrder(database, 10000);
+    database.prepare("UPDATE orders SET settlement_type = 'personal' WHERE id = ?").run(personalId);
+    await uploadAndApprove(app, personalId, 10000, 'TX-PAYEE-B1', '2026-08-20', '张三');
+    const corporateId = insertOrder(database, 10000, companyId);
+    await uploadAndApprove(app, corporateId, 10000, 'TX-PAYEE-B2', '2026-08-20', '李四');
+
+    const breakdown = await authInject(app, { method: 'GET', url: '/api/finance/receipts/by-payee' });
+    const items = breakdown.json().data.items as Array<Record<string, unknown>>;
+    expect(items.find((item) => item.payeeName === '张三')).toMatchObject({ amountCents: 10000 });
+    expect(items.find((item) => item.payeeName === '测试公司全称')).toMatchObject({ amountCents: 10000 });
+    expect(items.some((item) => item.payeeName === '李四')).toBe(false);
     await app.close();
     database.close();
   });

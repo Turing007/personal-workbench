@@ -19,6 +19,7 @@ import {
   type FinanceRefund,
   type OrderFinanceSummary,
   type PayeeBreakdownRow,
+  ONLINE_RECEIPT_PAYEE,
   type PaymentProofRecord,
   type PaymentProofStatus,
   type InvoiceStatus,
@@ -425,8 +426,11 @@ export class FinanceRepository {
       SELECT o.id AS order_id, o.order_no, o.customer_name, o.ordered_at AS order_date,
         f.receivable_cents, f.received_cents, f.outstanding_cents, f.refunded_cents, f.payment_status,
         CASE WHEN f.received_cents > f.receivable_cents THEN f.received_cents - f.receivable_cents ELSE 0 END AS overpaid_cents,
-        f.proof_status, f.invoice_status, o.status AS order_status, o.settlement_type, o.personal_invoice,
-        o.company_id, COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name, f.updated_at,
+        f.proof_status, f.invoice_status, o.status AS order_status, o.channel, o.settlement_type, o.personal_invoice,
+        o.company_id, COALESCE(NULLIF(c.full_name, ''), c.short_name, '') AS company_name,
+        COALESCE((SELECT fr.payee_name FROM finance_receipts fr JOIN orders fro ON fro.id = fr.order_id
+          WHERE COALESCE(fro.finance_master_order_id, fro.id) = o.id AND TRIM(fr.payee_name) <> ''
+          ORDER BY fr.received_at DESC, fr.id DESC LIMIT 1), '') AS payee_name, f.updated_at,
         CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN ${ORDER_TOTAL_COST_SQL} END AS cost_cents,
         CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN o.amount_cents - ${ORDER_TOTAL_COST_SQL} END AS profit_cents,
         CASE WHEN ${ORDER_COST_COMPLETE_SQL} THEN 1 ELSE 0 END AS cost_complete
@@ -470,7 +474,7 @@ export class FinanceRepository {
       rows: rows.map((row): FinanceListRow => ({
         orderId: numberValue(row, 'order_id'), orderNo: stringValue(row, 'order_no'), customerName: stringValue(row, 'customer_name'), orderDate: stringValue(row, 'order_date'),
         receivableCents: numberValue(row, 'receivable_cents'), receivedCents: numberValue(row, 'received_cents'), outstandingCents: numberValue(row, 'outstanding_cents'), refundedCents: numberValue(row, 'refunded_cents'), overpaidCents: numberValue(row, 'overpaid_cents'),
-        paymentStatus: stringValue(row, 'payment_status') as FinanceListRow['paymentStatus'], proofStatus: stringValue(row, 'proof_status') as FinanceListRow['proofStatus'], invoiceStatus: stringValue(row, 'invoice_status') as FinanceListRow['invoiceStatus'], orderStatus: stringValue(row, 'order_status'), settlementType: stringValue(row, 'settlement_type', 'corporate'), personalInvoice: Number(row.personal_invoice ?? 0) === 1, companyId: row.company_id == null ? null : numberValue(row, 'company_id'), companyName: stringValue(row, 'company_name'), updatedAt: stringValue(row, 'updated_at'),
+        paymentStatus: stringValue(row, 'payment_status') as FinanceListRow['paymentStatus'], proofStatus: stringValue(row, 'proof_status') as FinanceListRow['proofStatus'], invoiceStatus: stringValue(row, 'invoice_status') as FinanceListRow['invoiceStatus'], orderStatus: stringValue(row, 'order_status'), channel: stringValue(row, 'channel', 'offline'), settlementType: stringValue(row, 'settlement_type', 'corporate'), personalInvoice: Number(row.personal_invoice ?? 0) === 1, companyId: row.company_id == null ? null : numberValue(row, 'company_id'), companyName: stringValue(row, 'company_name'), payeeName: stringValue(row, 'payee_name'), updatedAt: stringValue(row, 'updated_at'),
         costCents: row.cost_cents == null ? null : numberValue(row, 'cost_cents'),
         profitCents: row.profit_cents == null ? null : numberValue(row, 'profit_cents'),
         costComplete: numberValue(row, 'cost_complete') === 1,
@@ -657,28 +661,34 @@ export class FinanceRepository {
    * 因此这里保持“收款合计”口径（净额请看公司汇总/订单财务）。
    */
   listPayeeBreakdown(month?: string, channel?: string): PayeeBreakdownRow[] {
-    const values: Array<string | number> = [];
+    const values: Array<string | number> = [ONLINE_RECEIPT_PAYEE];
     // 与统计卡片的“已收金额”口径一致：按订单下单月份过滤，而不是实际收款月份。
-    let join = '';
     const conditions: string[] = [];
     const trimmed = month?.trim();
     if (trimmed) {
-      join = 'JOIN orders o ON o.id = finance_receipts.order_id';
       conditions.push('substr(o.ordered_at, 1, 7) = ?');
       values.push(trimmed);
     }
     if (channel) {
-      join = 'JOIN orders o ON o.id = finance_receipts.order_id';
       conditions.push('o.channel = ?');
       values.push(channel);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    // 收款人口径与列表一致：线上固定公司；对私取水单收款人；对公取公司。
     const rows = this.database.prepare(`
-      SELECT COALESCE(NULLIF(finance_receipts.payee_name, ''), '未指定') AS payee_name,
+      SELECT CASE
+          WHEN o.channel = 'online' THEN ?
+          WHEN COALESCE(o.settlement_type, 'corporate') = 'personal'
+            THEN COALESCE(NULLIF(finance_receipts.payee_name, ''), '未指定')
+          ELSE COALESCE(NULLIF(c.full_name, ''), NULLIF(c.short_name, ''), NULLIF(finance_receipts.payee_name, ''), '未指定')
+        END AS payee_name,
         COUNT(*) AS receipt_count,
         COALESCE(SUM(finance_receipts.amount_cents), 0) AS amount_cents
-      FROM finance_receipts ${join} ${where}
-      GROUP BY COALESCE(NULLIF(finance_receipts.payee_name, ''), '未指定')
+      FROM finance_receipts
+      JOIN orders o ON o.id = finance_receipts.order_id
+      LEFT JOIN companies c ON c.id = o.company_id
+      ${where}
+      GROUP BY 1
       ORDER BY amount_cents DESC, receipt_count DESC
     `).all(...values) as SqlRow[];
     return rows.map((row) => ({
