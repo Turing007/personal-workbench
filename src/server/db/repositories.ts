@@ -1605,6 +1605,38 @@ export class DatabaseRepositories {
     return Number(result.changes ?? 0) > 0;
   }
 
+  /** 合箱后真实箱数 = 箱唛张数；没有箱唛时返回 null。 */
+  private cartonLabelCount(database: DatabaseSync, orderId: number): number | null {
+    const count = Number((database.prepare('SELECT COUNT(*) AS count FROM carton_labels WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);
+    return count > 0 ? count : null;
+  }
+
+  /**
+   * 整单首批发完时，箱数要以合箱后的箱唛张数为准：
+   * 逐行「数量÷装箱数」会把已合并的尾箱重新算成一箱，导致发货清单比实际多。
+   * 每行至少保留 1 箱，从箱数最多的行开始往下压。
+   */
+  private alignBoxesToCartonLabels(
+    database: DatabaseSync,
+    orderId: number,
+    items: Array<{ boxes: number }>,
+    previousShipments: number,
+  ): void {
+    if (previousShipments > 0 || !items.length) return;
+    const labelCount = this.cartonLabelCount(database, orderId);
+    if (labelCount == null) return;
+    const target = Math.max(labelCount, items.length);
+    let excess = items.reduce((sum, item) => sum + item.boxes, 0) - target;
+    while (excess > 0) {
+      let index = -1;
+      let maxBoxes = 1;
+      items.forEach((item, i) => { if (item.boxes > maxBoxes) { maxBoxes = item.boxes; index = i; } });
+      if (index < 0) break;
+      items[index].boxes -= 1;
+      excess -= 1;
+    }
+  }
+
   private createAutomaticLabels(
     database: DatabaseSync,
     orderId: number,
@@ -2347,24 +2379,29 @@ export class DatabaseRepositories {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
     `);
     const update = database.prepare('UPDATE order_items SET shipped_quantity = quantity, updated_at = ? WHERE id = ?');
-    items.forEach((item, index) => {
+    const pending = items.map((item) => {
       const quantity = Math.max(0, Number(item.quantity ?? 0) - Number(item.shipped_quantity ?? 0));
-      if (quantity <= 0) return;
       const packCount = Math.max(1, Number(item.pack_count ?? 1));
+      return { item, quantity, packCount, boxes: Math.max(1, Math.ceil(quantity / packCount)) };
+    }).filter((entry) => entry.quantity > 0);
+    // 旧版整单发货（含快递直达）也是首批发完：箱数按合箱后的箱唛张数对齐。
+    const shipmentsCount = Number((database.prepare('SELECT COUNT(*) AS count FROM shipments WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);
+    this.alignBoxesToCartonLabels(database, orderId, pending, Math.max(0, shipmentsCount - 1));
+    pending.forEach((entry, index) => {
       insert.run(
         shipmentId,
-        Number(item.id),
-        String(item.name ?? ''),
-        String(item.sku ?? ''),
-        String(item.specification ?? ''),
-        packCount,
-        quantity,
-        Math.max(1, Math.ceil(quantity / packCount)),
-        String(item.remark ?? ''),
+        Number(entry.item.id),
+        String(entry.item.name ?? ''),
+        String(entry.item.sku ?? ''),
+        String(entry.item.specification ?? ''),
+        entry.packCount,
+        entry.quantity,
+        entry.boxes,
+        String(entry.item.remark ?? ''),
         index,
         timestamp,
       );
-      update.run(timestamp, Number(item.id));
+      update.run(timestamp, Number(entry.item.id));
     });
   }
 
@@ -2741,6 +2778,15 @@ export class DatabaseRepositories {
       });
     }
     if (!items.length) throw new Error(`订单 ${orderNo} 没有选择发货产品`);
+    // 本次把剩余数量全部发完、且是首批发货：箱数按合箱后的箱唛张数展示。
+    const selectedByItem = new Map(entries.map((entry) => [entry.orderItemId, entry.quantity]));
+    const fullShipment = [...available.values()].every((item) => (
+      Math.max(0, Number(item.quantity ?? 0) - Number(item.shipped_quantity ?? 0) - Number(selectedByItem.get(Number(item.id)) ?? 0)) === 0
+    ));
+    if (fullShipment) {
+      const previousShipments = Number((this.database.prepare('SELECT COUNT(*) AS count FROM shipments WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);
+      this.alignBoxesToCartonLabels(this.database, orderId, items, previousShipments);
+    }
     return {
       id: 0,
       shipmentNo: '',
@@ -2823,8 +2869,16 @@ export class DatabaseRepositories {
           selected.push({ item, quantity, boxes: Math.max(1, Math.ceil(quantity / packCount)), remainingAfter: remaining - quantity });
         });
         if (!selected.length) throw new Error(`订单 ${order.order_no} 没有选择发货产品`);
-        const totalBoxes = selected.reduce((sum, item) => sum + item.boxes, 0);
         const previousShipments = Number((database.prepare('SELECT COUNT(*) AS count FROM shipments WHERE order_id = ?').get(entry.orderId) as { count?: unknown } | undefined)?.count ?? 0);
+        // 首次整单发完：箱数按合箱后的箱唛张数对齐，避免尾箱合并后仍按逐行装箱数多算。
+        const remainingBefore = Number((database.prepare(
+          'SELECT COALESCE(SUM(quantity - shipped_quantity), 0) AS remaining FROM order_items WHERE order_id = ?',
+        ).get(entry.orderId) as { remaining?: unknown } | undefined)?.remaining ?? 0);
+        const selectedQuantity = selected.reduce((sum, item) => sum + item.quantity, 0);
+        if (remainingBefore - selectedQuantity <= 0) {
+          this.alignBoxesToCartonLabels(database, entry.orderId, selected, previousShipments);
+        }
+        const totalBoxes = selected.reduce((sum, item) => sum + item.boxes, 0);
         const shipmentId = lastInsertId(insertShipment.run(
           entry.orderId,
           trackingNo,

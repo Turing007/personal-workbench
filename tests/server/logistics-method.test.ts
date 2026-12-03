@@ -317,3 +317,43 @@ describe('物流方式与箱唛规则', () => {
     database.close();
   });
 });
+
+describe('合箱后的发货箱数', () => {
+  it('整单发完且是首批时，发货清单与发货记录按合箱后的箱唛张数计算', async () => {
+    const { database, repositories } = await makeRepositories();
+    const orderId = createOrder(repositories, {
+      items: [
+        { name: '产品A', quantity: 25, packCount: 10 },
+        { name: '产品B', quantity: 15, packCount: 10 },
+      ],
+    });
+    // 建单时逐行装箱 3 + 2 = 5 箱；模拟把两个尾箱合并成 1 箱 → 实际 4 张箱唛。
+    const labelRows = database.prepare('SELECT id FROM carton_labels WHERE order_id = ? ORDER BY box_no').all(orderId);
+    database.prepare('DELETE FROM carton_labels WHERE id = ?').run(Number(labelRows[labelRows.length - 1].id));
+    database.prepare('UPDATE carton_labels SET total_boxes = 4 WHERE order_id = ?').run(orderId);
+    database.prepare("UPDATE orders SET status = 'shipping' WHERE id = ?").run(orderId);
+
+    const items = database.prepare('SELECT id FROM order_items WHERE order_id = ? ORDER BY sort_order, id').all(orderId).map((row) => Number(row.id));
+    const entries = [{ orderItemId: items[0], quantity: 25 }, { orderItemId: items[1], quantity: 15 }];
+    const preview = repositories.previewOrderShipment(orderId, entries, { trackingNo: '', shippedAt: new Date().toISOString() });
+    expect(preview?.totalBoxes).toBe(4);
+    expect(preview?.items.reduce((sum, item) => sum + item.boxes, 0)).toBe(4);
+    const straightPreview = repositories.previewOrderShipment(orderId, [{ orderItemId: items[0], quantity: 25 }], { trackingNo: '', shippedAt: new Date().toISOString() });
+    expect(straightPreview?.totalBoxes).toBe(3);
+
+    const now = new Date().toISOString();
+    database.prepare(
+      "INSERT INTO finance_receipts (order_id, received_at, amount_cents, created_at, updated_at) VALUES (?, '2026-09-01', 10000, ?, ?)",
+    ).run(orderId, now, now);
+    database.prepare(
+      "UPDATE order_finance SET received_cents = 10000, outstanding_cents = 0, payment_status = 'paid' WHERE order_id = ?",
+    ).run(orderId);
+    const batchId = repositories.confirmPartialShipments([{ orderId, trackingNo: 'TEST-MERGE', items: entries }]);
+    expect(batchId).toBeGreaterThan(0);
+    const shipment = database.prepare('SELECT id, total_boxes FROM shipments WHERE order_id = ?').get(orderId) as Record<string, unknown>;
+    expect(Number(shipment.total_boxes)).toBe(4);
+    const shippedBoxes = database.prepare('SELECT SUM(boxes) AS boxes FROM shipment_items WHERE shipment_id = ?').get(Number(shipment.id)) as Record<string, unknown>;
+    expect(Number(shippedBoxes.boxes)).toBe(4);
+    database.close();
+  });
+});
