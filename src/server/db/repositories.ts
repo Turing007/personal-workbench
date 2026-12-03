@@ -2977,9 +2977,8 @@ export class DatabaseRepositories {
           COALESCE(NULLIF(s.recipient_info, ''), o.recipient_info, '') AS recipient_info,
           MAX(s.shipped_at) AS shipped_at,
           SUM(s.total_boxes) AS boxes,
-          COALESCE(SUM(si.quantity), COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = s.order_id), 0)) AS quantity
+          SUM((SELECT COALESCE(SUM(si.quantity), COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = s.order_id), 0)) FROM shipment_items si WHERE si.shipment_id = s.id)) AS quantity
          FROM shipments s JOIN orders o ON o.id = s.order_id
-         LEFT JOIN shipment_items si ON si.shipment_id = s.id
          WHERE ${conditions.join(' AND ')}
          GROUP BY TRIM(s.tracking_no), s.order_id
          ORDER BY shipped_at DESC, TRIM(s.tracking_no), s.order_id`,

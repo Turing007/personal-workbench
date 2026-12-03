@@ -251,13 +251,17 @@ describe('物流方式与箱唛规则', () => {
         `INSERT INTO shipments (order_id, tracking_no, shipped_at, total_boxes, recipient_info, remark, recipient_name)
          VALUES (?, 'BOX-T1', '2026-09-02T02:00:00.000Z', ?, '', '', '张三')`,
       ).run(orderId, boxes).lastInsertRowid);
-      database.prepare(
+      const insertItem = database.prepare(
         `INSERT INTO shipment_items (shipment_id, order_item_id, name, sku, specification, pack_count, quantity, boxes, remaining_after, remark, sort_order, created_at)
-         VALUES (?, ?, '主机', 'SKU', '标准规格', 10, 10, ?, 0, '', 0, '2026-09-02T02:00:00.000Z')`,
-      ).run(shipmentId, Number(item.id), boxes);
+         VALUES (?, ?, '主机', 'SKU', '标准规格', 10, ?, ?, 0, '', ?, '2026-09-02T02:00:00.000Z')`,
+      );
+      insertItem.run(shipmentId, Number(item.id), 10, boxes, 0);
+      // 同一包裹多产品行（真实订单常态）：箱数不能被明细行数放大。
+      insertItem.run(shipmentId, Number(item.id), 1, 1, 1);
     }
     const group = repositories.listLogisticsFeeGroups().groups[0];
     expect(group.shippedBoxes).toBe(5);
+    expect(group.totalQuantity).toBe(22);
     database.close();
   });
 
