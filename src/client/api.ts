@@ -2043,3 +2043,43 @@ export function renameAttachmentFile(scope: AttachmentFileScope, id: number, nam
     body: JSON.stringify({ name }),
   });
 }
+
+export interface OtherExpensePayload {
+  name: string;
+  expenseDate: string;
+  orderNo?: string;
+  amountCents: number;
+  payerName: string;
+  note?: string;
+  attachmentsToKeep?: number[];
+}
+
+export function listOtherExpenses(params: { month?: string; dateFrom?: string; dateTo?: string; q?: string; page?: number; pageSize?: number } = {}) {
+  const query = new URLSearchParams();
+  if (params.month) query.set('month', params.month);
+  if (params.dateFrom) query.set('dateFrom', params.dateFrom);
+  if (params.dateTo) query.set('dateTo', params.dateTo);
+  if (params.q?.trim()) query.set('q', params.q.trim());
+  query.set('page', String(params.page ?? 1));
+  query.set('pageSize', String(params.pageSize ?? 50));
+  return request<import('../shared/other-expenses').OtherExpenseListResult>(`/api/finance/other-expenses?${query.toString()}`);
+}
+
+function otherExpenseForm(input: OtherExpensePayload, files: File[]) {
+  const form = new FormData();
+  form.append('payload', JSON.stringify(input));
+  files.forEach((file) => form.append('files', file));
+  return form;
+}
+
+export function createOtherExpense(input: OtherExpensePayload, files: File[] = []) {
+  return request<import('../shared/other-expenses').OtherExpense>('/api/finance/other-expenses', { method: 'POST', body: otherExpenseForm(input, files) });
+}
+
+export function updateOtherExpense(id: number, input: OtherExpensePayload, files: File[] = []) {
+  return request<import('../shared/other-expenses').OtherExpense>(`/api/finance/other-expenses/${id}`, { method: 'PUT', body: otherExpenseForm(input, files) });
+}
+
+export function deleteOtherExpense(id: number) {
+  return request<{ removed: boolean }>(`/api/finance/other-expenses/${id}`, { method: 'DELETE' });
+}

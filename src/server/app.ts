@@ -51,6 +51,9 @@ import { registerSalesDocumentRoutes } from './routes/sales-documents.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerCustomerRoutes } from './routes/customers.js';
 import { registerFinanceRoutes } from './routes/finance.js';
+import { registerOtherExpenseRoutes } from './routes/other-expenses.js';
+import { OtherExpenseRepository } from './db/other-expense-repository.js';
+import { OtherExpenseService } from './services/other-expense-service.js';
 import { registerCompanyRoutes } from './routes/companies.js';
 import { CompanyRepository } from './db/company-repository.js';
 import { registerStockRoutes } from './routes/stock.js';
@@ -235,6 +238,9 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     service: new FinanceService({ database: options.database, fileStore: options.fileStore }),
     fileStore: options.fileStore,
     repositories,
+  });
+  await registerOtherExpenseRoutes(app, {
+    service: new OtherExpenseService({ repository: new OtherExpenseRepository(options.database), fileStore: options.fileStore }),
   });
   await registerCompanyRoutes(app, { repository: companyRepository, fileStore: options.fileStore });
   await registerReconciliationRoutes(app, { repositories, settingsRepository, fileStore: options.fileStore });

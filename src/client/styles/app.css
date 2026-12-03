@@ -8180,3 +8180,24 @@ select {
 .logistics-fee-alloc-item { grid-template-columns: minmax(0, 1fr) 64px 96px; }
 .logistics-fee-alloc-item > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .logistics-fee-alloc-item > span:nth-child(2) { text-align: right; }
+
+/* ===== 财务 · 其他成本 ===== */
+.other-cost-table .is-right { text-align: right; }
+.other-cost-name, .other-cost-note { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.other-cost-order { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.other-cost-editor { display: grid; gap: 10px; }
+.other-cost-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.other-cost-field { display: grid; gap: 4px; color: var(--color-text-secondary); font-size: 12px; }
+.other-cost-field input, .other-cost-field textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--color-border-control); border-radius: var(--radius-control); background: var(--control-bg); color: var(--color-text); font: inherit; font-size: 13px; }
+.other-cost-attachments { display: grid; gap: 6px; padding: 9px 10px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface-subtle); }
+.other-cost-attachments-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--color-text-secondary); font-size: 12px; }
+.other-cost-attachment-list { display: grid; gap: 6px; }
+.other-cost-attachment { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 8px; border: 1px solid var(--color-border); border-radius: var(--radius-control); background: var(--color-surface); font-size: 12px; }
+.other-cost-attachment img { width: 34px; height: 34px; object-fit: cover; border-radius: var(--radius-control); }
+.other-cost-attachment span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.other-cost-attachment a, .other-cost-attachment button { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--color-text-secondary); cursor: pointer; }
+.other-cost-attachment-add { display: inline-flex; align-items: center; gap: 5px; justify-self: start; padding: 6px 10px; border: 1px dashed var(--color-accent-border); border-radius: var(--radius-control); background: var(--color-surface); color: var(--color-accent); font: inherit; font-size: 12px; cursor: pointer; }
+.other-cost-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 900px) {
+  .other-cost-row { grid-template-columns: 1fr; }
+}

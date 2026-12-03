@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 63;
+const CURRENT_SCHEMA_VERSION = 64;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2000,6 +2000,37 @@ function migrateVersionSixtyOne(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '61', now);
 }
 
+/** 财务其他成本：公司日常支出台账（订阅费、办公等），可关联订单但不改订单成本。 */
+function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS other_expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      expense_date TEXT NOT NULL,
+      order_id INTEGER REFERENCES orders(id) ON DELETE SET NULL,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+      payer_name TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_other_expenses_date ON other_expenses(expense_date DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_other_expenses_order ON other_expenses(order_id);
+    CREATE TABLE IF NOT EXISTS other_expense_attachments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      expense_id INTEGER NOT NULL REFERENCES other_expenses(id) ON DELETE CASCADE,
+      relative_path TEXT NOT NULL UNIQUE,
+      original_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT '',
+      size_bytes INTEGER NOT NULL CHECK (size_bytes >= 0),
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_other_expense_attachments_expense ON other_expense_attachments(expense_id, created_at, id);
+  `);
+  upsertSetting(database, 'schema_version', '64', now);
+}
+
 /** 线上订单收款统一归到固定收款方（南通威克拓克工具有限公司）。 */
 function migrateVersionSixtyThree(database: DatabaseSync, now: string): void {
   database.prepare(
@@ -2242,6 +2273,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSixtyOne(transactionDatabase, now);
     migrateVersionSixtyTwo(transactionDatabase, now);
     migrateVersionSixtyThree(transactionDatabase, now);
+    migrateVersionSixtyFour(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)
