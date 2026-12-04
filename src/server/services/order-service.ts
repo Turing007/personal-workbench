@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import type { DatabaseRepositories, CreateOrderInput, UpdateOrderInput, OrderAttachmentInput } from '../db/repositories.js';
+import type { DatabaseRepositories, CreateOrderInput, UpdateOrderInput, OrderAttachmentInput, OrderCostUpdateInput } from '../db/repositories.js';
 import { CustomerProductRepository } from '../db/customer-product-repository.js';
 import { CustomerRepository } from '../db/customer-repository.js';
 import type { CompanyRepository } from '../db/company-repository.js';
@@ -415,6 +415,37 @@ export class OrderService {
       await Promise.all(previousPaths.filter((path) => !retainedPaths.has(path)).map((path) => this.fileStore!.deleteFile(path).catch(() => undefined)));
     }
     return updated;
+  }
+
+  /** 成本专用保存：拆分/合并单也允许补录，但不修改产品、金额、状态或财务。 */
+  updateCosts(orderId: number, input: OrderCostUpdateInput) {
+    const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
+    if (!detail) return undefined;
+    if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单成本请在编辑快速单中填写');
+    for (const value of [input.logisticsCostCents, input.labelCostCents, input.otherCostCents]) {
+      if (value != null && (!Number.isSafeInteger(value) || value < 0)) throw new Error('订单级成本必须是非负整数分');
+    }
+    const seen = new Set<number>();
+    for (const item of input.items) {
+      if (!Number.isSafeInteger(item.id) || item.id <= 0 || seen.has(item.id)) {
+        throw new Error('成本明细产品行无效');
+      }
+      seen.add(item.id);
+      if (item.batteryCount != null && (!Number.isSafeInteger(item.batteryCount) || item.batteryCount < 0)) {
+        throw new Error('电池数量必须是非负整数');
+      }
+      for (const value of [
+        item.machineCostCents,
+        item.batteryCostCents,
+        item.chargerCostCents,
+        item.packagingCostCents,
+        item.accessoryCostCents,
+        item.otherCostCents,
+      ]) {
+        if (value != null && (!Number.isSafeInteger(value) || value < 0)) throw new Error('产品行成本必须是非负整数分');
+      }
+    }
+    return this.repositories.updateOrderCosts(orderId, input);
   }
 
   async delete(orderId: number): Promise<boolean> {

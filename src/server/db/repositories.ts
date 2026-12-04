@@ -126,6 +126,27 @@ export interface OrderItemInput {
   isAccessory?: boolean;
 }
 
+export interface OrderItemCostUpdateInput {
+  id: number;
+  machineCostCents?: number | null;
+  batteryCostCents?: number | null;
+  batteryCount?: number;
+  chargerCostCents?: number | null;
+  packagingCostCents?: number | null;
+  accessoryCostCents?: number | null;
+  otherCostCents?: number | null;
+  costConfirmed?: boolean;
+}
+
+export interface OrderCostUpdateInput {
+  logisticsCostCents?: number | null;
+  labelCostCents?: number | null;
+  otherCostCents?: number | null;
+  otherCostNote?: string;
+  costConfirmed?: boolean;
+  items: OrderItemCostUpdateInput[];
+}
+
 export interface OrderAttachmentInput {
   category: 'label' | 'instruction' | 'packaging' | 'other';
   sourceCustomerProductId?: number | null;
@@ -1424,6 +1445,80 @@ export class DatabaseRepositories {
       // 物流方式变了：已发货订单的物流费要按新口径重算（月结直接归零）。
       if (logisticsMethod !== previousLogisticsMethod && this.hasOrderShipments(orderId)) {
         this.recalculateLogisticsCosts(database, [orderId]);
+      }
+      return this.getOrderDetail(orderId);
+    });
+  }
+
+  /**
+   * 成本专用更新：不碰产品行、数量、金额、状态和财务，只写成本快照。
+   * 拆分单/合并单禁止普通编辑，但成本核算仍需允许补录。
+   */
+  updateOrderCosts(orderId: number, input: OrderCostUpdateInput) {
+    const timestamp = now();
+    return withTransaction(this.database, (database) => {
+      const existing = database.prepare(`
+        SELECT logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed
+        FROM orders WHERE id = ?
+      `).get(orderId) as Record<string, unknown> | undefined;
+      if (!existing) return undefined;
+      const existingItems = database.prepare(`
+        SELECT id, machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
+          packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed
+        FROM order_items WHERE order_id = ?
+      `).all(orderId) as Array<Record<string, unknown>>;
+      const byId = new Map(existingItems.map((item) => [Number(item.id), item]));
+      const preserveValue = (value: string | undefined, previous: unknown, fallback: string): string => {
+        if (value !== undefined) return value;
+        return previous == null ? fallback : String(previous);
+      };
+      const preserveCost = (value: number | null | undefined, previous: unknown): number | null => {
+        if (value !== undefined) return value;
+        return previous == null ? null : Number(previous);
+      };
+
+      database.prepare(`
+        UPDATE orders SET logistics_cost_cents = ?, label_cost_cents = ?, other_cost_cents = ?,
+          other_cost_note = ?, cost_confirmed = ?, updated_at = ?
+        WHERE id = ?
+      `).run(
+        preserveCost(input.logisticsCostCents, existing.logistics_cost_cents),
+        preserveCost(input.labelCostCents, existing.label_cost_cents),
+        preserveCost(input.otherCostCents, existing.other_cost_cents),
+        preserveValue(input.otherCostNote, existing.other_cost_note, ''),
+        input.costConfirmed === undefined
+          ? Number(existing.cost_confirmed ?? 0)
+          : input.costConfirmed ? 1 : 0,
+        timestamp,
+        orderId,
+      );
+
+      const updateItem = database.prepare(`
+        UPDATE order_items SET machine_cost_cents = ?, battery_cost_cents = ?, battery_count = ?,
+          charger_cost_cents = ?, packaging_cost_cents = ?, accessory_cost_cents = ?,
+          other_cost_cents = ?, cost_confirmed = ?, updated_at = ?
+        WHERE id = ? AND order_id = ?
+      `);
+      for (const item of input.items) {
+        const previous = byId.get(item.id);
+        if (!previous) throw new Error('成本明细包含不属于该订单的产品行');
+        updateItem.run(
+          preserveCost(item.machineCostCents, previous.machine_cost_cents),
+          preserveCost(item.batteryCostCents, previous.battery_cost_cents),
+          item.batteryCount === undefined
+            ? Math.max(0, Math.trunc(Number(previous.battery_count ?? 1)))
+            : item.batteryCount,
+          preserveCost(item.chargerCostCents, previous.charger_cost_cents),
+          preserveCost(item.packagingCostCents, previous.packaging_cost_cents),
+          preserveCost(item.accessoryCostCents, previous.accessory_cost_cents),
+          preserveCost(item.otherCostCents, previous.other_cost_cents),
+          item.costConfirmed === undefined
+            ? Number(previous.cost_confirmed ?? 0)
+            : item.costConfirmed ? 1 : 0,
+          timestamp,
+          item.id,
+          orderId,
+        );
       }
       return this.getOrderDetail(orderId);
     });

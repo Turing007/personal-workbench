@@ -38,20 +38,37 @@ import {
 
 interface SqlRow { [key: string]: unknown }
 
+// 拆分把产品行移到了子单，主单只保留财务；成本核算必须按「主单 + 有效子单」汇总。
+// 有效子单：还挂在主单下的拆分子单；合并回主单（merged_back）的行已经并回主单，不能重复计算。
+const GROUP_CHILD_ORDER_SQL = `(
+  SELECT child.id FROM orders child
+  WHERE child.split_from_order_id = o.id AND child.status <> 'merged_back'
+)`;
+const GROUP_ITEM_SCOPE_SQL = `(oi.order_id = o.id OR oi.order_id IN ${GROUP_CHILD_ORDER_SQL})`;
 const ORDER_ITEM_COST_SQL = `(
   SELECT COALESCE(SUM(oi.quantity * (
     COALESCE(oi.machine_cost_cents, 0) + COALESCE(oi.battery_cost_cents, 0) * COALESCE(oi.battery_count, 1) +
     COALESCE(oi.charger_cost_cents, 0) + COALESCE(oi.packaging_cost_cents, 0) +
     COALESCE(oi.accessory_cost_cents, 0) + COALESCE(oi.other_cost_cents, 0)
-  )), 0) FROM order_items oi WHERE oi.order_id = o.id
+  )), 0) FROM order_items oi WHERE ${GROUP_ITEM_SCOPE_SQL}
 )`;
 const ORDER_TOTAL_COST_SQL = `(
   COALESCE(o.logistics_cost_cents, 0) + COALESCE(o.label_cost_cents, 0) +
-  COALESCE(o.other_cost_cents, 0) + ${ORDER_ITEM_COST_SQL}
+  COALESCE(o.other_cost_cents, 0) + (
+    SELECT COALESCE(SUM(COALESCE(child.logistics_cost_cents, 0) + COALESCE(child.label_cost_cents, 0) +
+      COALESCE(child.other_cost_cents, 0)), 0) FROM orders child
+    WHERE child.split_from_order_id = o.id AND child.status <> 'merged_back'
+  ) + ${ORDER_ITEM_COST_SQL}
 )`;
+// 成本完整：组内没有未核对的产品行；拆过的主单还要求每张有效子单都勾了「整单成本已核对」。
 const ORDER_COST_COMPLETE_SQL = `(
-  COALESCE(o.cost_confirmed, 0) = 1 AND NOT EXISTS (
-    SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.cost_confirmed, 0) = 0
+  NOT EXISTS (
+    SELECT 1 FROM order_items oi WHERE ${GROUP_ITEM_SCOPE_SQL} AND COALESCE(oi.cost_confirmed, 0) = 0
+  ) AND (
+    CASE WHEN EXISTS ${GROUP_CHILD_ORDER_SQL} THEN NOT EXISTS (
+      SELECT 1 FROM orders child
+      WHERE child.split_from_order_id = o.id AND child.status <> 'merged_back' AND COALESCE(child.cost_confirmed, 0) <> 1
+    ) ELSE COALESCE(o.cost_confirmed, 0) = 1 END
   )
 )`;
 
@@ -981,7 +998,28 @@ export class FinanceRepository {
     const order = this.getOrder(masterOrderId);
     const finance = this.getOrderFinance(masterOrderId);
     if (!order || !finance) return undefined;
-    const items = this.database.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY sort_order, id').all(masterOrderId) as SqlRow[];
+    const groupOrderIds = context.orderIds;
+    // 合并回主单的子单（merged_back）产品行已经并回主单，这里必须排除，否则成本会重复计算。
+    const activeOrderIds = groupOrderIds.filter((id) => {
+      if (id === masterOrderId) return true;
+      const row = this.database.prepare('SELECT status FROM orders WHERE id = ?').get(id) as SqlRow | undefined;
+      return row?.status !== 'merged_back';
+    });
+    const placeholders = activeOrderIds.map(() => '?').join(', ');
+    const items = activeOrderIds.length
+      ? this.database.prepare(`SELECT * FROM order_items WHERE order_id IN (${placeholders}) ORDER BY sort_order, id`).all(...activeOrderIds) as SqlRow[]
+      : [];
+    // 整单费用按「主单 + 有效子单」累加：拆分时费用留在主单，子单自己补录的费用也算进来。
+    const groupCostRows = activeOrderIds.length
+      ? this.database.prepare(`SELECT id, logistics_cost_cents, label_cost_cents, other_cost_cents, cost_confirmed FROM orders WHERE id IN (${placeholders})`).all(...activeOrderIds) as SqlRow[]
+      : [];
+    const costConfirmedByOrder = new Map(groupCostRows.map((row) => [numberValue(row, 'id'), numberValue(row, 'cost_confirmed') === 1]));
+    const sumCost = (key: string) => groupCostRows.reduce((total, row) => total + numberValue(row, key), 0);
+    const hasChildOrders = activeOrderIds.some((id) => id !== masterOrderId);
+    // 拆过的主单自己没有产品行，完整性由「所有有效子单都勾了整单已核对」决定；未拆分仍看主单自己的标记。
+    const costConfirmed = hasChildOrders
+      ? activeOrderIds.filter((id) => id !== masterOrderId).every((id) => costConfirmedByOrder.get(id) === true)
+      : numberValue(order, 'cost_confirmed') === 1;
     const profit = calculateOrderProfit({
       amountCents: numberValue(order, 'amount_cents'),
       items: items.map((item) => ({
@@ -995,12 +1033,11 @@ export class FinanceRepository {
         otherCostCents: item.other_cost_cents == null ? null : numberValue(item, 'other_cost_cents'),
         costConfirmed: numberValue(item, 'cost_confirmed') === 1,
       })),
-      logisticsCostCents: order.logistics_cost_cents == null ? null : numberValue(order, 'logistics_cost_cents'),
-      labelCostCents: order.label_cost_cents == null ? null : numberValue(order, 'label_cost_cents'),
-      otherCostCents: order.other_cost_cents == null ? null : numberValue(order, 'other_cost_cents'),
-      costConfirmed: numberValue(order, 'cost_confirmed') === 1,
+      logisticsCostCents: sumCost('logistics_cost_cents'),
+      labelCostCents: sumCost('label_cost_cents'),
+      otherCostCents: sumCost('other_cost_cents'),
+      costConfirmed,
     });
-    const groupOrderIds = context.orderIds;
     const proofs = groupOrderIds.flatMap((id) => this.listProofs(id))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id - left.id);
     const receipts = groupOrderIds.flatMap((id) => this.listReceipts(id))

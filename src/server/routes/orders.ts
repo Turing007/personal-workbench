@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { MultipartFile } from '@fastify/multipart';
 import { Readable } from 'node:stream';
-import type { CreateOrderInput, DatabaseRepositories, PackagingInput } from '../db/repositories.js';
+import type { CreateOrderInput, DatabaseRepositories, OrderCostUpdateInput, PackagingInput } from '../db/repositories.js';
 import { CustomerProductRepository } from '../db/customer-product-repository.js';
 import { CustomerRepository } from '../db/customer-repository.js';
 import { FileStore, FileStoreError } from '../files/file-store.js';
@@ -302,6 +302,38 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean;
         isAccessory: optionalBoolean(item.isAccessory),
       };
     }),
+  };
+}
+
+function parseOrderCostInput(value: unknown): OrderCostUpdateInput {
+  const body = asRecord(value);
+  if (!Array.isArray(body.items)) throw new ApiError(400, 'VALIDATION_ERROR', '成本明细必须是数组', 'items');
+  const seen = new Set<number>();
+  const items = body.items.map((raw, index) => {
+    const item = asRecord(raw);
+    const prefix = `items[${index}]`;
+    const id = positiveInteger(item.id, `${prefix}.id`, '产品行 ID');
+    if (seen.has(id)) throw new ApiError(400, 'VALIDATION_ERROR', '成本明细存在重复产品行', `${prefix}.id`);
+    seen.add(id);
+    return {
+      id,
+      machineCostCents: nullableCents(item.machineCostCents, `${prefix}.machineCostCents`, '机头成本'),
+      batteryCostCents: nullableCents(item.batteryCostCents, `${prefix}.batteryCostCents`, '电池成本'),
+      batteryCount: optionalNonNegativeInteger(item.batteryCount, `${prefix}.batteryCount`, '电池数量'),
+      chargerCostCents: nullableCents(item.chargerCostCents, `${prefix}.chargerCostCents`, '充电器成本'),
+      packagingCostCents: nullableCents(item.packagingCostCents, `${prefix}.packagingCostCents`, '包装成本'),
+      accessoryCostCents: nullableCents(item.accessoryCostCents, `${prefix}.accessoryCostCents`, '配件成本'),
+      otherCostCents: nullableCents(item.otherCostCents, `${prefix}.otherCostCents`, '其他单件成本'),
+      costConfirmed: optionalBoolean(item.costConfirmed),
+    };
+  });
+  return {
+    logisticsCostCents: nullableCents(body.logisticsCostCents, 'logisticsCostCents', '实际物流费'),
+    labelCostCents: nullableCents(body.labelCostCents, 'labelCostCents', '标贴成本'),
+    otherCostCents: nullableCents(body.otherCostCents, 'otherCostCents', '其他订单费用'),
+    otherCostNote: optionalText(body.otherCostNote, 'otherCostNote', '其他订单费用说明'),
+    costConfirmed: optionalBoolean(body.costConfirmed),
+    items,
   };
 }
 
@@ -667,6 +699,15 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
   app.put('/api/orders/:id', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
     safeRoute(async () => {
       const order = await service.update(parseId(request.params.id), parseOrderInput(request.body, { allowEmptyRecipient: true }));
+      if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, order);
+    }, reply),
+  );
+
+  // 只更新成本快照：拆分单/合并单虽然锁定产品与金额，仍允许补录利润成本。
+  app.patch('/api/orders/:id/costs', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const order = service.updateCosts(parseId(request.params.id), parseOrderCostInput(request.body));
       if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
       return sendSuccess(reply, order);
     }, reply),

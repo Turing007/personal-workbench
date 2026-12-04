@@ -717,6 +717,38 @@ export function saveOrder(draft: OrderDraft) {
   return request<ApiOrderDetail>(draft.id ? `/api/orders/${draft.id}` : '/api/orders', input);
 }
 
+/** 只保存成本快照；拆分/合并单也能补录，不影响产品、金额、状态和财务。 */
+export function updateOrderCosts(order: OrderDraft) {
+  const orderId = Number(order.id);
+  if (!Number.isSafeInteger(orderId) || orderId <= 0) throw new Error('订单 ID 无效');
+  const items = order.items.map((item) => {
+    const id = Number(item.id);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('订单产品行 ID 无效，请刷新后重试');
+    return {
+      id,
+      machineCostCents: item.machineCostCents ?? null,
+      batteryCostCents: item.batteryCostCents ?? null,
+      batteryCount: Math.max(0, Math.trunc(item.batteryCount ?? 1)),
+      chargerCostCents: item.chargerCostCents ?? null,
+      packagingCostCents: item.packagingCostCents ?? null,
+      accessoryCostCents: item.accessoryCostCents ?? null,
+      otherCostCents: item.otherCostCents ?? null,
+      costConfirmed: Boolean(item.costConfirmed),
+    };
+  });
+  return request<ApiOrderDetail>(`/api/orders/${orderId}/costs`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      logisticsCostCents: order.logisticsCostCents ?? null,
+      labelCostCents: order.labelCostCents ?? null,
+      otherCostCents: order.otherCostCents ?? null,
+      otherCostNote: order.otherCostNote ?? '',
+      costConfirmed: Boolean(order.costConfirmed),
+      items,
+    }),
+  });
+}
+
 /** 发布草稿订单：draft → pending_stock，进入正式流程。 */
 export function publishOrder(id: number | string) {
   return request<ApiOrderDetail>(`/api/orders/${id}/publish`, { method: 'POST' });

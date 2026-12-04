@@ -339,6 +339,188 @@ describe('订单拆分', () => {
     database.close();
   });
 
+  it('拆分后的子单可单独补录成本，不改产品、数量、金额和状态', async () => {
+    const { app, database } = await makeContext();
+    const created = await createOrder(app, {
+      items: [{ name: '成本产品', sku: 'COST-001', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 5, unitPriceCents: 1000 }],
+    });
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${created.id}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: created.items[0].id, quantity: 2 }] },
+        { items: [{ orderItemId: created.items[0].id, quantity: 3 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+    const child = split.json().data.splitOrders[0];
+    const childId = Number(child.id);
+    const childItem = child.items[0];
+
+    const saved = await app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${childId}/costs`,
+      payload: {
+        logisticsCostCents: 300,
+        labelCostCents: 120,
+        otherCostCents: 80,
+        otherCostNote: '拆分后补录',
+        costConfirmed: true,
+        items: [{
+          id: childItem.id,
+          machineCostCents: 500,
+          batteryCostCents: 100,
+          batteryCount: 2,
+          chargerCostCents: 40,
+          packagingCostCents: 30,
+          accessoryCostCents: 20,
+          otherCostCents: 10,
+          costConfirmed: true,
+        }],
+      },
+    });
+    expect(saved.statusCode).toBe(200);
+    const detail = saved.json().data;
+    expect(detail).toMatchObject({
+      id: childId,
+      status: 'pending_stock',
+      amount_cents: 2000,
+      logistics_cost_cents: 300,
+      label_cost_cents: 120,
+      other_cost_cents: 80,
+      other_cost_note: '拆分后补录',
+      cost_confirmed: 1,
+    });
+    expect(detail.items[0]).toMatchObject({
+      id: childItem.id,
+      name: '成本产品',
+      quantity: 2,
+      unit_price_cents: 1000,
+      amount_cents: 2000,
+      machine_cost_cents: 500,
+      battery_cost_cents: 100,
+      battery_count: 2,
+      charger_cost_cents: 40,
+      packaging_cost_cents: 30,
+      accessory_cost_cents: 20,
+      other_cost_cents: 10,
+      cost_confirmed: 1,
+    });
+
+    const invalid = await app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${childId}/costs`,
+      payload: { items: [{ id: created.items[0].id, machineCostCents: 1, costConfirmed: true }] },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().error.message).toContain('不属于该订单');
+    database.close();
+  });
+
+  it('拆分主单的毛利按子单成本汇总，全部子单核对后才算成本完整', async () => {
+    const { app, database } = await makeContext();
+    const created = await createOrder(app, {
+      items: [{ name: '汇总产品', sku: 'SUM-001', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 5, unitPriceCents: 1000 }],
+    });
+    const masterId = created.id;
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${masterId}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: created.items[0].id, quantity: 2 }] },
+        { items: [{ orderItemId: created.items[0].id, quantity: 3 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+    const [first, second] = split.json().data.splitOrders;
+
+    const saveCosts = (child: Record<string, unknown>, machineCostCents: number, logisticsCostCents: number) => app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${Number(child.id)}/costs`,
+      payload: {
+        logisticsCostCents,
+        labelCostCents: 0,
+        otherCostCents: 0,
+        costConfirmed: true,
+        items: [{ id: Number((child.items as Array<Record<string, unknown>>)[0].id), machineCostCents, costConfirmed: true }],
+      },
+    });
+
+    // 只补了第一张子单：主单毛利仍待补，不能提前算钱。
+    expect((await saveCosts(first, 500, 300)).statusCode).toBe(200);
+    const partial = await app.inject({ method: 'GET', url: `/api/finance/orders/${masterId}` });
+    expect(partial.statusCode).toBe(200);
+    expect(partial.json().data.order.id).toBe(masterId);
+    expect(partial.json().data.profit.costComplete).toBe(false);
+
+    // 第二张子单补完：主单毛利 = 主单应收 5000 − (子单1 2×500+300 + 子单2 3×400+200)。
+    expect((await saveCosts(second, 400, 200)).statusCode).toBe(200);
+    const detail = await app.inject({ method: 'GET', url: `/api/finance/orders/${masterId}` });
+    expect(detail.statusCode).toBe(200);
+    const profit = detail.json().data.profit;
+    expect(profit).toMatchObject({
+      costComplete: true,
+      totalCostCents: 2700,
+      profitCents: 2300,
+      missingItemCount: 0,
+    });
+
+    // 财务列表的主单行同样按汇总口径给出成本与毛利。
+    const list = await app.inject({ method: 'GET', url: '/api/finance/orders?query=' + encodeURIComponent(created.order_no as string) });
+    expect(list.statusCode).toBe(200);
+    const row = list.json().data.rows.find((item: Record<string, unknown>) => Number(item.orderId) === masterId);
+    expect(row).toMatchObject({ costCents: 2700, profitCents: 2300, costComplete: true });
+    database.close();
+  });
+
+  it('子单合并回主单后成本不重复计算', async () => {
+    const { app, database } = await makeContext();
+    const created = await createOrder(app, {
+      items: [{ name: '回并产品', sku: 'BACK-001', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 4, unitPriceCents: 1000 }],
+    });
+    const masterId = created.id;
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${masterId}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: created.items[0].id, quantity: 2 }] },
+        { items: [{ orderItemId: created.items[0].id, quantity: 2 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+    const [first, second] = split.json().data.splitOrders;
+    for (const child of [first, second]) {
+      const saved = await app.inject({
+        method: 'PATCH',
+        url: `/api/orders/${Number(child.id)}/costs`,
+        payload: {
+          logisticsCostCents: 0,
+          labelCostCents: 0,
+          otherCostCents: 0,
+          costConfirmed: true,
+          items: [{ id: Number((child.items as Array<Record<string, unknown>>)[0].id), machineCostCents: 100, costConfirmed: true }],
+        },
+      });
+      expect(saved.statusCode).toBe(200);
+    }
+    const merged = await app.inject({
+      method: 'POST',
+      url: '/api/orders/merge',
+      payload: { orderIds: [Number(first.id), Number(second.id)], masterOrderId: masterId },
+    });
+    expect(merged.statusCode).toBe(200);
+
+    // 4 件 × 100 = 400，合并回主单的子单（merged_back）不能再算一遍。
+    const detail = await app.inject({ method: 'GET', url: `/api/finance/orders/${masterId}` });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().data.profit).toMatchObject({
+      costComplete: true,
+      totalCostCents: 400,
+      profitCents: 3600,
+    });
+    database.close();
+  });
+
   it('拒绝单张子单、非法数量、未分完数量和已有发货记录的拆分', async () => {
     const { app, database } = await makeContext();
     const created = await createOrder(app, {

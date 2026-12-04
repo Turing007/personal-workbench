@@ -369,12 +369,21 @@ export class OrderSplitMergeService {
     }
     const shippingCents = numberValue(master.shipping_cents);
     const amountCents = mergedItems.reduce((sum, item) => sum + (item.amountCents ?? 0), 0) + shippingCents;
+    // 子单补录的整单费用随产品行一起并回主单，否则合并后成本会凭空少一块。
+    const mergedOrderCosts = [master, ...children];
+    const otherCostNotes = [...new Set(mergedOrderCosts.map((detail) => text(detail.other_cost_note).trim()).filter(Boolean))];
 
     this.repositories.deleteStickerConsumeTransactions([masterId, ...childIds]);
     this.repositories.deleteCartonLabelsForOrders([masterId, ...childIds]);
     this.repositories.updateOrder(masterId, this.updatedHeaderInput(master, mergedItems, {
       amountCents,
       shippingCents,
+      logisticsCostCents: sumNullableCents(mergedOrderCosts.map((detail) => detail.logistics_cost_cents)),
+      labelCostCents: sumNullableCents(mergedOrderCosts.map((detail) => detail.label_cost_cents)),
+      otherCostCents: sumNullableCents(mergedOrderCosts.map((detail) => detail.other_cost_cents)),
+      otherCostNote: otherCostNotes.join('；'),
+      // 主单本身没有产品行，成本完整与否取决于子单是否都勾了「整单成本已核对」。
+      costConfirmed: children.every((detail) => numberValue(detail.cost_confirmed) === 1),
     }));
     const mergedProductIds = new Set(mergedItems.flatMap((item) => item.customerProductId == null ? [] : [item.customerProductId]));
     const childContracts = children.flatMap((detail) => Array.isArray(detail.contracts) ? detail.contracts as Record<string, unknown>[] : []);

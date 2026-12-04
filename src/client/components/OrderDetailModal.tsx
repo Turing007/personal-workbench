@@ -22,6 +22,8 @@ export interface OrderDetailModalProps {
   order?: OrderDraft;
   onClose: () => void;
   onEditOrder?: (order: OrderDraft) => void;
+  /** 成本专用入口：拆分单/合并单不能整单编辑，但可以补录成本。 */
+  onEditCosts?: (order: OrderDraft) => void;
   onCopyOrder?: (order: OrderDraft) => void;
   onEditLabels?: (order: OrderDraft) => void;
   onPrintLabels?: (order: OrderDraft) => void;
@@ -124,6 +126,7 @@ export default function OrderDetailModal({
   order,
   onClose,
   onEditOrder,
+  onEditCosts,
   onCopyOrder,
   onEditLabels,
   onPrintLabels,
@@ -253,7 +256,13 @@ export default function OrderDetailModal({
         </section>}
 
         {quickOrder && <QuickCostBreakdown order={order} />}
-        {order.items.length > 0 && !quickOrder && <OrderProfitSummaryCard order={order} onEdit={onEditOrder ? () => onEditOrder(order) : undefined} />}
+        {!quickOrder && order.items.length > 0 && <OrderProfitSummaryCard order={order} onEdit={(onEditCosts ?? onEditOrder) ? () => (onEditCosts ?? onEditOrder)!(order) : undefined} />}
+        {!quickOrder && order.items.length === 0 && splitChildCount > 0 && (
+          <section style={{ display: 'grid', gap: 6, padding: 12, background: 'var(--tone-surface-frost)', borderRadius: 'var(--radius-ui)' }}>
+            <strong style={{ fontSize: 13 }}>成本按子单核算</strong>
+            <span style={{ color: 'var(--tone-text-soft)', fontSize: 12, lineHeight: 1.7 }}>产品行已拆分到 {splitChildCount} 张子单，请在子订单里补录成本；主单毛利按主单应收减去子单成本汇总。</span>
+          </section>
+        )}
 
         <section style={{ display: 'grid', gap: 9, padding: 12, background: 'var(--tone-surface-frost)', borderRadius: 'var(--radius-ui)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><UserRound size={15} /><strong style={{ fontSize: 13 }}>客户与收件信息</strong></div>
