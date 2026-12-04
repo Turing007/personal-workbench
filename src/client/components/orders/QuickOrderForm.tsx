@@ -15,7 +15,8 @@ import {
 import { useIsNarrow } from '../../use-is-narrow';
 import Modal from '../Modal';
 import NumberField from '../NumberField';
-import type { OrderDraft, OrderItemDraft } from '../OrderForm';
+import type { OrderContractDraft, OrderDraft, OrderItemDraft } from '../OrderForm';
+import OrderAttachmentField from './OrderAttachmentField';
 
 export interface QuickOrderFormProps {
   open: boolean;
@@ -96,7 +97,7 @@ function initialLines(order?: OrderDraft): QuickCostLine[] {
   return [emptyQuickCostLine(`quick-line-${Date.now()}`)];
 }
 
-export default function QuickOrderForm({ open, order, onSubmit, onClose }: QuickOrderFormProps) {
+export default function QuickOrderForm({ open, order, onSubmit, onClose, onNotify }: QuickOrderFormProps) {
   const narrow = useIsNarrow();
   const [orderNo, setOrderNo] = useState(() => order?.orderNo ?? '');
   const [orderedAt, setOrderedAt] = useState(() => dateOnlyValue(order?.orderedAt ?? dateInputValue()));
@@ -106,6 +107,8 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose }: Quick
   const [shippingCents, setShippingCents] = useState<number | null>(order?.logisticsCostCents ?? null);
   const [platformFeeCents, setPlatformFeeCents] = useState<number | null>(order?.quickCost?.platformFeeCents ?? null);
   const [receivedInput, setReceivedInput] = useState('');
+  const [contracts, setContracts] = useState<OrderContractDraft[]>(() => order?.contracts ?? []);
+  const [deletedContractIds, setDeletedContractIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -202,8 +205,8 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose }: Quick
       paymentProofs: [],
       orderDetail: order?.orderDetail ?? '',
       orderDetailImages: order?.orderDetailImages ?? [],
-      contracts: order?.contracts ?? [],
-      deletedContractIds: [],
+      contracts,
+      deletedContractIds,
       labels: [],
       status: order?.status ?? 'shipped',
       initialReceivedCents: order ? undefined : (amountCents > 0 ? amountCents : undefined),
@@ -300,6 +303,17 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose }: Quick
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: orderCostConfirmed ? 'var(--color-success)' : 'var(--color-warning-text)', fontSize: 11 }}><Calculator size={13} />{orderCostConfirmed ? '成本已核对' : '有产品行成本待补'}</span>
         </div>
       </section>
+
+      <OrderAttachmentField
+        contracts={contracts}
+        deletedContractIds={deletedContractIds}
+        onChange={(nextContracts, nextDeletedIds) => {
+          setContracts(nextContracts);
+          setDeletedContractIds(nextDeletedIds);
+        }}
+        onNotify={onNotify}
+        onError={setError}
+      />
 
       <div className="order-form-actions">
         <button type="button" className="button button-secondary" onClick={onClose}>取消</button>
