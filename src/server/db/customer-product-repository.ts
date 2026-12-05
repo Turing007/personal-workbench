@@ -407,6 +407,13 @@ export class CustomerProductRepository {
     return result.changes ? this.getById(id) : undefined;
   }
 
+  /** 产品备注（箱面作业指令）单独保存：与内部备注一样走轻量通道，不动产品其他字段。 */
+  updateLabelRequirement(id: number, labelRequirement: string): CustomerProduct | undefined {
+    const result = this.database.prepare('UPDATE customer_products SET label_requirement = ?, updated_at = ? WHERE id = ?')
+      .run(labelRequirement, new Date().toISOString(), id);
+    return result.changes ? this.getById(id) : undefined;
+  }
+
   updateStickerSettings(id: number, enabled: boolean, perSheet: number): CustomerProduct | undefined {
     // 贴标开关与每张数量属于辅助设置：不刷新 updated_at，避免列表按更新时间跳动。
     const result = this.database.prepare('UPDATE customer_products SET sticker_enabled = ?, sticker_per_sheet = ? WHERE id = ?')

@@ -216,7 +216,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
   const ordersEntryLoadedRef = useRef(false);
   const [ordersLoading, setOrdersLoading] = useState(true);
   const [ordersTotal, setOrdersTotal] = useState(0);
-  const [ordersTotals, setOrdersTotals] = useState<OrderListTotals>({ receivableCents: 0, receivedCents: 0, outstandingCents: 0 });
+  const [ordersTotals, setOrdersTotals] = useState<OrderListTotals>({ receivableCents: 0, receivedCents: 0, outstandingCents: 0, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 0 });
   const [orderStats, setOrderStats] = useState<OrderListStats>();
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [productSaving, setProductSaving] = useState(false);
@@ -436,7 +436,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
       const mapped = details.map((row) => mapOrderDetail(row as ApiOrderDetail | ApiOrderRow));
       setOrders(mapped);
       setOrdersTotal(result.total);
-      setOrdersTotals(result.totals ?? { receivableCents: 0, receivedCents: 0, outstandingCents: 0 });
+      setOrdersTotals(result.totals ?? { receivableCents: 0, receivedCents: 0, outstandingCents: 0, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 0 });
       if (stats) setOrderStats(stats);
       setLabelsByOrderId((current) => {
         const next = { ...current };

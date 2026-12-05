@@ -454,6 +454,15 @@ export async function registerCustomerProductRoutes(
     return sendSuccess(reply, saved);
   }, reply));
 
+  app.patch('/api/customer-products/:id/label-requirement', async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply,
+  ) => safeRoute(() => {
+    const saved = options.service.updateLabelRequirement(parseId(request.params.id), asRecord(request.body).labelRequirement);
+    if (!saved) throw new ApiError(404, 'NOT_FOUND', '客户产品不存在');
+    return sendSuccess(reply, saved);
+  }, reply));
+
   app.patch('/api/customer-products/:id/sticker-settings', async (
     request: FastifyRequest<{ Params: { id: string } }>,
     reply,

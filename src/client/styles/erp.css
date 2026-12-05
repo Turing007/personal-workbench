@@ -4881,6 +4881,9 @@
 .orders-page .orders-amount-summary .is-received b { color: var(--color-success); }
 .orders-page .orders-amount-summary .is-outstanding b { color: var(--color-danger); }
 .orders-page .orders-amount-summary .is-clear b { color: var(--color-success); }
+.orders-page .orders-amount-summary .is-profit b { color: var(--color-success); }
+.orders-page .orders-amount-summary .is-profit.is-loss b { color: var(--color-danger); }
+.orders-page .orders-amount-summary .is-profit small { margin-left: 5px; color: var(--color-warning-text); font-size: 10.5px; }
 .orders-page .orders-profit-toggle { flex: none; }
 @media (max-width: 900px) {
   .orders-page .orders-amount-summary {

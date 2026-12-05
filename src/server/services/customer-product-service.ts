@@ -106,6 +106,12 @@ export class CustomerProductService {
     return updated ? this.withTaxFlag(updated) : undefined;
   }
 
+  /** 产品备注（会印在箱面上）：同样单独保存，避免走整单产品校验。 */
+  updateLabelRequirement(id: number, value: unknown): CustomerProduct | undefined {
+    const updated = this.repository.updateLabelRequirement(id, String(value ?? '').trim());
+    return updated ? this.withTaxFlag(updated) : undefined;
+  }
+
   /** 标贴管理弹窗的开关与每张数量：独立保存，不经过整单产品校验。 */
   updateStickerSettings(id: number, input: { enabled?: unknown; perSheet?: unknown }): CustomerProduct | undefined {
     const enabled = Boolean(input.enabled);

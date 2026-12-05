@@ -14,6 +14,7 @@ import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror }
 import { cartonLabelRequirement } from '../../shared/customers.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
 import { allowsEmptyTracking, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
+import { ORDER_COST_COMPLETE_SQL, ORDER_TOTAL_COST_SQL } from './order-cost-sql.js';
 import {
   aggregateOrderFinanceForMerge,
   getFinanceMasterSummaryRow,
@@ -1909,6 +1910,7 @@ export class DatabaseRepositories {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const count = Number(this.database.prepare(`SELECT COUNT(*) AS count FROM orders o ${where}`).get(...values)?.count ?? 0);
     // 表头汇总跟随当前筛选（渠道/时间/状态/搜索），跨分页；金额取财务主单，拆分单/子单不会重复计。
+    // 毛利只汇总成本完整的订单；子单财务清零且没有独立应收，不会重复计入。
     const totalsRow = this.database.prepare(`
       SELECT
         COALESCE(SUM(COALESCE(f.receivable_cents, 0)), 0) AS receivable_cents,
@@ -1917,7 +1919,11 @@ export class DatabaseRepositories {
           WHEN f.receivable_cents IS NULL THEN 0
           WHEN COALESCE(f.received_cents, 0) >= f.receivable_cents THEN 0
           ELSE f.receivable_cents - COALESCE(f.received_cents, 0)
-        END), 0) AS outstanding_cents
+        END), 0) AS outstanding_cents,
+        COALESCE(SUM(CASE WHEN o.finance_master_order_id IS NULL AND ${ORDER_COST_COMPLETE_SQL}
+          THEN o.amount_cents - ${ORDER_TOTAL_COST_SQL} ELSE 0 END), 0) AS profit_cents,
+        COALESCE(SUM(CASE WHEN o.finance_master_order_id IS NULL AND ${ORDER_COST_COMPLETE_SQL} THEN 1 ELSE 0 END), 0) AS profit_order_count,
+        COALESCE(SUM(CASE WHEN o.finance_master_order_id IS NULL AND NOT ${ORDER_COST_COMPLETE_SQL} THEN 1 ELSE 0 END), 0) AS cost_pending_order_count
       FROM orders o LEFT JOIN order_finance f ON f.order_id = o.id ${where}
     `).get(...values) as Record<string, unknown> | undefined;
     const rows = this.database
@@ -1952,6 +1958,9 @@ export class DatabaseRepositories {
         receivableCents: Number(totalsRow?.receivable_cents ?? 0),
         receivedCents: Number(totalsRow?.received_cents ?? 0),
         outstandingCents: Number(totalsRow?.outstanding_cents ?? 0),
+        profitCents: Number(totalsRow?.profit_cents ?? 0),
+        profitOrderCount: Number(totalsRow?.profit_order_count ?? 0),
+        costPendingOrderCount: Number(totalsRow?.cost_pending_order_count ?? 0),
       },
     };
   }

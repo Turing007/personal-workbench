@@ -620,6 +620,11 @@ export interface OrderListTotals {
   receivableCents: number;
   receivedCents: number;
   outstandingCents: number;
+  /** 成本完整的订单毛利合计（拆分主单按子单汇总，子单不重复）。 */
+  profitCents: number;
+  profitOrderCount: number;
+  /** 成本还没核对完整、暂不计入毛利的订单数。 */
+  costPendingOrderCount: number;
 }
 
 export interface OrderListResult extends ListResponse<ApiOrderRow> {
@@ -1139,6 +1144,11 @@ export function updateCustomerProductStickerSettings(productId: number | string,
 
 export function updateCustomerProductRemark(productId: number | string, remark: string) {
   return request<SharedCustomerProduct>(`/api/customer-products/${productId}/remark`, { method: 'PATCH', body: JSON.stringify({ remark }) }).then(mapCustomerProduct);
+}
+
+/** 产品备注（印在箱面上）单独保存，不动产品其他字段。 */
+export function updateCustomerProductLabelRequirement(productId: number | string, labelRequirement: string) {
+  return request<SharedCustomerProduct>(`/api/customer-products/${productId}/label-requirement`, { method: 'PATCH', body: JSON.stringify({ labelRequirement }) }).then(mapCustomerProduct);
 }
 
 export function getCustomerProducts(customerId: number, filters: CustomerProductListFilters = {}) {

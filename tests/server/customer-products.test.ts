@@ -481,6 +481,17 @@ describe('按客户维护的产品 API', () => {
     expect(remark.statusCode).toBe(200);
     expect(remark.json().data.remark).toBe('新备注\n第二行');
 
+    // 产品备注（印在箱面上）与内部备注一样支持单独保存，不动其他字段。
+    const labelRequirement = await authInject(app, {
+      method: 'PATCH',
+      url: `/api/customer-products/${created.id}/label-requirement`,
+      payload: { labelRequirement: '  外箱贴条码箱唛  ' },
+    });
+    expect(labelRequirement.statusCode).toBe(200);
+    expect(labelRequirement.json().data.labelRequirement).toBe('外箱贴条码箱唛');
+    expect(labelRequirement.json().data.remark).toBe('新备注\n第二行');
+    expect(labelRequirement.json().data.name).toBe(created.name);
+
     const sticker = await authInject(app, {
       method: 'PATCH',
       url: `/api/customer-products/${created.id}/sticker-settings`,

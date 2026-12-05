@@ -1453,13 +1453,23 @@ describe('订单列表金额汇总', () => {
     expect(page.statusCode).toBe(200);
     expect(page.json().data.total).toBe(2);
     expect(page.json().data.rows).toHaveLength(1);
-    expect(page.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500 });
+    expect(page.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 2 });
 
     const searched = await app.inject({ method: 'GET', url: `/api/orders?channel=online&q=${encodeURIComponent('SO-SUM-1')}` });
-    expect(searched.json().data.totals).toEqual({ receivableCents: 2000, receivedCents: 500, outstandingCents: 1500 });
+    expect(searched.json().data.totals).toEqual({ receivableCents: 2000, receivedCents: 500, outstandingCents: 1500, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 1 });
 
     const offline = await app.inject({ method: 'GET', url: '/api/orders?channel=offline' });
-    expect(offline.json().data.totals).toEqual({ receivableCents: 1000, receivedCents: 0, outstandingCents: 1000 });
+    expect(offline.json().data.totals).toEqual({ receivableCents: 1000, receivedCents: 0, outstandingCents: 1000, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 1 });
+
+    // 给第一单补录成本并确认：毛利 = 2000 - 2 件 × 400 = 1200，只统计成本完整的单。
+    const costUpdate = await app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${first.id}/costs`,
+      payload: { items: [{ id: Number(first.items[0].id), machineCostCents: 400, costConfirmed: true }], costConfirmed: true },
+    });
+    expect(costUpdate.statusCode).toBe(200);
+    const withProfit = await app.inject({ method: 'GET', url: '/api/orders?channel=online&pageSize=200' });
+    expect(withProfit.json().data.totals).toMatchObject({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500, profitCents: 1200, profitOrderCount: 1, costPendingOrderCount: 1 });
 
     // 拆成两张子单：主单保留应收与收款，子单财务清零，汇总不能被行数放大。
     const split = await app.inject({
@@ -1473,7 +1483,8 @@ describe('订单列表金额汇总', () => {
     expect(split.statusCode).toBe(201);
     const afterSplit = await app.inject({ method: 'GET', url: '/api/orders?channel=online&pageSize=200' });
     expect(afterSplit.json().data.rows.length).toBeGreaterThan(2);
-    expect(afterSplit.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500 });
+    // 子单还没勾「整单成本已核对」，拆分主单暂时不计毛利；金额汇总不能被子单行放大。
+    expect(afterSplit.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 2 });
     await app.close();
     database.close();
   });

@@ -24,6 +24,7 @@ import {
   type PaymentProofStatus,
   type InvoiceStatus,
 } from '../../shared/finance.js';
+import { ORDER_COST_COMPLETE_SQL, ORDER_TOTAL_COST_SQL } from './order-cost-sql.js';
 import type { CompanyReceiptBreakdownRow, CompanyStatsRow } from '../../shared/companies.js';
 import { UNASSIGNED_COMPANY_NAME } from '../../shared/companies.js';
 import type { OrderProfitSummary } from '../../shared/order-profit.js';
@@ -37,40 +38,6 @@ import {
 } from './order-finance-group.js';
 
 interface SqlRow { [key: string]: unknown }
-
-// 拆分把产品行移到了子单，主单只保留财务；成本核算必须按「主单 + 有效子单」汇总。
-// 有效子单：还挂在主单下的拆分子单；合并回主单（merged_back）的行已经并回主单，不能重复计算。
-const GROUP_CHILD_ORDER_SQL = `(
-  SELECT child.id FROM orders child
-  WHERE child.split_from_order_id = o.id AND child.status <> 'merged_back'
-)`;
-const GROUP_ITEM_SCOPE_SQL = `(oi.order_id = o.id OR oi.order_id IN ${GROUP_CHILD_ORDER_SQL})`;
-const ORDER_ITEM_COST_SQL = `(
-  SELECT COALESCE(SUM(oi.quantity * (
-    COALESCE(oi.machine_cost_cents, 0) + COALESCE(oi.battery_cost_cents, 0) * COALESCE(oi.battery_count, 1) +
-    COALESCE(oi.charger_cost_cents, 0) + COALESCE(oi.packaging_cost_cents, 0) +
-    COALESCE(oi.accessory_cost_cents, 0) + COALESCE(oi.other_cost_cents, 0)
-  )), 0) FROM order_items oi WHERE ${GROUP_ITEM_SCOPE_SQL}
-)`;
-const ORDER_TOTAL_COST_SQL = `(
-  COALESCE(o.logistics_cost_cents, 0) + COALESCE(o.label_cost_cents, 0) +
-  COALESCE(o.other_cost_cents, 0) + (
-    SELECT COALESCE(SUM(COALESCE(child.logistics_cost_cents, 0) + COALESCE(child.label_cost_cents, 0) +
-      COALESCE(child.other_cost_cents, 0)), 0) FROM orders child
-    WHERE child.split_from_order_id = o.id AND child.status <> 'merged_back'
-  ) + ${ORDER_ITEM_COST_SQL}
-)`;
-// 成本完整：组内没有未核对的产品行；拆过的主单还要求每张有效子单都勾了「整单成本已核对」。
-const ORDER_COST_COMPLETE_SQL = `(
-  NOT EXISTS (
-    SELECT 1 FROM order_items oi WHERE ${GROUP_ITEM_SCOPE_SQL} AND COALESCE(oi.cost_confirmed, 0) = 0
-  ) AND (
-    CASE WHEN EXISTS ${GROUP_CHILD_ORDER_SQL} THEN NOT EXISTS (
-      SELECT 1 FROM orders child
-      WHERE child.split_from_order_id = o.id AND child.status <> 'merged_back' AND COALESCE(child.cost_confirmed, 0) <> 1
-    ) ELSE COALESCE(o.cost_confirmed, 0) = 1 END
-  )
-)`;
 
 export interface PaymentProofPersistenceInput {
   paymentDate: string | null;
