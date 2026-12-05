@@ -901,7 +901,6 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
           <StatusCards activeKey={activeStatusKey} counts={counts} onSelect={(key) => onOrdersQueryChange({ statuses: key === 'all' ? [] : [key], page: 1 })} />
         </div>
         <div className="orders-toolbar-right">
-          {!shippingViewActive && <button type="button" className="icon-button orders-profit-toggle" title={profitVisible ? '隐藏毛利' : '显示毛利'} aria-label={profitVisible ? '隐藏毛利' : '显示毛利'} aria-pressed={!profitVisible} onClick={toggleProfitVisible}>{profitVisible ? <Eye size={16} /> : <EyeOff size={16} />}</button>}
           <OrdersFilterPanel
             dateFrom={ordersQuery.dateFrom}
             dateTo={ordersQuery.dateTo}
@@ -921,6 +920,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         <span className="is-received">已收<b>{money(ordersTotals?.receivedCents ?? 0)}</b></span>
         <span className={(ordersTotals?.outstandingCents ?? 0) > 0 ? 'is-outstanding' : 'is-clear'}>未收<b>{money(ordersTotals?.outstandingCents ?? 0)}</b></span>
         {profitVisible && <span className={`is-profit${(ordersTotals?.profitCents ?? 0) < 0 ? ' is-loss' : ''}`} title={`只统计成本已核对完整的 ${ordersTotals?.profitOrderCount ?? 0} 单；还有 ${ordersTotals?.costPendingOrderCount ?? 0} 单成本待补，暂不计入`}>毛利<b>{money(ordersTotals?.profitCents ?? 0)}</b>{ordersTotals?.costPendingOrderCount ? <small>{ordersTotals.costPendingOrderCount} 单待补</small> : null}</span>}
+        <button type="button" className="icon-button orders-profit-toggle" title={profitVisible ? '隐藏毛利' : '显示毛利'} aria-label={profitVisible ? '隐藏毛利' : '显示毛利'} aria-pressed={!profitVisible} onClick={toggleProfitVisible}>{profitVisible ? <Eye size={16} /> : <EyeOff size={16} />}</button>
       </div>}
       {shippingViewActive ? <>
       <div className="table-scroll orders-table-desktop orders-shipping-table-wrap">

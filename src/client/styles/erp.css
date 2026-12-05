@@ -1413,17 +1413,25 @@
     box-shadow: none;
   }
 
+  /* 手机端状态卡压成一行横向滑动，省掉一整行高度；全部订单仍在最前。 */
   .orders-page .orders-table-toolbar .status-cards {
     grid-column: 1 / -1;
     order: 1;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: nowrap;
     gap: 6px;
     height: auto;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
   }
+
+  .orders-page .orders-table-toolbar .status-cards::-webkit-scrollbar { display: none; }
 
   .orders-page .orders-table-toolbar .status-card {
     display: inline-flex;
+    flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
     justify-content: center;
@@ -1431,7 +1439,7 @@
     min-width: 0;
     height: 30px;
     min-height: 30px;
-    padding: 0 6px;
+    padding: 0 10px;
     border: 1px solid var(--erp-border);
     border-radius: 999px;
     background: var(--erp-surface);
@@ -1473,12 +1481,15 @@
   .orders-page .orders-table-toolbar .status-card.is-empty { opacity: .6; }
   .orders-page .orders-table-toolbar .status-card.is-empty.is-active { opacity: 1; }
 
-  .orders-page .orders-table-toolbar .toolbar-count {
+  /* 手机端条数在「全部订单」状态卡和底部分页都有，工具条不再重复占一行。 */
+  .orders-page .orders-table-toolbar .toolbar-count { display: none; }
+
+  /* 刷新 / 筛选 / 快速 / 新建合并到同一行：左侧次要操作，右侧新建入口。 */
+  .orders-page .orders-table-toolbar .orders-status-filter {
     order: 2;
-    justify-self: start;
-    margin: 0;
-    color: var(--erp-muted);
-    font-size: 11px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 10px;
   }
 
   .orders-page .orders-table-toolbar .orders-refresh-inline {
@@ -1489,7 +1500,7 @@
   }
 
   .orders-page .orders-create-actions {
-    order: 3;
+    order: 2;
     justify-self: end;
     gap: 6px;
   }
@@ -4887,14 +4898,22 @@
 .orders-page .orders-profit-toggle { flex: none; }
 @media (max-width: 900px) {
   .orders-page .orders-amount-summary {
-    justify-content: space-between;
+    position: relative;
+    justify-content: flex-start;
     gap: 3px 10px;
-    padding: 6px 2px 8px;
+    padding: 6px 32px 8px 2px;
     border-bottom: 0;
     background: transparent;
     font-size: 11px;
   }
   .orders-page .orders-amount-summary b { font-size: 12px; }
+  /* 小眼睛贴在汇总行右侧，不额外占一行。 */
+  .orders-page .orders-amount-summary .orders-profit-toggle {
+    position: absolute;
+    top: 50%;
+    right: 0;
+    transform: translateY(-50%);
+  }
 }
 
 /* ===== 订单列表时间筛选 ===== */
