@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, Eye, EyeOff, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Trash2, Truck, Zap } from 'lucide-react';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { autoPack } from '../../shared/packing';
 import LabelEditorModal, { type CartonLabel } from '../components/LabelEditorModal';
 import Modal from '../components/Modal';
@@ -225,18 +225,20 @@ function orderBoxCount(order: OrderDraft): number {
 }
 
 /** 手机端悬浮搜索框：下滑收起、回滑展开。收起状态只重渲染这个小组件，不牵动整页订单列表。 */
-function OrdersSearchBar({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function OrdersSearchBar({ value, onChange, refresh }: { value: string; onChange: (value: string) => void; refresh?: ReactNode }) {
   const narrow = useIsNarrow();
   const [focused, setFocused] = useState(false);
   const hidden = useHideOnScroll(narrow && !focused);
-  return <SearchInput
-    value={value}
-    onChange={onChange}
-    className={hidden ? 'is-scroll-hidden' : undefined}
-    onFocus={() => setFocused(true)}
-    onBlur={() => setFocused(false)}
-    placeholder="搜索订单号、客户、收件人、品名、SKU、规格"
-  />;
+  return <div className={`orders-search-row${hidden ? ' is-scroll-hidden' : ''}`}>
+    <SearchInput
+      value={value}
+      onChange={onChange}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      placeholder="搜索订单号、客户、收件人、品名、SKU、规格"
+    />
+    {refresh}
+  </div>;
 }
 
 export function fallbackLabels(order: OrderDraft): CartonLabel[] {
@@ -895,9 +897,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     <section className="table-panel orders-panel">
       <div className="page-toolbar table-toolbar orders-table-toolbar">
         <div className="orders-toolbar-left">
-          <OrdersSearchBar value={queryInput} onChange={setQueryInput} />
+          <OrdersSearchBar value={queryInput} onChange={setQueryInput} refresh={<OrderRefreshButton className="orders-refresh-inline" refreshing={refreshingOrders} disabled={!onRefreshOrders} onClick={() => { void refreshOrderList(); }} />} />
           <OrderRefreshButton className="orders-refresh-desktop" refreshing={refreshingOrders} disabled={!onRefreshOrders} onClick={() => { void refreshOrderList(); }} />
-          <OrderRefreshButton className="orders-refresh-inline" refreshing={refreshingOrders} disabled={!onRefreshOrders} onClick={() => { void refreshOrderList(); }} />
           <StatusCards activeKey={activeStatusKey} counts={counts} onSelect={(key) => onOrdersQueryChange({ statuses: key === 'all' ? [] : [key], page: 1 })} />
         </div>
         <div className="orders-toolbar-right">

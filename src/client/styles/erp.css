@@ -1001,6 +1001,8 @@
 .orders-refresh-inline { display: none; }
 @media (min-width: 1200px) { .orders-refresh-desktop { display: inline-flex; } }
 @media (max-width: 1199px) { .orders-refresh-inline { display: inline-flex; } }
+/* 搜索框 + 刷新：桌面摊平为普通工具条元素；手机端在 app.css 里合并成一条悬浮栏。 */
+.orders-search-row { display: contents; }
 
 @media (min-width: 901px) {
   .orders-page {
@@ -1397,7 +1399,7 @@
 
   .orders-page .orders-table-toolbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px 8px;
     padding: 0 0 8px;
     border-bottom: 0;
@@ -1413,25 +1415,18 @@
     box-shadow: none;
   }
 
-  /* 手机端状态卡压成一行横向滑动，省掉一整行高度；全部订单仍在最前。 */
+  /* 手机端状态卡固定 4 列两行：一眼看全，不做横向滑动。 */
   .orders-page .orders-table-toolbar .status-cards {
     grid-column: 1 / -1;
     order: 1;
-    display: flex;
-    flex-wrap: nowrap;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
     height: auto;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
   }
-
-  .orders-page .orders-table-toolbar .status-cards::-webkit-scrollbar { display: none; }
 
   .orders-page .orders-table-toolbar .status-card {
     display: inline-flex;
-    flex: 0 0 auto;
     flex-direction: row;
     align-items: center;
     justify-content: center;
@@ -1439,7 +1434,7 @@
     min-width: 0;
     height: 30px;
     min-height: 30px;
-    padding: 0 10px;
+    padding: 0 6px;
     border: 1px solid var(--erp-border);
     border-radius: 999px;
     background: var(--erp-surface);
@@ -1490,13 +1485,6 @@
     height: 30px;
     min-height: 30px;
     padding: 0 10px;
-  }
-
-  .orders-page .orders-table-toolbar .orders-refresh-inline {
-    order: 2;
-    height: 30px;
-    min-height: 30px;
-    padding: 0 8px;
   }
 
   .orders-page .orders-create-actions {

@@ -6928,7 +6928,7 @@ select {
 }
 
 @media (max-width: 900px) {
-  /* 手机端尽量把空间留给订单列表：整块页头（标题 + 副标题）收起，状态卡改单行横滑 */
+  /* 手机端尽量把空间留给订单列表：整块页头（标题 + 副标题）收起，状态卡固定两行 */
   .orders-page .orders-page-heading { display: none; }
 
   /* 悬浮搜索框固定在视口顶部（页头已收起），页面顶部预留等高空间避免压住状态卡。
@@ -6938,23 +6938,38 @@ select {
   .orders-page { padding-top: calc(56px + env(safe-area-inset-top, 0px)); }
   .page-shell.orders-page { animation: none; }
 
-  .orders-page .orders-table-toolbar .search-control {
+  /* 搜索框和刷新按钮合成一条悬浮栏，一起下滑收起、回滑展开。 */
+  .orders-page .orders-search-row {
     position: fixed;
     top: calc(var(--env-banner-h, 0px) + var(--space-4) + env(safe-area-inset-top, 0px));
     right: var(--space-4);
     left: var(--space-4);
     z-index: var(--z-sidebar);
-    flex: none;
-    min-width: 0;
-    max-width: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
     transition: transform var(--ease-standard), opacity var(--ease-standard);
   }
-  .orders-page .orders-table-toolbar .search-control input {
+  .orders-page .orders-search-row .search-control {
+    position: static;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+  .orders-page .orders-search-row .search-control input {
     height: 40px;
     background: var(--color-surface);
     box-shadow: var(--shadow-popover);
   }
-  .orders-page .orders-table-toolbar .search-control.is-scroll-hidden {
+  .orders-page .orders-search-row .orders-refresh-inline {
+    flex: none;
+    height: 40px;
+    min-height: 40px;
+    padding: 0 12px;
+    background: var(--color-surface);
+    box-shadow: var(--shadow-popover);
+  }
+  .orders-page .orders-search-row.is-scroll-hidden {
     transform: translateY(calc(-100% - var(--space-6)));
     opacity: 0;
     pointer-events: none;
