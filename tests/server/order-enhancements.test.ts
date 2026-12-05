@@ -1410,3 +1410,71 @@ describe('订单渠道', () => {
     database.close();
   });
 });
+
+describe('订单列表金额汇总', () => {
+  const insertReceipt = (database: ReturnType<typeof openDatabase>, orderId: number, amountCents: number) => {
+    const now = new Date().toISOString();
+    database.prepare(
+      `INSERT INTO finance_receipts (order_id, received_at, amount_cents, payment_method, created_at, updated_at)
+       VALUES (?, '2026-08-11', ?, '银行转账', ?, ?)`,
+    ).run(orderId, amountCents, now, now);
+    const finance = database.prepare('SELECT receivable_cents, received_cents FROM order_finance WHERE order_id = ?').get(orderId) as Record<string, unknown>;
+    const receivedCents = Number(finance.received_cents ?? 0) + amountCents;
+    const receivableCents = Number(finance.receivable_cents ?? 0);
+    const paymentStatus = receivedCents === 0 ? 'unpaid' : receivedCents < receivableCents ? 'partial' : receivedCents === receivableCents ? 'paid' : 'overpaid';
+    database.prepare(
+      'UPDATE order_finance SET received_cents = ?, outstanding_cents = ?, payment_status = ?, updated_at = ? WHERE order_id = ?',
+    ).run(receivedCents, Math.max(receivableCents - receivedCents, 0), paymentStatus, now, orderId);
+  };
+
+  it('按当前筛选跨分页汇总应收/已收/未收，拆分主单不重复计入', async () => {
+    const { app, database } = await makeContext();
+    const create = async (orderNo: string, channel: 'online' | 'offline', quantity: number) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/orders',
+        payload: orderInput({
+          orderNo,
+          channel,
+          items: [{ name: '汇总产品', sku: 'SUM-001', specification: '标准', packagingName: '彩盒', packCount: 10, quantity, unitPriceCents: 1000 }],
+        }),
+      });
+      expect(response.statusCode).toBe(201);
+      return response.json().data as { id: number; items: Array<Record<string, unknown>> };
+    };
+    const first = await create('SO-SUM-1', 'online', 2);
+    const second = await create('SO-SUM-2', 'online', 3);
+    await create('SO-SUM-3', 'offline', 1);
+    insertReceipt(database, first.id, 500);
+    // 多收的订单不能抵掉其他订单的未收：second 收 3500 / 应收 3000，只贡献 0 未收。
+    insertReceipt(database, second.id, 3500);
+
+    const page = await app.inject({ method: 'GET', url: '/api/orders?channel=online&page=1&pageSize=1' });
+    expect(page.statusCode).toBe(200);
+    expect(page.json().data.total).toBe(2);
+    expect(page.json().data.rows).toHaveLength(1);
+    expect(page.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500 });
+
+    const searched = await app.inject({ method: 'GET', url: `/api/orders?channel=online&q=${encodeURIComponent('SO-SUM-1')}` });
+    expect(searched.json().data.totals).toEqual({ receivableCents: 2000, receivedCents: 500, outstandingCents: 1500 });
+
+    const offline = await app.inject({ method: 'GET', url: '/api/orders?channel=offline' });
+    expect(offline.json().data.totals).toEqual({ receivableCents: 1000, receivedCents: 0, outstandingCents: 1000 });
+
+    // 拆成两张子单：主单保留应收与收款，子单财务清零，汇总不能被行数放大。
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${first.id}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: first.items[0].id, quantity: 1 }] },
+        { items: [{ orderItemId: first.items[0].id, quantity: 1 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+    const afterSplit = await app.inject({ method: 'GET', url: '/api/orders?channel=online&pageSize=200' });
+    expect(afterSplit.json().data.rows.length).toBeGreaterThan(2);
+    expect(afterSplit.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500 });
+    await app.close();
+    database.close();
+  });
+});

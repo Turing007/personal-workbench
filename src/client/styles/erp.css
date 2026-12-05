@@ -4858,6 +4858,42 @@
 .orders-page .orders-normal-table tbody tr:hover td { background: var(--erp-surface-muted); }
 .orders-page .orders-normal-table tbody tr.order-row-gap:hover td.order-row-gap-cell { background: transparent; }
 
+/* 订单金额汇总条：跟随当前筛选（跨分页），右对齐；小眼睛开关在工具条右侧 */
+.orders-page .orders-amount-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 4px 18px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--erp-divider);
+  background: var(--erp-surface);
+  color: var(--erp-muted);
+  font-size: 12px;
+}
+.orders-page .orders-amount-summary span { white-space: nowrap; }
+.orders-page .orders-amount-summary b {
+  margin-left: 5px;
+  color: var(--erp-text);
+  font-size: 13px;
+  font-weight: 650;
+}
+.orders-page .orders-amount-summary .is-received b { color: var(--color-success); }
+.orders-page .orders-amount-summary .is-outstanding b { color: var(--color-danger); }
+.orders-page .orders-amount-summary .is-clear b { color: var(--color-success); }
+.orders-page .orders-profit-toggle { flex: none; }
+@media (max-width: 900px) {
+  .orders-page .orders-amount-summary {
+    justify-content: space-between;
+    gap: 3px 10px;
+    padding: 6px 2px 8px;
+    border-bottom: 0;
+    background: transparent;
+    font-size: 11px;
+  }
+  .orders-page .orders-amount-summary b { font-size: 12px; }
+}
+
 /* ===== 订单列表时间筛选 ===== */
 .orders-date-filter,
 .orders-status-filter {

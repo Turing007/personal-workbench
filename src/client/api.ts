@@ -616,6 +616,17 @@ export interface OrderListStats {
   unassignedCompanyCount: number;
 }
 
+export interface OrderListTotals {
+  receivableCents: number;
+  receivedCents: number;
+  outstandingCents: number;
+}
+
+export interface OrderListResult extends ListResponse<ApiOrderRow> {
+  /** 当前筛选结果（跨分页）的应收/已收/未收合计。 */
+  totals: OrderListTotals;
+}
+
 export function getOrders(params: {
   status?: 'all' | OrderListStatus;
   statuses?: readonly OrderListStatus[];
@@ -635,7 +646,7 @@ export function getOrders(params: {
   if (params.dateTo) query.set('dateTo', params.dateTo);
   query.set('page', String(params.page ?? 1));
   query.set('pageSize', String(params.pageSize ?? 50));
-  return request<ListResponse<ApiOrderRow>>(`/api/orders?${query.toString()}`);
+  return request<OrderListResult>(`/api/orders?${query.toString()}`);
 }
 
 export function getOrderStats(params: { channel?: OrderChannel; dateFrom?: string; dateTo?: string } = {}) {
