@@ -4829,25 +4829,34 @@
 .order-split-products-note { display: inline-flex; align-items: center; padding: 4px 8px; border: 1px dashed var(--color-accent-border); border-radius: var(--radius-ui); background: var(--color-accent-soft); color: var(--tone-accent-text); font-size: 11px; }
 .order-merge-master.is-note { justify-self: end; color: var(--tone-accent-text); }
 
-/* ---------- 订单列表：每张订单独立成卡片行，行间留一点间距，避免多单连成一片 ---------- */
-.orders-page .orders-normal-table { border-collapse: separate; border-spacing: 0 6px; }
+/* ---------- 订单列表：按「订单组」成卡片，不同订单之间才隔开，主单和子单连成一组 ---------- */
+.orders-page .orders-normal-table { border-collapse: separate; border-spacing: 0; }
 .orders-page .orders-normal-table tbody td {
-  border-top: 1px solid var(--erp-border);
+  border-top: 0;
   border-bottom: 1px solid var(--erp-border);
   background: var(--erp-surface);
 }
-.orders-page .orders-normal-table tbody td:first-child {
-  border-left: 1px solid var(--erp-border);
-  border-top-left-radius: var(--radius-ui);
-  border-bottom-left-radius: var(--radius-ui);
+/* 间隔行只出现在不同订单组之间，本身不画边框和底色 */
+.orders-page .orders-normal-table tbody tr.order-row-gap td.order-row-gap-cell {
+  height: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 0;
+  font-size: 0;
 }
-.orders-page .orders-normal-table tbody td:last-child {
-  border-right: 1px solid var(--erp-border);
-  border-top-right-radius: var(--radius-ui);
-  border-bottom-right-radius: var(--radius-ui);
-}
-.orders-page .orders-normal-table tbody tr:first-child td { border-top: 1px solid var(--erp-border); }
+.orders-page .orders-normal-table tbody td:first-child { border-left: 1px solid var(--erp-border); }
+.orders-page .orders-normal-table tbody td:last-child { border-right: 1px solid var(--erp-border); }
+/* 新订单组的第一行（普通订单或拆分主单）补顶部边框和上方圆角 */
+.orders-page .orders-normal-table tbody tr:not(.is-split-child) td { border-top: 1px solid var(--erp-border); }
+.orders-page .orders-normal-table tbody tr:not(.is-split-child) td:first-child { border-top-left-radius: var(--radius-ui); }
+.orders-page .orders-normal-table tbody tr:not(.is-split-child) td:last-child { border-top-right-radius: var(--radius-ui); }
+.orders-page .orders-normal-table tbody tr.is-split-master td { border-top-color: var(--color-accent-border); }
+/* 组最后一行才收底部圆角：拆分主单的尾巴落在最后一张子单 */
+.orders-page .orders-normal-table tbody tr.is-order-group-end td:first-child { border-bottom-left-radius: var(--radius-ui); }
+.orders-page .orders-normal-table tbody tr.is-order-group-end td:last-child { border-bottom-right-radius: var(--radius-ui); }
 .orders-page .orders-normal-table tbody tr:hover td { background: var(--erp-surface-muted); }
+.orders-page .orders-normal-table tbody tr.order-row-gap:hover td.order-row-gap-cell { background: transparent; }
 
 /* ===== 订单列表时间筛选 ===== */
 .orders-date-filter,

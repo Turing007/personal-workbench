@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Trash2, Truck, Zap } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { autoPack } from '../../shared/packing';
 import LabelEditorModal, { type CartonLabel } from '../components/LabelEditorModal';
 import Modal from '../components/Modal';
@@ -594,6 +594,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     else onNotify?.('复制失败，请手动选择文本复制', 'error');
   };
   const showAttachmentColumn = visibleOrders.some((order) => (order.contracts?.length ?? 0) > 0 || (order.stickerAttachments?.length ?? 0) > 0);
+  // 表头列数：勾选列 + 8 个固定列 + 可选的附件列；间隔行要跨满整行。
+  const orderTableColumnCount = 9 + (showAttachmentColumn ? 1 : 0);
 
   const openLabels = (order: OrderDraft) => {
     setLabelOrder(order);
@@ -968,7 +970,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             ['状态', 'order-status-cell'],
             ['操作', 'order-ops-cell'],
           ].map(([title, className]) => <th key={title} className={className}>{title}</th>)}</tr></thead>
-          <tbody>{displayRows.map(({ order, depth, childCount, canExpand, expanded }) => {
+          <tbody>{displayRows.map(({ order, depth, childCount, canExpand, expanded }, rowIndex) => {
             const id = orderKey(order); const boxCount = orderBoxCount(order);
             const archived = isArchivedOrderStatus(order.status);
             const splitChild = isSplitChildOrder(order);
@@ -985,7 +987,11 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
               otherCostCents: order.otherCostCents,
               costConfirmed: order.costConfirmed,
             });
-            return <tr key={id} className={`${depth > 0 ? 'is-split-child' : ''}${childCount > 0 ? ' is-split-master' : ''}`}>
+            // 子单和主单是同一个订单组：组内不隔开，只有不同订单之间才留间距。
+            const groupEnd = rowIndex === displayRows.length - 1 || displayRows[rowIndex + 1].depth === 0;
+            return <Fragment key={id}>
+              {depth === 0 && rowIndex > 0 && <tr className="order-row-gap" aria-hidden="true"><td className="order-row-gap-cell" colSpan={orderTableColumnCount} /></tr>}
+              <tr className={`${depth > 0 ? 'is-split-child' : ''}${childCount > 0 ? ' is-split-master' : ''}${groupEnd ? ' is-order-group-end' : ''}`}>
                 <td className="order-check-cell">{canExpand
                   ? <button type="button" className="split-expand-button" aria-label={expanded ? `收起 ${order.orderNo} 的子单` : `展开 ${order.orderNo} 的子单`} title={expanded ? '收起子单' : '展开子单'} onClick={() => toggleSplitMaster(Number(order.id))}>{expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
                   : <input type="checkbox" disabled={!isUnshippedOrder(order) || isDraftOrder(order)} checked={isUnshippedOrder(order) && !isDraftOrder(order) && selectedIds.includes(id)} onChange={() => setSelectedIds((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id])} aria-label={`选择订单${orderRef(order)}`} />}</td>
@@ -1012,7 +1018,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
                   ? <div className="status-sub is-printed" title={order.financeMasterOrderId != null ? `财务挂主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : '拆合归档订单'}>{order.status === 'split' ? ((order.splitChildCount ?? 0) > 0 ? `拆分主单 · ${order.splitChildCount} 张子单` : '财务主单') : '已并入主单'}{order.status !== 'split' && order.financeMasterOrderId != null && order.financeMasterOrderId !== Number(order.id) ? ` ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : ''}</div>
                   : <div className={`status-sub ${order.labelPrintedAt ? 'is-printed' : 'is-pending'}`} title={order.labelPrintedAt ? `箱唛打印时间：${formatDateTime(order.labelPrintedAt)}` : undefined}>{order.status === 'draft' ? '草稿订单，发布后进入流程' : order.labelPrintedAt ? '已打印箱唛' : '箱唛待打印'}</div>)}</td>
                 <td className="order-ops-cell">{renderOrderActions(order, { twoLine: true })}</td>
-              </tr>;
+              </tr>
+            </Fragment>;
           })}</tbody>
         </table>
         {!visibleOrders.length && <div className="table-state">{ordersLoading ? '正在加载订单…' : '暂无符合条件的订单'}</div>}
