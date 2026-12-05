@@ -417,6 +417,14 @@ export class OrderService {
     return updated;
   }
 
+  /** 订单备注单独保存：拆分/合并归档单不可改，其余（含拆分子单、快速单）允许。 */
+  updateRemark(orderId: number, value: unknown): boolean {
+    const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
+    if (!detail) return false;
+    if (isArchivedOrderStatus(detail.status)) throw new Error('已归档订单不能修改备注');
+    return this.repositories.updateOrderRemark(orderId, String(value ?? '').trim());
+  }
+
   /** 成本专用保存：拆分/合并单也允许补录，但不修改产品、金额、状态或财务。 */
   updateCosts(orderId: number, input: OrderCostUpdateInput) {
     const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;

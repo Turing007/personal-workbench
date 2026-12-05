@@ -733,6 +733,11 @@ export function saveOrder(draft: OrderDraft) {
   return request<ApiOrderDetail>(draft.id ? `/api/orders/${draft.id}` : '/api/orders', input);
 }
 
+/** 只保存订单备注；拆分/合并单的内容锁定不拦内部备注。 */
+export function updateOrderRemark(orderId: number | string, remark: string) {
+  return request<{ id: number; remark: string }>(`/api/orders/${orderId}/remark`, { method: 'PATCH', body: JSON.stringify({ remark }) });
+}
+
 /** 只保存成本快照；拆分/合并单也能补录，不影响产品、金额、状态和财务。 */
 export function updateOrderCosts(order: OrderDraft) {
   const orderId = Number(order.id);

@@ -717,6 +717,22 @@ describe('拆合归档保护', () => {
     expect(updateChild.statusCode).toBe(400);
     expect(updateChild.json().error.message).toContain('子单');
 
+    // 备注是内部信息，走独立通道：拆分子单可改，已归档主单不可改。
+    const childRemark = await app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${splitOrderId}/remark`,
+      payload: { remark: '  子单备注  ' },
+    });
+    expect(childRemark.statusCode).toBe(200);
+    expect(database.prepare('SELECT remark FROM orders WHERE id = ?').get(splitOrderId)).toMatchObject({ remark: '子单备注' });
+    const masterRemark = await app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${created.id}/remark`,
+      payload: { remark: '主单备注' },
+    });
+    expect(masterRemark.statusCode).toBe(400);
+    expect(masterRemark.json().error.message).toContain('归档');
+
     const masterCandidates = await app.inject({ method: 'GET', url: `/api/orders/${created.id}/merge-candidates` });
     expect(masterCandidates.json().data).toMatchObject({ canMerge: false });
     const childCandidates = await app.inject({ method: 'GET', url: `/api/orders/${splitOrderId}/merge-candidates` });

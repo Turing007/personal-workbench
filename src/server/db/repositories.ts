@@ -1701,6 +1701,14 @@ export class DatabaseRepositories {
     return Number(result.changes ?? 0) > 0;
   }
 
+  /** 订单备注单独保存：拆分/合并单的内容锁定不拦内部备注。 */
+  updateOrderRemark(orderId: number, remark: string): boolean {
+    const result = this.database
+      .prepare('UPDATE orders SET remark = ?, updated_at = ? WHERE id = ?')
+      .run(remark, now(), orderId);
+    return Number(result.changes ?? 0) > 0;
+  }
+
   /** 合箱后真实箱数 = 箱唛张数；没有箱唛时返回 null。 */
   private cartonLabelCount(database: DatabaseSync, orderId: number): number | null {
     const count = Number((database.prepare('SELECT COUNT(*) AS count FROM carton_labels WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);

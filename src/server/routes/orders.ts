@@ -704,6 +704,17 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     }, reply),
   );
 
+  // 订单备注单独保存：拆分/合并单的内容锁定不拦内部备注。
+  app.patch('/api/orders/:id/remark', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const orderId = parseId(request.params.id);
+      const remark = optionalText(asRecord(request.body).remark, 'remark', '订单备注') ?? '';
+      const saved = service.updateRemark(orderId, remark);
+      if (!saved) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, { id: orderId, remark });
+    }, reply),
+  );
+
   // 只更新成本快照：拆分单/合并单虽然锁定产品与金额，仍允许补录利润成本。
   app.patch('/api/orders/:id/costs', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
     safeRoute(() => {

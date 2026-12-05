@@ -20,7 +20,7 @@ import StatusCards from '../components/StatusCards';
 import { ORDER_CHANNELS, ORDER_CHANNEL_LABELS, ORDER_STATUS_LABELS_WITH_DRAFT, isArchivedOrderStatus, type OrderChannel } from '../../shared/domain';
 import { getOrderNextAction, getOrderRollbackAction, isDraftOrder, isUnshippedOrder, type BatchAdvanceAction, type OrderNextAction } from '../order-workflow';
 import { FINANCE_PAYMENT_STATUS_LABELS, isOrderPaymentCleared, type FinancePaymentStatus } from '../../shared/finance';
-import { getOrderFinance, mergeOrders, splitOrder, type ApiFinanceDetail, type OrderListStats, type OrderListTotals } from '../api';
+import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, type ApiFinanceDetail, type OrderListStats, type OrderListTotals } from '../api';
 import { pageWindow, totalPages } from '../pagination';
 import PaymentProofEditor, { type PaymentProofEditorHandle } from '../components/finance/PaymentProofEditor';
 import RefundEditor from '../components/finance/RefundEditor';
@@ -724,10 +724,17 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     setRemarkOrder(order);
     setRemarkDraft(order.remark ?? '');
   };
-  const saveRemark = () => {
+  const saveRemark = async () => {
     if (!remarkOrder) return;
-    onSaveOrder({ ...remarkOrder, remark: remarkDraft });
-    setRemarkOrder(undefined);
+    // 备注走独立通道：拆分子单的产品/金额被锁定，整单保存会被服务端拒绝。
+    try {
+      await updateOrderRemark(Number(remarkOrder.id), remarkDraft);
+      setRemarkOrder(undefined);
+      await onRefreshOrders?.();
+      onNotify?.('备注已保存', 'success');
+    } catch (error) {
+      onNotify?.(errorText(error, '备注保存失败'), 'error');
+    }
   };
   const openRecipientModal = (order: OrderDraft) => {
     if (order.status === 'shipped') return;
