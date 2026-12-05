@@ -48,6 +48,8 @@ export interface OrdersListQuery {
   dateTo?: string;
   /** 「全部」页签下的状态多选筛选；为空/未设置表示不限状态。 */
   statusFilter?: OrderStatus[];
+  /** 只看成本没核对完整的订单。 */
+  costPending?: boolean;
   page: number;
   pageSize: number;
 }
@@ -913,6 +915,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             dateFrom={ordersQuery.dateFrom}
             dateTo={ordersQuery.dateTo}
             statusFilter={ordersQuery.statusFilter}
+            costPending={ordersQuery.costPending}
             counts={counts}
             onChange={(patch) => onOrdersQueryChange({ ...patch, statuses: [], page: 1 })}
           />

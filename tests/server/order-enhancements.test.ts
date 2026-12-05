@@ -1489,3 +1489,75 @@ describe('订单列表金额汇总', () => {
     database.close();
   });
 });
+
+describe('订单列表成本待补筛选', () => {
+  it('只列出成本未核对完整的订单，拆分主单不参与', async () => {
+    const { app, database } = await makeContext();
+    const create = async (orderNo: string, withCost: boolean) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/api/orders',
+        payload: orderInput({
+          orderNo,
+          channel: 'offline',
+          items: [{ name: '成本产品', sku: 'COST-001', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 2, unitPriceCents: 1000 }],
+          ...(withCost ? { costConfirmed: true } : {}),
+        }),
+      });
+      expect(response.statusCode).toBe(201);
+      const data = response.json().data as { id: number; items: Array<Record<string, unknown>> };
+      if (withCost) {
+        const patch = await app.inject({
+          method: 'PATCH',
+          url: `/api/orders/${data.id}/costs`,
+          payload: { items: [{ id: Number(data.items[0].id), machineCostCents: 300, costConfirmed: true }], costConfirmed: true },
+        });
+        expect(patch.statusCode).toBe(200);
+      }
+      return data;
+    };
+
+    const pending = await create('SO-COST-PENDING', false);
+    const complete = await create('SO-COST-DONE', true);
+
+    const filtered = await app.inject({ method: 'GET', url: '/api/orders?channel=offline&costPending=1&pageSize=200' });
+    expect(filtered.statusCode).toBe(200);
+    const ids = filtered.json().data.rows.map((row: Record<string, unknown>) => row.id);
+    expect(ids).toContain(pending.id);
+    expect(ids).not.toContain(complete.id);
+    expect(filtered.json().data.total).toBe(1);
+
+    // 拆成两张子单：主单没有产品行、不参与；未补录成本的子单仍会被筛出。
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${pending.id}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: pending.items[0].id, quantity: 1 }] },
+        { items: [{ orderItemId: pending.items[0].id, quantity: 1 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+    const childIds = split.json().data.splitOrderIds as number[];
+    const afterSplit = await app.inject({ method: 'GET', url: '/api/orders?channel=offline&costPending=1&pageSize=200' });
+    const afterIds = afterSplit.json().data.rows.map((row: Record<string, unknown>) => row.id);
+    expect(afterIds).not.toContain(pending.id);
+    expect(afterIds).toEqual(expect.arrayContaining(childIds));
+    expect(afterIds).not.toContain(complete.id);
+
+    // 子单补录并确认后不再出现在待补筛选里。
+    for (const childId of childIds) {
+      const detail = await app.inject({ method: 'GET', url: `/api/orders/${childId}` });
+      const itemId = Number(detail.json().data.items[0].id);
+      const patch = await app.inject({
+        method: 'PATCH',
+        url: `/api/orders/${childId}/costs`,
+        payload: { items: [{ id: itemId, machineCostCents: 300, costConfirmed: true }], costConfirmed: true },
+      });
+      expect(patch.statusCode).toBe(200);
+    }
+    const cleared = await app.inject({ method: 'GET', url: '/api/orders?channel=offline&costPending=1&pageSize=200' });
+    expect(cleared.json().data.total).toBe(0);
+    await app.close();
+    database.close();
+  });
+});

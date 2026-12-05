@@ -639,6 +639,8 @@ export function getOrders(params: {
   q?: string;
   dateFrom?: string;
   dateTo?: string;
+  /** 只看成本没核对完整的订单。 */
+  costPending?: boolean;
   page?: number;
   pageSize?: number;
 } = {}) {
@@ -649,6 +651,7 @@ export function getOrders(params: {
   if (params.q?.trim()) query.set('q', params.q.trim());
   if (params.dateFrom) query.set('dateFrom', params.dateFrom);
   if (params.dateTo) query.set('dateTo', params.dateTo);
+  if (params.costPending) query.set('costPending', '1');
   query.set('page', String(params.page ?? 1));
   query.set('pageSize', String(params.pageSize ?? 50));
   return request<OrderListResult>(`/api/orders?${query.toString()}`);

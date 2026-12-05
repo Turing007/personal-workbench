@@ -411,7 +411,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     const effectiveStatuses = query.statuses.length ? query.statuses : (query.statusFilter ?? []);
     try {
       let [result, stats] = await Promise.all([
-        getOrders({ channel: query.channel, statuses: effectiveStatuses as never, q: query.q, dateFrom: query.dateFrom, dateTo: query.dateTo, page: query.page, pageSize: query.pageSize }),
+        getOrders({ channel: query.channel, statuses: effectiveStatuses as never, q: query.q, dateFrom: query.dateFrom, dateTo: query.dateTo, costPending: query.costPending, page: query.page, pageSize: query.pageSize }),
         // 统计失败不影响列表本身：徽标/状态数保持上一次的值即可。
         getOrderStats({ channel: query.channel, dateFrom: query.dateFrom, dateTo: query.dateTo }).catch(() => undefined),
       ]);
@@ -424,7 +424,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
           ordersQueryRef.current = lastQuery;
           setOrdersQuery(lastQuery);
           [result, stats] = await Promise.all([
-            getOrders({ channel: lastQuery.channel, statuses: (lastQuery.statuses.length ? lastQuery.statuses : (lastQuery.statusFilter ?? [])) as never, q: lastQuery.q, dateFrom: lastQuery.dateFrom, dateTo: lastQuery.dateTo, page: lastQuery.page, pageSize: lastQuery.pageSize }),
+            getOrders({ channel: lastQuery.channel, statuses: (lastQuery.statuses.length ? lastQuery.statuses : (lastQuery.statusFilter ?? [])) as never, q: lastQuery.q, dateFrom: lastQuery.dateFrom, dateTo: lastQuery.dateTo, costPending: lastQuery.costPending, page: lastQuery.page, pageSize: lastQuery.pageSize }),
             getOrderStats({ channel: lastQuery.channel, dateFrom: lastQuery.dateFrom, dateTo: lastQuery.dateTo }).catch(() => undefined),
           ]);
           if (seq !== ordersLoadSeq.current) return;

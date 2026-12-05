@@ -236,6 +236,8 @@ export interface OrderListFilters {
   /** 下单时间范围（YYYY-MM-DD，含首尾）。 */
   dateFrom?: string;
   dateTo?: string;
+  /** 只看成本没核对完整的订单：按订单自身产品行与整单确认判断，拆分主单（无产品行）不参与。 */
+  costPending?: boolean;
   page?: number;
   pageSize?: number;
 }
@@ -1904,6 +1906,17 @@ export class DatabaseRepositories {
     if (filters.dateTo) {
       conditions.push('date(o.ordered_at) <= ?');
       values.push(filters.dateTo);
+    }
+    if (filters.costPending) {
+      // 只按订单自身成本判断：有产品行，且整单未确认或存在未核对的产品行。
+      // 拆分主单没有产品行（成本在子单），不在这里出现，避免筛出无法补录的归档行。
+      conditions.push(`(
+        EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id)
+        AND (
+          COALESCE(o.cost_confirmed, 0) = 0
+          OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.cost_confirmed, 0) = 0)
+        )
+      )`);
     }
     if (query) {
       conditions.push(`(

@@ -9,8 +9,10 @@ export interface OrdersFilterPanelProps {
   dateFrom?: string;
   dateTo?: string;
   statusFilter?: OrderStatus[];
+  /** 只看成本没核对完整的订单。 */
+  costPending?: boolean;
   counts?: Partial<Record<'all' | OrderStatus, number>>;
-  onChange: (patch: { dateFrom?: string; dateTo?: string; statusFilter?: OrderStatus[] }) => void;
+  onChange: (patch: { dateFrom?: string; dateTo?: string; statusFilter?: OrderStatus[]; costPending?: boolean }) => void;
 }
 
 const TOTAL_STATUSES = STATUS_FILTER_OPTIONS.length;
@@ -41,22 +43,25 @@ function detectTimePreset(dateFrom?: string, dateTo?: string): string {
 }
 
 /** 订单筛选：时间（快捷 + 自定义）和状态多选放在同一个面板，工具条只留一个「筛选」入口。 */
-export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, counts = {}, onChange }: OrdersFilterPanelProps) {
+export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, costPending, counts = {}, onChange }: OrdersFilterPanelProps) {
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState('');
   const [draftTo, setDraftTo] = useState('');
   const [draftStatuses, setDraftStatuses] = useState<OrderStatus[]>(STATUS_FILTER_OPTIONS.map((option) => option.key));
+  const [draftCostPending, setDraftCostPending] = useState(false);
 
   const timeActive = Boolean(dateFrom || dateTo);
   const statusActive = Boolean(statusFilter && statusFilter.length > 0 && statusFilter.length < TOTAL_STATUSES);
-  const activeCount = (timeActive ? 1 : 0) + (statusActive ? 1 : 0);
+  const costActive = Boolean(costPending);
+  const activeCount = (timeActive ? 1 : 0) + (statusActive ? 1 : 0) + (costActive ? 1 : 0);
   const activePreset = detectTimePreset(dateFrom, dateTo);
 
   const openPanel = () => {
     setDraftFrom(dateFrom ?? '');
     setDraftTo(dateTo ?? '');
     setDraftStatuses(statusFilter ?? STATUS_FILTER_OPTIONS.map((option) => option.key));
+    setDraftCostPending(Boolean(costPending));
     setOpen(true);
   };
   const choosePreset = (key: string) => {
@@ -69,11 +74,12 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, coun
     onChange({
       ...range,
       statusFilter: draftStatuses.length === 0 || draftStatuses.length === TOTAL_STATUSES ? undefined : draftStatuses,
+      costPending: draftCostPending || undefined,
     });
     setOpen(false);
   };
   const reset = () => {
-    onChange({ dateFrom: undefined, dateTo: undefined, statusFilter: undefined });
+    onChange({ dateFrom: undefined, dateTo: undefined, statusFilter: undefined, costPending: undefined });
     setOpen(false);
   };
 
@@ -82,7 +88,7 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, coun
       ref={anchorRef}
       type="button"
       className={`orders-status-filter${activeCount ? ' is-active' : ''}`}
-      title="筛选：下单时间与订单状态"
+      title="筛选：下单时间、订单状态与成本待补"
       aria-haspopup="dialog"
       aria-expanded={open}
       onClick={() => (open ? setOpen(false) : openPanel())}
@@ -115,6 +121,14 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, coun
             </label>)}
           </div>
           <p className="orders-status-panel-hint">状态筛选在「全部」页签生效；全部取消视为不限状态。</p>
+        </section>
+        <section className="orders-filter-section">
+          <strong>成本</strong>
+          <label className="orders-status-option">
+            <input type="checkbox" checked={draftCostPending} onChange={(event) => setDraftCostPending(event.target.checked)} />
+            <span>只看成本待补</span>
+          </label>
+          <p className="orders-status-panel-hint">列出产品行或整单还没勾「已核对」的订单；拆分子单按各自成本判断。</p>
         </section>
         <div className="orders-date-actions">
           <button type="button" className="button button-secondary" onClick={reset}>清除</button>
