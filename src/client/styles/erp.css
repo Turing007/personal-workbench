@@ -1880,7 +1880,7 @@
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 4px;
-    padding: 0 0 4px;
+    padding: 8px 0 4px;
     border: 0;
     background: transparent;
   }
@@ -1891,7 +1891,7 @@
     flex-direction: column;
     justify-content: center;
     gap: 2px;
-    height: 40px;
+    height: auto;
     min-height: 40px;
     padding: 4px 9px;
     border: 1px solid var(--erp-border);
@@ -1903,7 +1903,9 @@
   }
 
   .finance-page .finance-stat-grid > :nth-child(-n + 3) { grid-column: span 2; }
-  .finance-page .finance-stat-grid > :nth-child(n + 4) { grid-column: span 3; }
+  /* 六张卡按 3×2 排：第一行三张金额，第二行毛利 + 两个待办计数。
+     之前仍按五张卡的规则让后两张各占一半，结果待处理发票单独掉到第三行。 */
+  .finance-page .finance-stat-grid > :nth-child(n + 4) { grid-column: span 2; }
 
   .finance-page .finance-stat-grid span {
     color: var(--erp-muted);
@@ -1926,6 +1928,7 @@
   .finance-page .finance-stat-grid small {
     color: var(--erp-muted);
     font-size: 10px;
+    line-height: 1.3;
   }
 
   .finance-page .finance-stat-grid > button:hover {
@@ -2017,6 +2020,22 @@
     color: var(--erp-muted);
     font-size: 10.5px;
     line-height: 1.3;
+  }
+
+  .finance-page .finance-card .finance-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+  }
+
+  .finance-page .finance-card .finance-card-meta span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .finance-page .finance-card .finance-card-meta b {
+    color: var(--erp-text-2);
+    font-weight: 500;
   }
 
   .finance-page .finance-card .row-actions {
