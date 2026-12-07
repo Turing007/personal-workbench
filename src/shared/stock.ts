@@ -46,10 +46,8 @@ export interface StockPreparation {
 export interface StockOrderItem {
   orderItemId: number;
   name: string;
-  sku: string;
   specification: string;
   quantity: number;
-  imagePath: string | null;
   /** 供应商或「未填供应商」「未关联产品」。 */
   supplier: string;
   linked: boolean;
@@ -72,8 +70,6 @@ export interface StockOrder {
 
 export interface StockOrderView {
   scope: string;
-  /** 全部产品行都已备货的订单（订单本身仍可能是待备货）。 */
-  fullyConfirmedOrderIds: number[];
   orders: StockOrder[];
 }
 

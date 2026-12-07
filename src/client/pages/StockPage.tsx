@@ -2,6 +2,7 @@ import { CalendarDays, Check, Copy, History, Link2, PackageCheck, PackageOpen, R
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   advanceOrderStatusBatch,
+  advanceStockOrders,
   confirmStockOrderItems,
   confirmSupplierStock,
   getStockPreparation,
@@ -63,7 +64,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
   const [loading, setLoading] = useState(false);
   const [marking, setMarking] = useState(false);
   const [selectedItemIds, setSelectedItemIds] = useState<Set<number>>(new Set());
-  const [lastConfirmed, setLastConfirmed] = useState<{ itemIds: number[]; orderNos: string[] } | null>(null);
+  const [lastConfirmed, setLastConfirmed] = useState<number[] | null>(null);
   const [confirmMarkOpen, setConfirmMarkOpen] = useState(false);
   const [confirmSupplier, setConfirmSupplier] = useState<StockPreparationGroup | null>(null);
   const [confirmNote, setConfirmNote] = useState('');
@@ -158,14 +159,15 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     setMarking(true);
     try {
       const result = await confirmStockOrderItems(ids);
+      // 服务端只返回实际标记成功的行（可能有些行已被其他页面确认）。
+      const confirmed = result.confirmedItemIds;
       const advanced = result.advancedOrderIds.length;
-      const parts = [`已确认 ${ids.length} 项产品`];
+      const parts = [confirmed.length ? `已确认 ${confirmed.length} 项产品` : '所选产品已确认过或订单已推进，请刷新后查看'];
       if (advanced) parts.push(`${advanced} 张订单全部备齐，已转入已备货`);
       if (result.pendingReasons.length) parts.push(result.pendingReasons[0]);
-      if (!advanced && !result.pendingReasons.length) parts.push('相关订单还有未备货产品，仍在待备货中');
-      onNotify?.(parts.join('；'), result.pendingReasons.length ? 'error' : 'success');
-      const affected = orders.filter((order) => order.items.some((item) => ids.includes(item.orderItemId)));
-      setLastConfirmed({ itemIds: ids, orderNos: affected.map((order) => order.orderNo) });
+      if (confirmed.length && !advanced && !result.pendingReasons.length) parts.push('相关订单还有未备货产品，仍在待备货中');
+      onNotify?.(parts.join('；'), result.pendingReasons.length || !confirmed.length ? 'error' : 'success');
+      if (confirmed.length) setLastConfirmed(confirmed);
       setSelectedItemIds(new Set());
     } catch (error) {
       onNotify?.(errorText(error, '确认备货失败'), 'error');
@@ -179,11 +181,32 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     if (!lastConfirmed) return;
     setMarking(true);
     try {
-      await unconfirmStockOrderItems(lastConfirmed.itemIds);
-      onNotify?.(`已撤销 ${lastConfirmed.itemIds.length} 项备货标记`, 'success');
+      const result = await unconfirmStockOrderItems(lastConfirmed);
+      onNotify?.(
+        result.cleared ? `已撤销 ${result.cleared} 项备货标记` : '没有需要撤销的备货标记',
+        result.cleared ? 'success' : 'error',
+      );
       setLastConfirmed(null);
     } catch (error) {
       onNotify?.(errorText(error, '撤销失败'), 'error');
+    } finally {
+      setMarking(false);
+      await load();
+    }
+  };
+
+  // 整单已备齐但未能自动推进（例如先款后货未收齐全款）：收齐后在这里重试转入。
+  const retryAdvanceOrder = async (order: StockOrder) => {
+    setMarking(true);
+    try {
+      const result = await advanceStockOrders([order.orderId]);
+      if (result.advancedOrderIds.length) {
+        onNotify?.(`订单 ${order.orderNo} 已转入已备货`, 'success');
+      } else {
+        onNotify?.(result.pendingReasons[0] ?? '订单暂时不能转入已备货', 'error');
+      }
+    } catch (error) {
+      onNotify?.(errorText(error, '转入已备货失败'), 'error');
     } finally {
       setMarking(false);
       await load();
@@ -292,6 +315,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
             selected={selectedItemIds}
             onToggleItem={toggleItem}
             onToggleOrder={toggleOrder}
+            onAdvanceOrder={(target) => void retryAdvanceOrder(target)}
             marking={marking}
           />)}
         </div>}
@@ -365,11 +389,12 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
   </div>;
 }
 
-function StockOrderCard({ order, selected, onToggleItem, onToggleOrder, marking }: {
+function StockOrderCard({ order, selected, onToggleItem, onToggleOrder, onAdvanceOrder, marking }: {
   order: StockOrder;
   selected: Set<number>;
   onToggleItem: (orderItemId: number) => void;
   onToggleOrder: (order: StockOrder) => void;
+  onAdvanceOrder: (order: StockOrder) => void;
   marking: boolean;
 }) {
   const pendingItems = order.items.filter((item) => !item.confirmed);
@@ -390,6 +415,13 @@ function StockOrderCard({ order, selected, onToggleItem, onToggleOrder, marking 
       <span className={`stock-order-progress${complete ? ' is-complete' : ''}`}>
         {complete ? '已全部备货' : `已备 ${order.confirmedCount}/${order.totalCount}`}
       </span>
+      {complete && <button
+        className="button button-secondary button-sm stock-order-advance"
+        type="button"
+        title="订单产品已全部备货，但仍未转入已备货（可能尚未收齐全款），收齐后点此重试"
+        disabled={marking}
+        onClick={() => onAdvanceOrder(order)}
+      >转入已备货</button>}
     </div>
     <div className="stock-order-items">
       {order.items.map((item) => {

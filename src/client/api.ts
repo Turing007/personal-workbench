@@ -1308,6 +1308,13 @@ export function confirmStockOrderItems(orderItemIds: number[]) {
   });
 }
 
+export function advanceStockOrders(orderIds: number[]) {
+  return request<{ advancedOrderIds: number[]; pendingReasons: string[] }>('/api/stock/orders/advance', {
+    method: 'POST',
+    body: JSON.stringify({ orderIds }),
+  });
+}
+
 export function unconfirmStockOrderItems(orderItemIds: number[]) {
   return request<{ cleared: number }>('/api/stock/orders/unconfirm', {
     method: 'POST',

@@ -20,8 +20,6 @@ export interface StockOrderRow extends StockPreparationRow {
   customer_name: string;
   ordered_at: string;
   order_status: string;
-  item_sku: string;
-  item_image_path: string | null;
   stock_confirmed_at: string | null;
 }
 
@@ -82,7 +80,6 @@ export class StockRepository {
         oi.id AS order_item_id,
         oi.quantity AS quantity,
         oi.name AS item_name,
-        oi.sku AS item_sku,
         oi.specification AS item_specification,
         oi.stock_confirmed_at AS stock_confirmed_at,
         cp.id AS customer_product_id,
@@ -90,11 +87,6 @@ export class StockRepository {
         p.id AS product_id,
         p.name AS product_name,
         p.supplier AS product_supplier,
-        COALESCE(NULLIF(TRIM(cp.image_relative_path), ''), (
-          SELECT pi.relative_path FROM product_images pi
-          WHERE pi.product_id = COALESCE(cp.system_product_id, oi.product_id)
-          ORDER BY pi.sort_order, pi.id LIMIT 1
-        )) AS item_image_path,
         COALESCE((SELECT master.order_no FROM orders master WHERE master.id = o.split_from_order_id), o.order_no) AS order_no,
         o.customer_name AS customer_name,
         o.ordered_at AS ordered_at,
@@ -108,50 +100,52 @@ export class StockRepository {
     `).all(...parameters) as StockOrderRow[];
   }
 
-  /** 把指定的订单产品行标记为已备货；已确认过的行保持原时间。 */
-  confirmItems(orderItemIds: number[], confirmedAt: string): number {
+  /** 把指定的订单产品行标记为已备货；已确认过的行保持原时间。返回实际更新的行 id。 */
+  confirmItems(orderItemIds: number[], confirmedAt: string): number[] {
     const ids = [...new Set(orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
-    if (!ids.length) return 0;
+    if (!ids.length) return [];
     return withTransaction(this.database, (database) => {
       const update = database.prepare(
         `UPDATE order_items SET stock_confirmed_at = ?, updated_at = ?
          WHERE id = ? AND stock_confirmed_at IS NULL
            AND order_id IN (SELECT id FROM orders WHERE status = 'pending_stock')`,
       );
-      let changed = 0;
-      for (const id of ids) changed += Number(update.run(confirmedAt, confirmedAt, id).changes ?? 0);
-      return changed;
+      const confirmed: number[] = [];
+      for (const id of ids) {
+        if (Number(update.run(confirmedAt, confirmedAt, id).changes ?? 0) > 0) confirmed.push(id);
+      }
+      return confirmed;
     });
   }
 
-  /** 撤销已备货标记，用于误点或订单回退到待备货后重新备货。 */
-  unconfirmItems(orderItemIds: number[]): number {
+  /**
+   * 撤销已备货标记，用于误点或订单回退到待备货后重新备货。
+   * 只处理待备货/已备货状态的订单，返回实际清除的行数及涉及的订单。
+   */
+  unconfirmItems(orderItemIds: number[], clearedAt: string): { cleared: number; orderIds: number[] } {
     const ids = [...new Set(orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
-    if (!ids.length) return 0;
-    const placeholders = ids.map(() => '?').join(', ');
-    const result = this.database.prepare(
-      `UPDATE order_items SET stock_confirmed_at = NULL, updated_at = ? WHERE id IN (${placeholders})`,
-    ).run(new Date().toISOString(), ...ids);
-    return Number(result.changes ?? 0);
+    if (!ids.length) return { cleared: 0, orderIds: [] };
+    return withTransaction(this.database, (database) => {
+      const placeholders = ids.map(() => '?').join(', ');
+      const rows = database.prepare(
+        `SELECT id, order_id FROM order_items
+         WHERE id IN (${placeholders}) AND stock_confirmed_at IS NOT NULL
+           AND order_id IN (SELECT id FROM orders WHERE status IN ('pending_stock', 'stock_reported'))`,
+      ).all(...ids) as Array<{ id: unknown; order_id: unknown }>;
+      if (!rows.length) return { cleared: 0, orderIds: [] };
+      const update = database.prepare('UPDATE order_items SET stock_confirmed_at = NULL, updated_at = ? WHERE id = ?');
+      let cleared = 0;
+      for (const row of rows) cleared += Number(update.run(clearedAt, Number(row.id)).changes ?? 0);
+      return { cleared, orderIds: [...new Set(rows.map((row) => Number(row.order_id)))] };
+    });
   }
 
   /** 仅把订单状态退回待备货，保留其余产品行的备货标记（撤销单项确认时用）。 */
-  revertOrderToPendingStock(orderId: number): boolean {
+  revertOrderToPendingStock(orderId: number, revertedAt: string): boolean {
     const result = this.database.prepare(
       "UPDATE orders SET status = 'pending_stock', updated_at = ? WHERE id = ? AND status = 'stock_reported'",
-    ).run(new Date().toISOString(), orderId);
+    ).run(revertedAt, orderId);
     return Number(result.changes ?? 0) > 0;
-  }
-
-  /** 某个订单是否所有产品行都已确认备货。 */
-  isOrderFullyConfirmed(orderId: number): boolean {
-    const row = this.database.prepare(`
-      SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN stock_confirmed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS confirmed
-      FROM order_items WHERE order_id = ?
-    `).get(orderId) as { total?: unknown; confirmed?: unknown } | undefined;
-    const total = Number(row?.total ?? 0);
-    return total > 0 && Number(row?.confirmed ?? 0) >= total;
   }
 
   /** 这些产品行所属的订单 id（去重）。 */

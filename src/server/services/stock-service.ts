@@ -144,38 +144,49 @@ export class StockPreparationService {
     return buildStockOrderView(rows, date);
   }
 
-  /** 逐行确认备货；整单备齐的订单随后推进到「已备货」。 */
-  confirmOrderItems(orderItemIds: number[], actor: string): { confirmedItemIds: number[]; advancedOrderIds: number[]; pendingReasons: string[] } {
+  /** 逐行确认备货；整单备齐的订单随后推进到「已备货」。只返回实际确认成功的行 id。 */
+  confirmOrderItems(orderItemIds: number[]): { confirmedItemIds: number[]; advancedOrderIds: number[]; pendingReasons: string[] } {
     const confirmedAt = this.options.now?.() ?? new Date().toISOString();
-    this.repository.confirmItems(orderItemIds, confirmedAt);
-    const orderIds = this.repository.orderIdsForItems(orderItemIds);
+    const confirmedItemIds = this.repository.confirmItems(orderItemIds, confirmedAt);
     const advancedOrderIds: number[] = [];
     const pendingReasons: string[] = [];
-    const advanceOrder = this.options.advanceOrder;
-    if (advanceOrder) {
-      for (const orderId of orderIds) {
-        if (!this.repository.isOrderFullyConfirmed(orderId)) continue;
-        try {
-          advanceOrder(orderId);
-          advancedOrderIds.push(orderId);
-        } catch (error) {
-          // 财务未收齐等业务限制：保留已备货标记，订单继续留在待备货等待放行。
-          pendingReasons.push(error instanceof Error ? error.message : '订单暂时不能转入已备货');
-        }
-      }
-    }
-    void actor;
-    return { confirmedItemIds: orderItemIds, advancedOrderIds, pendingReasons };
+    this.tryAdvanceOrders(this.repository.orderIdsForItems(confirmedItemIds), advancedOrderIds, pendingReasons);
+    return { confirmedItemIds, advancedOrderIds, pendingReasons };
   }
 
+  /** 对已全部确认、却仍留在待备货的订单重试推进（例如先款后货刚收齐全款）。 */
+  retryAdvanceOrders(orderIds: number[]): { advancedOrderIds: number[]; pendingReasons: string[] } {
+    const advancedOrderIds: number[] = [];
+    const pendingReasons: string[] = [];
+    this.tryAdvanceOrders(orderIds, advancedOrderIds, pendingReasons);
+    return { advancedOrderIds, pendingReasons };
+  }
+
+  /** 只推进仍在待备货、且全部产品行都已确认的订单。 */
+  private tryAdvanceOrders(orderIds: number[], advancedOrderIds: number[], pendingReasons: string[]): void {
+    const advanceOrder = this.options.advanceOrder;
+    if (!advanceOrder) return;
+    for (const orderId of orderIds) {
+      const state = this.repository.getOrderStockState(orderId);
+      if (!state || state.status !== 'pending_stock' || state.total === 0 || state.confirmed < state.total) continue;
+      try {
+        advanceOrder(orderId);
+        advancedOrderIds.push(orderId);
+      } catch (error) {
+        // 财务未收齐等业务限制：保留已备货标记，订单继续留在待备货等待放行。
+        pendingReasons.push(error instanceof Error ? error.message : '订单暂时不能转入已备货');
+      }
+    }
+  }
+
+  /** 撤销备货标记；订单因此不再备齐时，从「已备货」退回待备货。 */
   unconfirmOrderItems(orderItemIds: number[]): number {
-    const orderIds = this.repository.orderIdsForItems(orderItemIds);
-    const cleared = this.repository.unconfirmItems(orderItemIds);
-    // 撤销后订单已不再备齐：把已推进到「已备货」的订单退回待备货，让它重新出现在工作台。
+    const clearedAt = this.options.now?.() ?? new Date().toISOString();
+    const { cleared, orderIds } = this.repository.unconfirmItems(orderItemIds, clearedAt);
     for (const orderId of orderIds) {
       const state = this.repository.getOrderStockState(orderId);
       if (!state || state.status !== 'stock_reported' || state.confirmed >= state.total) continue;
-      this.repository.revertOrderToPendingStock(orderId);
+      this.repository.revertOrderToPendingStock(orderId, clearedAt);
     }
     return cleared;
   }
@@ -281,10 +292,8 @@ export function buildStockOrderView(rows: StockOrderRow[], date: string | null):
     const item: StockOrderItem = {
       orderItemId: Number(row.order_item_id),
       name: pickDisplayName(row),
-      sku: String(row.item_sku ?? ''),
       specification: String(row.item_specification ?? ''),
       quantity: Math.max(0, Math.trunc(Number(row.quantity) || 0)),
-      imagePath: row.item_image_path ? String(row.item_image_path) : null,
       supplier: !linked ? UNLINKED_GROUP_TITLE : supplier || MISSING_SUPPLIER_GROUP_TITLE,
       linked,
       confirmed: row.stock_confirmed_at != null,
@@ -296,11 +305,7 @@ export function buildStockOrderView(rows: StockOrderRow[], date: string | null):
     if (item.confirmed) order.confirmedCount += 1;
   }
   const list = [...orders.values()].sort((a, b) => a.orderedAt.localeCompare(b.orderedAt) || a.orderId - b.orderId);
-  return {
-    scope: date ?? 'all',
-    fullyConfirmedOrderIds: list.filter((order) => order.totalCount > 0 && order.confirmedCount >= order.totalCount).map((order) => order.orderId),
-    orders: list,
-  };
+  return { scope: date ?? 'all', orders: list };
 }
 
 /** 显示名回退链：客户产品报供名称 → 系统产品名 → 订单快照名（未关联时兜底；规格单独在括号里展示）。 */
