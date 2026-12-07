@@ -68,6 +68,7 @@ test.describe('备货模块', () => {
     try {
       await page.goto('/');
       await page.getByRole('button', { name: '备货', exact: true }).click();
+      await page.getByRole('tab', { name: '按供应商' }).click();
       await expect(page.getByLabel('按下单日期筛选')).toBeVisible();
       await expect(page.getByRole('button', { name: '标记已备货' }).first()).toBeVisible();
       // 其他用例可能泄漏待备货订单，所有断言只作用于本用例自己的数据
@@ -158,6 +159,7 @@ test.describe('备货模块', () => {
     try {
       await page.goto('/');
       await page.getByRole('button', { name: '备货', exact: true }).click();
+      await page.getByRole('tab', { name: '按供应商' }).click();
       const groupA = page.locator('.stock-group', { hasText: supplierA });
       await expect(groupA).toBeVisible();
       // 同品名同规格合并数量：订单一 4 + 订单二 2

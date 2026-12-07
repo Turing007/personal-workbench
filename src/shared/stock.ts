@@ -42,6 +42,41 @@ export interface StockPreparation {
   groups: StockPreparationGroup[];
 }
 
+/** 备货工作台「按订单」视图的一行产品。 */
+export interface StockOrderItem {
+  orderItemId: number;
+  name: string;
+  sku: string;
+  specification: string;
+  quantity: number;
+  imagePath: string | null;
+  /** 供应商或「未填供应商」「未关联产品」。 */
+  supplier: string;
+  linked: boolean;
+  /** 该行是否已确认备货。 */
+  confirmed: boolean;
+  confirmedAt: string | null;
+  customerProductId: number | null;
+}
+
+export interface StockOrder {
+  orderId: number;
+  orderNo: string;
+  customerName: string;
+  orderedAt: string;
+  status: string;
+  items: StockOrderItem[];
+  confirmedCount: number;
+  totalCount: number;
+}
+
+export interface StockOrderView {
+  scope: string;
+  /** 全部产品行都已备货的订单（订单本身仍可能是待备货）。 */
+  fullyConfirmedOrderIds: number[];
+  orders: StockOrder[];
+}
+
 /** 备货明细行文本：名称（规格 × 数量，规格 × 数量）。 */
 export function formatStockItemLine(item: StockPreparationItem): string {
   const specs = item.specs.length

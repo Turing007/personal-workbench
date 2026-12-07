@@ -1681,6 +1681,10 @@ export class DatabaseRepositories {
         .prepare('UPDATE orders SET status = ?, tracking_no = ?, updated_at = ? WHERE id = ? AND status = ?')
         .run(toStatus, trackingNo.trim(), now(), orderId, fromStatus);
       if (Number(result.changes ?? 0) === 0) return false;
+      // 退回待备货要重新逐行确认：清掉旧的备货标记，避免看起来已备齐。
+      if (toStatus === 'pending_stock') {
+        database.prepare('UPDATE order_items SET stock_confirmed_at = NULL WHERE order_id = ?').run(orderId);
+      }
       if (toStatus === 'ship_pending' && deductStickers) {
         this.consumeStickersForOrderInDatabase(database, orderId);
       }

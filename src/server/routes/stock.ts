@@ -64,6 +64,22 @@ function parseNote(value: unknown): string {
   return note;
 }
 
+/** 订单产品行 id 列表：正整数、去重、上限 500。 */
+function parseOrderItemIds(value: unknown): number[] {
+  if (!Array.isArray(value)) throw new ApiError(400, 'VALIDATION_ERROR', 'orderItemIds 必须是数组', 'orderItemIds');
+  const ids: number[] = [];
+  for (const entry of value) {
+    const id = typeof entry === 'number' ? entry : Number(entry);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', 'orderItemIds 只能包含正整数', 'orderItemIds');
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  if (!ids.length) throw new ApiError(400, 'VALIDATION_ERROR', '请选择要确认备货的产品', 'orderItemIds');
+  if (ids.length > 500) throw new ApiError(400, 'VALIDATION_ERROR', '一次最多确认 500 行产品', 'orderItemIds');
+  return ids;
+}
+
 export async function registerStockRoutes(app: FastifyInstance, options: StockRouteOptions): Promise<void> {
   app.get('/api/stock/preparation', async (
     request: FastifyRequest<{ Querystring: { date?: string; channel?: string } }>,
@@ -71,6 +87,32 @@ export async function registerStockRoutes(app: FastifyInstance, options: StockRo
   ) => safeRoute(() => {
     const preparation = options.service.getPreparation(parseScopeDate(request), parseChannel(request));
     return sendSuccess(reply, preparation);
+  }, reply));
+
+  app.get('/api/stock/orders', async (
+    request: FastifyRequest<{ Querystring: { date?: string; channel?: string } }>,
+    reply,
+  ) => safeRoute(() => {
+    const view = options.service.getOrderView(parseScopeDate(request), parseChannel(request));
+    return sendSuccess(reply, view);
+  }, reply));
+
+  app.post('/api/stock/orders/confirm', async (
+    request: FastifyRequest<{ Body: Record<string, unknown> }>,
+    reply,
+  ) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const result = options.service.confirmOrderItems(parseOrderItemIds(body.orderItemIds), request.user?.username ?? '');
+    return sendSuccess(reply, result);
+  }, reply));
+
+  app.post('/api/stock/orders/unconfirm', async (
+    request: FastifyRequest<{ Body: Record<string, unknown> }>,
+    reply,
+  ) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const cleared = options.service.unconfirmOrderItems(parseOrderItemIds(body.orderItemIds));
+    return sendSuccess(reply, { cleared });
   }, reply));
 
   app.get('/api/stock/confirmations', async (

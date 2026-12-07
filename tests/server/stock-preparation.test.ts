@@ -283,6 +283,80 @@ describe('备货表接口', () => {
     expect(all.json().data.orderCount).toBe(2);
   });
 
+  it('按订单逐行确认备货：未备齐留在待备货，备齐后整单转入已备货', async () => {
+    const { app } = await testApp();
+    const { customerId, customerProductId } = await seedPreparationData(app);
+    const orderId = await createOrder(app, {
+      customerId,
+      orderedAt: '2026-09-08T08:00:00.000Z',
+      items: [
+        { name: '客户甲-A款冲压脚', sku: '', specification: '58款', quantity: 5, unitPriceCents: 1000, customerProductId },
+        { name: '手填产品', sku: '', specification: '黑色', quantity: 2, unitPriceCents: 500 },
+      ],
+    });
+
+    const before = await authInject(app, { method: 'GET', url: '/api/stock/orders?date=2026-09-08' });
+    expect(before.statusCode).toBe(200);
+    const view = before.json().data;
+    expect(view.orders).toHaveLength(1);
+    expect(view.orders[0].orderId).toBe(orderId);
+    expect(view.orders[0].totalCount).toBe(2);
+    expect(view.orders[0].confirmedCount).toBe(0);
+    expect(view.fullyConfirmedOrderIds).toEqual([]);
+    const [firstItem, secondItem] = view.orders[0].items;
+
+    // 只确认一行：订单仍在待备货，另一行显示未备货。
+    const partial = await authInject(app, {
+      method: 'POST',
+      url: '/api/stock/orders/confirm',
+      payload: { orderItemIds: [firstItem.orderItemId] },
+    });
+    expect(partial.statusCode).toBe(200);
+    expect(partial.json().data.advancedOrderIds).toEqual([]);
+
+    const afterPartial = (await authInject(app, { method: 'GET', url: '/api/stock/orders?date=2026-09-08' })).json().data;
+    expect(afterPartial.orders[0]).toMatchObject({ confirmedCount: 1, totalCount: 2 });
+    expect(afterPartial.orders[0].items[0]).toMatchObject({ confirmed: true });
+    expect(afterPartial.orders[0].items[1]).toMatchObject({ confirmed: false });
+    expect(afterPartial.fullyConfirmedOrderIds).toEqual([]);
+    const detailAfterPartial = (await authInject(app, { method: 'GET', url: `/api/orders/${orderId}/detail` })).json().data;
+    expect(detailAfterPartial.status).toBe('pending_stock');
+
+    // 确认最后一行：订单整体推进到已备货并离开待备货视图。
+    const full = await authInject(app, {
+      method: 'POST',
+      url: '/api/stock/orders/confirm',
+      payload: { orderItemIds: [secondItem.orderItemId] },
+    });
+    expect(full.statusCode).toBe(200);
+    expect(full.json().data.advancedOrderIds).toEqual([orderId]);
+    const detailAfterFull = (await authInject(app, { method: 'GET', url: `/api/orders/${orderId}/detail` })).json().data;
+    expect(detailAfterFull.status).toBe('stock_reported');
+    const emptyView = (await authInject(app, { method: 'GET', url: '/api/stock/orders?date=2026-09-08' })).json().data;
+    expect(emptyView.orders).toEqual([]);
+  });
+
+  it('撤销逐行备货标记后订单回到未备齐状态', async () => {
+    const { app } = await testApp();
+    const { customerId, customerProductId } = await seedPreparationData(app);
+    const orderId = await createOrder(app, {
+      customerId,
+      orderedAt: '2026-09-08T08:00:00.000Z',
+      items: [{ name: '客户甲-A款冲压脚', sku: '', specification: '58款', quantity: 5, unitPriceCents: 1000, customerProductId }],
+    });
+    const view = (await authInject(app, { method: 'GET', url: '/api/stock/orders?date=2026-09-08' })).json().data;
+    const itemId = view.orders[0].items[0].orderItemId;
+
+    await authInject(app, { method: 'POST', url: '/api/stock/orders/confirm', payload: { orderItemIds: [itemId] } });
+    expect((await authInject(app, { method: 'GET', url: `/api/orders/${orderId}/detail` })).json().data.status).toBe('stock_reported');
+
+    const cleared = await authInject(app, { method: 'POST', url: '/api/stock/orders/unconfirm', payload: { orderItemIds: [itemId] } });
+    expect(cleared.statusCode).toBe(200);
+    expect(cleared.json().data.cleared).toBe(1);
+    const reopened = (await authInject(app, { method: 'GET', url: '/api/stock/orders?date=2026-09-08' })).json().data;
+    expect(reopened.orders[0].items[0].confirmed).toBe(false);
+  });
+
   it('未关联客户产品的订单明细进入未关联警示组', async () => {
     const { app } = await testApp();
     await createOrder(app, {

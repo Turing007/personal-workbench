@@ -17,6 +17,7 @@ import type {
   StockConfirmation,
   StockConfirmationInput,
   StockConfirmationResult,
+  StockOrderView,
   StockPreparation,
 } from '../shared/stock';
 import type { AuditLogFilters, AuditLogListResult } from '../shared/audit';
@@ -1292,6 +1293,26 @@ export function getStockPreparation(date: string | 'all', channel?: string) {
   const query = new URLSearchParams({ date });
   if (channel) query.set('channel', channel);
   return request<StockPreparation>(`/api/stock/preparation?${query.toString()}`);
+}
+
+export function getStockOrders(date: string | 'all', channel?: string) {
+  const query = new URLSearchParams({ date });
+  if (channel) query.set('channel', channel);
+  return request<StockOrderView>(`/api/stock/orders?${query.toString()}`);
+}
+
+export function confirmStockOrderItems(orderItemIds: number[]) {
+  return request<{ confirmedItemIds: number[]; advancedOrderIds: number[]; pendingReasons: string[] }>('/api/stock/orders/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ orderItemIds }),
+  });
+}
+
+export function unconfirmStockOrderItems(orderItemIds: number[]) {
+  return request<{ cleared: number }>('/api/stock/orders/unconfirm', {
+    method: 'POST',
+    body: JSON.stringify({ orderItemIds }),
+  });
 }
 
 export function getStockConfirmations(params: { date?: string; channel?: string; supplier?: string; limit?: number } = {}) {

@@ -7,13 +7,16 @@ import {
   type StockPreparationGroup,
   type StockPreparationGroupKind,
   type StockPreparationItem,
+  type StockOrder,
+  type StockOrderItem,
+  type StockOrderView,
 } from '../../shared/stock.js';
 import {
   StockConfirmationRepository,
   type StockConfirmationBadge,
   type StockConfirmationFilters,
 } from '../db/stock-confirmation-repository.js';
-import { StockRepository, type StockPreparationRow } from '../db/stock-repository.js';
+import { StockRepository, type StockPreparationRow, type StockOrderRow } from '../db/stock-repository.js';
 
 export const UNLINKED_GROUP_TITLE = '未关联产品';
 export const MISSING_SUPPLIER_GROUP_TITLE = '未填供应商';
@@ -134,6 +137,48 @@ export class StockPreparationService {
   listConfirmations(filters: StockConfirmationFilters = {}): StockConfirmation[] {
     return this.options.confirmations?.list(filters) ?? [];
   }
+
+  /** 备货工作台「按订单」视图：订单下逐行展示产品与是否已备货。 */
+  getOrderView(date: string | null, channel?: string): StockOrderView {
+    const rows = this.repository.listStockOrderItems(date ?? undefined, channel);
+    return buildStockOrderView(rows, date);
+  }
+
+  /** 逐行确认备货；整单备齐的订单随后推进到「已备货」。 */
+  confirmOrderItems(orderItemIds: number[], actor: string): { confirmedItemIds: number[]; advancedOrderIds: number[]; pendingReasons: string[] } {
+    const confirmedAt = this.options.now?.() ?? new Date().toISOString();
+    this.repository.confirmItems(orderItemIds, confirmedAt);
+    const orderIds = this.repository.orderIdsForItems(orderItemIds);
+    const advancedOrderIds: number[] = [];
+    const pendingReasons: string[] = [];
+    const advanceOrder = this.options.advanceOrder;
+    if (advanceOrder) {
+      for (const orderId of orderIds) {
+        if (!this.repository.isOrderFullyConfirmed(orderId)) continue;
+        try {
+          advanceOrder(orderId);
+          advancedOrderIds.push(orderId);
+        } catch (error) {
+          // 财务未收齐等业务限制：保留已备货标记，订单继续留在待备货等待放行。
+          pendingReasons.push(error instanceof Error ? error.message : '订单暂时不能转入已备货');
+        }
+      }
+    }
+    void actor;
+    return { confirmedItemIds: orderItemIds, advancedOrderIds, pendingReasons };
+  }
+
+  unconfirmOrderItems(orderItemIds: number[]): number {
+    const orderIds = this.repository.orderIdsForItems(orderItemIds);
+    const cleared = this.repository.unconfirmItems(orderItemIds);
+    // 撤销后订单已不再备齐：把已推进到「已备货」的订单退回待备货，让它重新出现在工作台。
+    for (const orderId of orderIds) {
+      const state = this.repository.getOrderStockState(orderId);
+      if (!state || state.status !== 'stock_reported' || state.confirmed >= state.total) continue;
+      this.repository.revertOrderToPendingStock(orderId);
+    }
+    return cleared;
+  }
 }
 
 function applyBadge(group: StockPreparationGroup, badge: StockConfirmationBadge | undefined): void {
@@ -209,6 +254,52 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
       0,
     ),
     groups: orderedGroups,
+  };
+}
+
+/** 把订单产品行聚合成「订单 → 产品」视图，保留每行的备货标记。 */
+export function buildStockOrderView(rows: StockOrderRow[], date: string | null): StockOrderView {
+  const orders = new Map<number, StockOrder>();
+  for (const row of rows) {
+    const orderId = Number(row.order_id);
+    let order = orders.get(orderId);
+    if (!order) {
+      order = {
+        orderId,
+        orderNo: String(row.order_no ?? ''),
+        customerName: String(row.customer_name ?? ''),
+        orderedAt: String(row.ordered_at ?? ''),
+        status: String(row.order_status ?? ''),
+        items: [],
+        confirmedCount: 0,
+        totalCount: 0,
+      };
+      orders.set(orderId, order);
+    }
+    const linked = row.product_id != null;
+    const supplier = linked ? String(row.product_supplier ?? '').trim() : '';
+    const item: StockOrderItem = {
+      orderItemId: Number(row.order_item_id),
+      name: pickDisplayName(row),
+      sku: String(row.item_sku ?? ''),
+      specification: String(row.item_specification ?? ''),
+      quantity: Math.max(0, Math.trunc(Number(row.quantity) || 0)),
+      imagePath: row.item_image_path ? String(row.item_image_path) : null,
+      supplier: !linked ? UNLINKED_GROUP_TITLE : supplier || MISSING_SUPPLIER_GROUP_TITLE,
+      linked,
+      confirmed: row.stock_confirmed_at != null,
+      confirmedAt: row.stock_confirmed_at == null ? null : String(row.stock_confirmed_at),
+      customerProductId: row.customer_product_id == null ? null : Number(row.customer_product_id),
+    };
+    order.items.push(item);
+    order.totalCount += 1;
+    if (item.confirmed) order.confirmedCount += 1;
+  }
+  const list = [...orders.values()].sort((a, b) => a.orderedAt.localeCompare(b.orderedAt) || a.orderId - b.orderId);
+  return {
+    scope: date ?? 'all',
+    fullyConfirmedOrderIds: list.filter((order) => order.totalCount > 0 && order.confirmedCount >= order.totalCount).map((order) => order.orderId),
+    orders: list,
   };
 }
 
