@@ -37,19 +37,27 @@ function scopeTitle(scope: string): string {
   return `${month}月${day}日`;
 }
 
+/** 送货单抬头：供应商按「高：产品（规格 × 数量）」开单，每行最前面统一带前缀。 */
+const SUPPLIER_SLIP_PREFIX = '高：';
+
+function supplierSlipLine(item: StockPreparationItem): string {
+  return `${SUPPLIER_SLIP_PREFIX}${formatStockItemLine(item)}`;
+}
+
 /** 复制全部：首行日期，其后每个供应商一段，保留供应商名便于区分。 */
 function buildCopyAllText(preparation: StockPreparation, groups: StockPreparationGroup[]): string {
-  const blocks = groups.map((group) => `【${group.title}】\n${group.items.map(formatStockItemLine).join('\n')}`);
+  const blocks = groups.map((group) => `【${group.title}】\n${group.items.map(supplierSlipLine).join('\n')}`);
   return [scopeTitle(preparation.scope), ...blocks].filter(Boolean).join('\n');
 }
 
 /** 单个供应商复制：直接发给供应商，不带供应商名。 */
 function groupCopyText(group: StockPreparationGroup): string {
-  return group.items.map(formatStockItemLine).join('\n');
+  return group.items.map(supplierSlipLine).join('\n');
 }
 
 export default function StockPage({ onNotify, systemProducts = [] }: StockPageProps) {
-  const [scope, setScope] = useState<'date' | 'all'>('date');
+  // 默认看全部待备货，避免当天没有订单时以为备货表是空的；需要时再切回按日期。
+  const [scope, setScope] = useState<'date' | 'all'>('all');
   const [date, setDate] = useState(todayISO);
   const [channel, setChannel] = useState<'all' | import('../../shared/domain').OrderChannel>('all');
   const [preparation, setPreparation] = useState<StockPreparation>();
