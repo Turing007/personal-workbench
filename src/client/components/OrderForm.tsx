@@ -447,7 +447,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
     // 临时客户不能挂客户产品（服务端按客户归属校验），切到临时时解除行的客户产品关联，保留系统产品引用。
     items: current.items.map((item) => ({ ...item, customerProductId: null })),
   }));
-  const selectProduct = (product: CustomerProductRecord) => setDraft((current) => ({ ...current, items: [...current.items, makeItem(product)] }));
+  const selectProduct = (product: CustomerProductRecord) => setDraft((current) => ({ ...current, items: [makeItem(product), ...current.items] }));
   const selectSystemProduct = async (selection: LibraryProductSelection) => {
     const { product, image } = selection;
     let detail: Awaited<ReturnType<typeof getProductsByIds>>[number] | undefined;
@@ -479,7 +479,7 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       isAccessory: false,
       packaging: detail?.packaging?.length ? detail.packaging : undefined,
     };
-    setDraft((current) => ({ ...current, items: [...current.items, newItem] }));
+    setDraft((current) => ({ ...current, items: [newItem, ...current.items] }));
     setSystemPickerOpen(false);
   };
   /** 系统产品行转存客户产品：用当前行数据预填完整编辑器，保存后挂接本行。 */
