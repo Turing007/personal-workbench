@@ -47,6 +47,8 @@ export interface WorkbenchAppBridge {
   saveFileChunk?(requestId: string, base64: string): void;
   saveFileEnd?(requestId: string): void;
   saveFileAbort?(requestId: string): void;
+  /** 外观模式变化时同步给原生壳（1.22+），theme 为解析后的 light / dark。 */
+  setAppearance?(theme: string): void;
   /** 上传期间保活（前台服务 + 通知栏进度；1.16 之前的 App 没有这些方法）。 */
   startUploadKeepAlive?(text: string, done: number, total: number): void;
   updateUploadKeepAlive?(text: string, done: number, total: number): void;
@@ -209,6 +211,11 @@ export function updateUploadKeepAlive(text: string, done: number, total: number)
 
 export function stopUploadKeepAlive(): void {
   try { getAppBridge()?.stopUploadKeepAlive?.(); } catch { /* 旧壳忽略 */ }
+}
+
+/** 网页外观模式变化时同步给安卓壳；旧版本 App 没有该方法时静默跳过。 */
+export function notifyAppearance(theme: 'light' | 'dark'): void {
+  try { getAppBridge()?.setAppearance?.(theme); } catch { /* 旧壳忽略 */ }
 }
 
 /**

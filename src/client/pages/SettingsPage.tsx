@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BatteryCharging, Building2, CalendarClock, Copy, Database, Download, Ellipsis, History, ImageOff, KeyRound, LayoutGrid, Minus, Package, Palette, Pencil, Plus, RotateCcw, Save, ScrollText, Smartphone, Trash2, Upload, UserPlus, Users, Wifi } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BatteryCharging, Building2, CalendarClock, Copy, Database, Download, Ellipsis, History, ImageOff, KeyRound, LayoutGrid, Minus, Monitor, Moon, Package, Palette, Pencil, Plus, RotateCcw, Save, ScrollText, Smartphone, Sun, SunMoon, Trash2, Upload, UserPlus, Users, Wifi } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
@@ -23,6 +23,7 @@ import {
 } from '../api';
 import { navigationItem, navigationItems, type NavigationKey } from '../navigation';
 import { DEFAULT_MOBILE_TABS, MOBILE_TAB_LIMIT, isDefaultMobileTabs, loadMobileTabs, moveMobileTab, toggleMobileTab } from '../mobile-tabs';
+import { loadThemePreference, saveThemePreference, subscribeToSystemThemeChange, systemPrefersDark, type ThemePreference } from '../theme';
 import { useIsNarrow } from '../use-is-narrow';
 import PackagingPresetsSection from '../components/settings/PackagingPresetsSection';
 import AccessoryPricesSection from '../components/settings/AccessoryPricesSection';
@@ -70,7 +71,7 @@ const defaultTemplateApi = {
   }),
 };
 
-type SettingsSectionKey = 'company' | 'contract' | 'packaging' | 'product-options' | 'accessory-prices' | 'storage' | 'backup' | 'account' | 'audit' | 'mobile' | 'mobile-nav';
+type SettingsSectionKey = 'company' | 'contract' | 'packaging' | 'product-options' | 'accessory-prices' | 'storage' | 'backup' | 'account' | 'audit' | 'mobile' | 'mobile-nav' | 'appearance';
 export type { SettingsSectionKey };
 
 // 两级菜单：分组标题 → 菜单项，内容区一次只显示激活的板块。
@@ -91,6 +92,7 @@ const SETTINGS_MENU_GROUPS: Array<{ label: string; items: Array<{ key: SettingsS
     items: [
       { key: 'mobile', label: '手机连接', icon: Smartphone },
       { key: 'mobile-nav', label: '底部导航', icon: LayoutGrid },
+      { key: 'appearance', label: '外观模式', icon: SunMoon },
     ],
   },
 ];
@@ -409,6 +411,7 @@ export default function SettingsPage({
       {activeSection === 'audit' && currentUser?.role === 'admin' && <AuditLogSection />}
       {activeSection === 'mobile' && <MobileConnectCard />}
       {activeSection === 'mobile-nav' && isNarrow && <MobileNavCard tabs={mobileTabsValue} onChange={changeMobileTabs} />}
+      {activeSection === 'appearance' && <AppearanceCard />}
       {activeSection === 'storage' && <div className="settings-section card"><div className="settings-heading"><Database size={18} /><strong>运行环境</strong></div><p>数据保存在服务端（SQLite + 附件目录），所有设备登录后访问同一份数据。</p><div className="setting-row"><span>服务地址</span><code>{window.location.origin}</code></div><div className="setting-row"><span>当前环境</span><span>{serviceVersion ? (serviceVersion.environment === 'production' ? '线上（正式数据）' : '测试（本机数据，不会同步到线上）') : '读取中…'}</span></div><div className="setting-row"><span>存储方式</span><span>SQLite + 服务端附件目录</span></div></div>}
       {activeSection === 'backup' && <div style={{ display: 'grid', gap: 14 }}>
         <AutoBackupCard />
@@ -998,5 +1001,45 @@ function MobileNavCard({ tabs, onChange }: { tabs: NavigationKey[]; onChange: (t
         <button className="button button-secondary" type="button" disabled={isDefaultMobileTabs(tabs)} onClick={reset}><RotateCcw size={15} />恢复默认</button>
       </div>
     </div>
+  </div>;
+}
+
+/** 外观模式：默认跟随系统；偏好只存本机，App 内同步给原生壳。 */
+function AppearanceCard() {
+  const [preference, setPreference] = useState<ThemePreference>(loadThemePreference);
+  const [systemDark, setSystemDark] = useState(systemPrefersDark);
+
+  useEffect(() => subscribeToSystemThemeChange(() => setSystemDark(systemPrefersDark())), []);
+
+  const options: Array<{ key: ThemePreference; label: string; icon: LucideIcon; hint: string }> = [
+    { key: 'light', label: '白天', icon: Sun, hint: '始终使用浅色，不随系统变化。' },
+    { key: 'dark', label: '晚上', icon: Moon, hint: '始终使用深色，不随系统变化。' },
+    { key: 'system', label: '跟随系统', icon: Monitor, hint: `跟随手机的系统主题（当前为${systemDark ? '晚上' : '白天'}模式）。` },
+  ];
+  const current = options.find((item) => item.key === preference) ?? options[2];
+  const choose = (next: ThemePreference) => {
+    setPreference(next);
+    saveThemePreference(next);
+  };
+
+  return <div className="settings-section card">
+    <div className="settings-heading"><SunMoon size={18} /><strong>外观模式</strong></div>
+    <p>选择白天、晚上或跟随系统。此设置只保存在当前设备，不影响其他手机或电脑；App 内页面和状态栏配色会一起变化。</p>
+    <div className="appearance-options" role="radiogroup" aria-label="外观模式">
+      {options.map(({ key, label, icon: Icon, hint }) => (
+        <button
+          key={key}
+          type="button"
+          role="radio"
+          aria-checked={preference === key}
+          className={`appearance-option${preference === key ? ' is-active' : ''}`}
+          onClick={() => choose(key)}
+        >
+          <Icon size={15} aria-hidden="true" />
+          <span>{label}</span>
+        </button>
+      ))}
+    </div>
+    <p className="appearance-hint">{current.hint}</p>
   </div>;
 }

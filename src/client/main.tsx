@@ -1,12 +1,15 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { initTheme } from './theme';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/erp.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element not found');
+
+initTheme();
 
 createRoot(root).render(
   <StrictMode>

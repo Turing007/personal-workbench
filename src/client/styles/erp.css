@@ -19,8 +19,7 @@
   --erp-shadow-modal: 0 24px 64px -18px rgba(16, 24, 40, .28);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-theme='dark'] {
     --erp-page: #0e1116;
     --erp-surface: #171c24;
     --erp-surface-muted: #1c222b;
@@ -31,7 +30,6 @@
     --erp-muted: #71809a;
     --erp-shadow-popover: 0 8px 24px -8px rgba(0, 0, 0, .5);
     --erp-shadow-modal: 0 24px 64px -18px rgba(0, 0, 0, .65);
-  }
 }
 
 /* ---------- 通用：弹窗外壳更平、更紧凑 ---------- */
@@ -86,9 +84,7 @@
    手机全屏规则放在 erp.css 末尾的 640px 媒体块里，压过 app.css 的旧底栏弹窗。 */
 
 /* 深色模式下原生控件（日期选择器、下拉、滚动条）跟随深色，避免白底白字。 */
-@media (prefers-color-scheme: dark) {
-  :root { color-scheme: dark; }
-}
+:root[data-theme='dark'] { color-scheme: dark; }
 
 .order-detail-drawer .modal-body,
 .finance-detail-drawer .modal-body,
@@ -3536,29 +3532,27 @@
 }
 
 /* 深色模式：改版页统一的表面色 */
-@media (prefers-color-scheme: dark) {
-  .orders-page .orders-panel,
-  .finance-page .finance-panel,
-  .products-page .products-panel,
-  .stock-page .stock-panel,
-  .stock-page .stock-group,
-  .shipping-page .shipping-panel,
-  .shipping-page .shipping-available,
-  .shipping-page .shipping-batch,
-  .customer-products-page .customer-products-workspace,
-  .customer-products-page .customer-list-panel,
-  .quotation-page .quotation-panel,
-  .sales-documents-page .sales-panel,
-  .catalog-page .catalog-list-panel,
-  .catalog-page .supplier-catalog-panel,
-  .catalog-page .catalog-edit-panel,
-  .settings-page .settings-content,
-  .orders-page .order-card,
-  .finance-page .finance-card,
-  .products-page .product-gallery-card,
-  .products-page .product-card {
+:root[data-theme='dark'] .orders-page .orders-panel,
+:root[data-theme='dark'] .finance-page .finance-panel,
+:root[data-theme='dark'] .products-page .products-panel,
+:root[data-theme='dark'] .stock-page .stock-panel,
+:root[data-theme='dark'] .stock-page .stock-group,
+:root[data-theme='dark'] .shipping-page .shipping-panel,
+:root[data-theme='dark'] .shipping-page .shipping-available,
+:root[data-theme='dark'] .shipping-page .shipping-batch,
+:root[data-theme='dark'] .customer-products-page .customer-products-workspace,
+:root[data-theme='dark'] .customer-products-page .customer-list-panel,
+:root[data-theme='dark'] .quotation-page .quotation-panel,
+:root[data-theme='dark'] .sales-documents-page .sales-panel,
+:root[data-theme='dark'] .catalog-page .catalog-list-panel,
+:root[data-theme='dark'] .catalog-page .supplier-catalog-panel,
+:root[data-theme='dark'] .catalog-page .catalog-edit-panel,
+:root[data-theme='dark'] .settings-page .settings-content,
+:root[data-theme='dark'] .orders-page .order-card,
+:root[data-theme='dark'] .finance-page .finance-card,
+:root[data-theme='dark'] .products-page .product-gallery-card,
+:root[data-theme='dark'] .products-page .product-card {
     background: var(--erp-surface);
-  }
 }
 
 /* ============================================================

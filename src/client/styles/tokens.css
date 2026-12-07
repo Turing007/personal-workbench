@@ -143,9 +143,8 @@
   --status-shipping-soft: #f0f9ff;
 }
 
-/* ===== 深色模式：跟随系统 ===== */
-@media (prefers-color-scheme: dark) {
-  :root {
+/* ===== 深色模式：theme.ts 把「跟随系统」解析成 data-theme 后在这里生效 ===== */
+:root[data-theme='dark'] {
     --color-page: #0e1116;
     --color-grouped: #151a21;
     --color-surface: #171c24;
@@ -220,7 +219,6 @@
     --status-pending-packing-soft: rgba(251, 146, 60, .13);
     --status-shipping: #38bdf8;
     --status-shipping-soft: rgba(56, 189, 248, .13);
-  }
 }
 
 * { box-sizing: border-box; }

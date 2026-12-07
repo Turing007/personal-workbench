@@ -9,6 +9,20 @@
     <title>个人工作台</title>
     <meta name="description" content="报价、开单、订单、发货与财务一体的个人业务工作台" />
     <meta name="theme-color" content="#0e7368" />
+    <script>
+      // 首屏就定好外观，避免 React 挂载前闪一下浅色。与 src/client/theme.ts 共用 workbench:theme。
+      (function () {
+        try {
+          var pref = localStorage.getItem('workbench:theme');
+          if (pref !== 'light' && pref !== 'dark' && pref !== 'system') pref = 'system';
+          var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', dark ? '#0e1116' : '#0e7368');
+        } catch (e) { /* 存储或 matchMedia 不可用时沿用默认浅色 */ }
+      })();
+    </script>
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="apple-touch-icon" href="/icons/icon-180.png" />

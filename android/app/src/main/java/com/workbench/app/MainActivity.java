@@ -11,9 +11,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -85,6 +87,8 @@ public class MainActivity extends Activity {
     private static final String KEY_SERVER_URL = "server_url";
     /** 已保存的多条访问地址（局域网 / 隧道），JSON 数组字符串。 */
     private static final String KEY_NETWORKS = "saved_networks";
+    /** 外观模式：light / dark / system，网页设置页写入，原生只负责配色。 */
+    private static final String KEY_APPEARANCE = "appearance";
     private static final int FILE_CHOOSER_REQUEST = 1001;
     private static final int STORAGE_PERMISSION_REQUEST = 1002;
     /** 原生选图/选文件（AppBridge.pickFiles）的返回码。 */
@@ -203,7 +207,7 @@ public class MainActivity extends Activity {
         // 避免个别 ROM 默认关闭后出现「点了上传没有任何反应」。
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
-        webView.setBackgroundColor(Color.TRANSPARENT);
+        applyAppearance();
 
         swipeRefresh.setColorSchemeColors(getColor(R.color.brand_teal));
         // 下拉刷新：只在 WebView 已经滚到顶部时才允许触发（用 getScrollY 自己判断，
@@ -325,6 +329,27 @@ public class MainActivity extends Activity {
             saveImageToGallery(source, null);
             return true;
         });
+    }
+
+    /**
+     * 外观模式配色：网页通过桥接写入 light / dark / system，这里只管原生这一层——
+     * WebView 背景、窗口背景和状态栏。页面自身的深浅色由 CSS 变量决定，不用 WebView 强制暗色。
+     */
+    private void applyAppearance() {
+        String saved = preferences().getString(KEY_APPEARANCE, "system");
+        boolean dark;
+        if ("dark".equals(saved)) {
+            dark = true;
+        } else if ("light".equals(saved)) {
+            dark = false;
+        } else {
+            dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                    == Configuration.UI_MODE_NIGHT_YES;
+        }
+        int background = dark ? Color.parseColor("#0e1116") : Color.WHITE;
+        webView.setBackgroundColor(background);
+        getWindow().setBackgroundDrawable(new ColorDrawable(background));
+        getWindow().setStatusBarColor(dark ? Color.parseColor("#0e1116") : getColor(R.color.brand_teal_dark));
     }
 
     /**
@@ -800,6 +825,14 @@ public class MainActivity extends Activity {
      * 页面只在 App 内渲染「App 网络」区块，用于查看与切换已保存的网络。
      */
     public class AppBridge {
+        /** 网页外观模式变化时同步给壳；只接受 light / dark，其他值按跟随系统处理。 */
+        @JavascriptInterface
+        public void setAppearance(String theme) {
+            String value = "dark".equals(theme) || "light".equals(theme) ? theme : "system";
+            preferences().edit().putString(KEY_APPEARANCE, value).apply();
+            runOnUiThread(MainActivity.this::applyAppearance);
+        }
+
         /** 已保存工作空间列表：JSON 数组 [{label, url, account, active}]。 */
         @JavascriptInterface
         public String getNetworks() {
