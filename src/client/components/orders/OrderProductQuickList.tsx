@@ -45,6 +45,7 @@ export default function OrderProductQuickList({ order, onOpen, className }: Orde
               <span className="order-product-quick-spec-text">{item.specification || '—'} * {item.quantity}</span>
               {shipped > 0 && !order.quickOrder && <span className={`order-product-quick-shipped${remainingQuantity(item) > 0 ? ' is-partial' : ''}`}>已发 {shipped}/{item.quantity}</span>}
             </span>
+            {item.stockConfirmedAt && order.status === 'pending_stock' && <span className="order-product-quick-stock">已备货 {item.quantity} 件</span>}
             {item.labelRequirement?.trim() && <span className="order-product-quick-remark" title={item.labelRequirement.trim()}>{item.labelRequirement.trim()}</span>}
           </span>
         </span>;

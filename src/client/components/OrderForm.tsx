@@ -72,6 +72,8 @@ export interface OrderItemDraft {
   boxes: number;
   /** 已发数量；部分发货后由服务端维护，编辑订单时只读。 */
   shippedQuantity?: number;
+  /** 备货确认时间；该产品行整行确认备货后由服务端写入。 */
+  stockConfirmedAt?: string | null;
   unitPriceCents?: number;
   amountCents?: number;
   freightPerBoxCents?: number;
