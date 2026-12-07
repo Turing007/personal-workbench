@@ -7,16 +7,13 @@ import {
   type StockPreparationGroup,
   type StockPreparationGroupKind,
   type StockPreparationItem,
-  type StockOrder,
-  type StockOrderItem,
-  type StockOrderView,
 } from '../../shared/stock.js';
 import {
   StockConfirmationRepository,
   type StockConfirmationBadge,
   type StockConfirmationFilters,
 } from '../db/stock-confirmation-repository.js';
-import { StockRepository, type StockPreparationRow, type StockOrderRow } from '../db/stock-repository.js';
+import { StockRepository, type StockPreparationRow } from '../db/stock-repository.js';
 
 export const UNLINKED_GROUP_TITLE = '未关联产品';
 export const MISSING_SUPPLIER_GROUP_TITLE = '未填供应商';
@@ -58,7 +55,7 @@ export class StockPreparationService {
     return preparation;
   }
 
-  /** 记录供应商确认备货：只推进只涉及该供应商的订单，其余等整页或后续供应商确认。 */
+  /** 记录供应商确认备货：逐行标记该供应商的产品，整单备齐的订单随即推进到「已备货」。 */
   confirmSupplier(input: StockConfirmationInput, actor: string): StockConfirmationResult {
     const confirmations = this.options.confirmations;
     const advanceOrder = this.options.advanceOrder;
@@ -75,9 +72,19 @@ export class StockPreparationService {
       throw new StockPreparationError('SUPPLIER_GROUP_NOT_FOUND', `「${supplier}」在当前备货范围没有待备货产品`);
     }
     const plan = planSupplierStockConfirm(preparation.groups, group);
+    const confirmedAt = this.options.now?.() ?? new Date().toISOString();
+    // 跨供应商订单也一样：先把该供应商的产品逐行标为已备货，产品随即离开备货表。
+    this.repository.confirmItems(group.items.flatMap((item) => item.orderItemIds), confirmedAt);
+
     const advancedOrderIds: number[] = [];
+    const pendingOrderIds: number[] = [];
     const failedOrderIds: number[] = [];
-    for (const orderId of plan.advanceOrderIds) {
+    // 标记后按订单的剩余明细判断：整单备齐才推进，还涉及其他供应商/分组的继续留在待备货。
+    for (const orderId of [...plan.advanceOrderIds, ...plan.pendingOrderIds]) {
+      if (!this.repository.isOrderFullyConfirmed(orderId)) {
+        pendingOrderIds.push(orderId);
+        continue;
+      }
       try {
         advanceOrder(orderId);
         advancedOrderIds.push(orderId);
@@ -86,15 +93,12 @@ export class StockPreparationService {
       }
     }
     const advanced = new Set(advancedOrderIds);
-    const confirmedAt = this.options.now?.() ?? new Date().toISOString();
     const items = group.items.map((item) => ({
       displayName: item.displayName,
       quantity: item.quantity,
       specs: item.specs.map((spec) => ({ ...spec })),
     }));
-    const orderIds = [...plan.advanceOrderIds, ...plan.pendingOrderIds, ...failedOrderIds]
-      .filter((orderId, index, list) => list.indexOf(orderId) === index);
-    const orders = orderIds.map((orderId) => ({
+    const orders = [...advancedOrderIds, ...pendingOrderIds, ...failedOrderIds].map((orderId) => ({
       orderId,
       orderNo: this.options.orderNumber?.(orderId) ?? '',
       advanced: advanced.has(orderId),
@@ -129,66 +133,13 @@ export class StockPreparationService {
     return {
       confirmation,
       advancedOrderIds,
-      pendingOrderIds: plan.pendingOrderIds,
+      pendingOrderIds,
       failedOrderIds,
     };
   }
 
   listConfirmations(filters: StockConfirmationFilters = {}): StockConfirmation[] {
     return this.options.confirmations?.list(filters) ?? [];
-  }
-
-  /** 备货工作台「按订单」视图：订单下逐行展示产品与是否已备货。 */
-  getOrderView(date: string | null, channel?: string): StockOrderView {
-    const rows = this.repository.listStockOrderItems(date ?? undefined, channel);
-    return buildStockOrderView(rows, date);
-  }
-
-  /** 逐行确认备货；整单备齐的订单随后推进到「已备货」。只返回实际确认成功的行 id。 */
-  confirmOrderItems(orderItemIds: number[]): { confirmedItemIds: number[]; advancedOrderIds: number[]; pendingReasons: string[] } {
-    const confirmedAt = this.options.now?.() ?? new Date().toISOString();
-    const confirmedItemIds = this.repository.confirmItems(orderItemIds, confirmedAt);
-    const advancedOrderIds: number[] = [];
-    const pendingReasons: string[] = [];
-    this.tryAdvanceOrders(this.repository.orderIdsForItems(confirmedItemIds), advancedOrderIds, pendingReasons);
-    return { confirmedItemIds, advancedOrderIds, pendingReasons };
-  }
-
-  /** 对已全部确认、却仍留在待备货的订单重试推进（例如先款后货刚收齐全款）。 */
-  retryAdvanceOrders(orderIds: number[]): { advancedOrderIds: number[]; pendingReasons: string[] } {
-    const advancedOrderIds: number[] = [];
-    const pendingReasons: string[] = [];
-    this.tryAdvanceOrders(orderIds, advancedOrderIds, pendingReasons);
-    return { advancedOrderIds, pendingReasons };
-  }
-
-  /** 只推进仍在待备货、且全部产品行都已确认的订单。 */
-  private tryAdvanceOrders(orderIds: number[], advancedOrderIds: number[], pendingReasons: string[]): void {
-    const advanceOrder = this.options.advanceOrder;
-    if (!advanceOrder) return;
-    for (const orderId of orderIds) {
-      const state = this.repository.getOrderStockState(orderId);
-      if (!state || state.status !== 'pending_stock' || state.total === 0 || state.confirmed < state.total) continue;
-      try {
-        advanceOrder(orderId);
-        advancedOrderIds.push(orderId);
-      } catch (error) {
-        // 财务未收齐等业务限制：保留已备货标记，订单继续留在待备货等待放行。
-        pendingReasons.push(error instanceof Error ? error.message : '订单暂时不能转入已备货');
-      }
-    }
-  }
-
-  /** 撤销备货标记；订单因此不再备齐时，从「已备货」退回待备货。 */
-  unconfirmOrderItems(orderItemIds: number[]): number {
-    const clearedAt = this.options.now?.() ?? new Date().toISOString();
-    const { cleared, orderIds } = this.repository.unconfirmItems(orderItemIds, clearedAt);
-    for (const orderId of orderIds) {
-      const state = this.repository.getOrderStockState(orderId);
-      if (!state || state.status !== 'stock_reported' || state.confirmed >= state.total) continue;
-      this.repository.revertOrderToPendingStock(orderId, clearedAt);
-    }
-    return cleared;
   }
 }
 
@@ -232,6 +183,7 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
         quantity: 0,
         specs: [],
         orderIds: [],
+        orderItemIds: [],
       };
       itemsByKey.set(itemKey, item);
       group.items.push(item);
@@ -245,6 +197,8 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
     else item.specs.push({ specification, quantity });
     const orderId = Number(row.order_id);
     if (!item.orderIds.includes(orderId)) item.orderIds.push(orderId);
+    const orderItemId = Number(row.order_item_id);
+    if (!item.orderItemIds.includes(orderItemId)) item.orderItemIds.push(orderItemId);
   }
 
   const groups = [...groupsByKey.values()];
@@ -266,46 +220,6 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
     ),
     groups: orderedGroups,
   };
-}
-
-/** 把订单产品行聚合成「订单 → 产品」视图，保留每行的备货标记。 */
-export function buildStockOrderView(rows: StockOrderRow[], date: string | null): StockOrderView {
-  const orders = new Map<number, StockOrder>();
-  for (const row of rows) {
-    const orderId = Number(row.order_id);
-    let order = orders.get(orderId);
-    if (!order) {
-      order = {
-        orderId,
-        orderNo: String(row.order_no ?? ''),
-        customerName: String(row.customer_name ?? ''),
-        orderedAt: String(row.ordered_at ?? ''),
-        status: String(row.order_status ?? ''),
-        items: [],
-        confirmedCount: 0,
-        totalCount: 0,
-      };
-      orders.set(orderId, order);
-    }
-    const linked = row.product_id != null;
-    const supplier = linked ? String(row.product_supplier ?? '').trim() : '';
-    const item: StockOrderItem = {
-      orderItemId: Number(row.order_item_id),
-      name: pickDisplayName(row),
-      specification: String(row.item_specification ?? ''),
-      quantity: Math.max(0, Math.trunc(Number(row.quantity) || 0)),
-      supplier: !linked ? UNLINKED_GROUP_TITLE : supplier || MISSING_SUPPLIER_GROUP_TITLE,
-      linked,
-      confirmed: row.stock_confirmed_at != null,
-      confirmedAt: row.stock_confirmed_at == null ? null : String(row.stock_confirmed_at),
-      customerProductId: row.customer_product_id == null ? null : Number(row.customer_product_id),
-    };
-    order.items.push(item);
-    order.totalCount += 1;
-    if (item.confirmed) order.confirmedCount += 1;
-  }
-  const list = [...orders.values()].sort((a, b) => a.orderedAt.localeCompare(b.orderedAt) || a.orderId - b.orderId);
-  return { scope: date ?? 'all', orders: list };
 }
 
 /** 显示名回退链：客户产品报供名称 → 系统产品名 → 订单快照名（未关联时兜底；规格单独在括号里展示）。 */

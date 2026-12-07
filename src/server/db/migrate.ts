@@ -2000,7 +2000,7 @@ function migrateVersionSixtyOne(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '61', now);
 }
 
-/** 备货按产品行确认：订单明细记录是否已备货，整单未备齐时仍留在待备货。 */
+/** 历史迁移：曾用于「备货按订单逐项确认」，该功能已移除；保留迁移与字段以兼容已升级的数据库。 */
 function migrateVersionSixtyFive(database: DatabaseSync, now: string): void {
   addColumnIfMissing(database, 'order_items', 'stock_confirmed_at', 'TEXT');
   upsertSetting(database, 'schema_version', '65', now);

@@ -1,14 +1,10 @@
-import { CalendarDays, Check, Copy, History, Link2, PackageCheck, PackageOpen, RefreshCw, TriangleAlert, Undo2, X } from 'lucide-react';
+import { CalendarDays, Copy, History, Link2, PackageOpen, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   advanceOrderStatusBatch,
-  advanceStockOrders,
-  confirmStockOrderItems,
   confirmSupplierStock,
   getStockPreparation,
-  getStockOrders,
   linkCustomerProductToSystem,
-  unconfirmStockOrderItems,
 } from '../api';
 import { errorText } from '../components/finance/finance-format';
 import StockConfirmationHistoryModal from '../components/stock/StockConfirmationHistoryModal';
@@ -19,8 +15,6 @@ import type { ProductRecord } from '../components/ProductEditor';
 import {
   formatStockItemLine,
   planSupplierStockConfirm,
-  type StockOrder,
-  type StockOrderView,
   type StockPreparation,
   type StockPreparationGroup,
   type StockPreparationItem,
@@ -55,16 +49,12 @@ function groupCopyText(group: StockPreparationGroup): string {
 }
 
 export default function StockPage({ onNotify, systemProducts = [] }: StockPageProps) {
-  const [view, setView] = useState<'orders' | 'suppliers'>('orders');
   const [scope, setScope] = useState<'date' | 'all'>('date');
   const [date, setDate] = useState(todayISO);
   const [channel, setChannel] = useState<'all' | import('../../shared/domain').OrderChannel>('all');
   const [preparation, setPreparation] = useState<StockPreparation>();
-  const [orderView, setOrderView] = useState<StockOrderView>();
   const [loading, setLoading] = useState(false);
   const [marking, setMarking] = useState(false);
-  const [selectedItemIds, setSelectedItemIds] = useState<Set<number>>(new Set());
-  const [lastConfirmed, setLastConfirmed] = useState<number[] | null>(null);
   const [confirmMarkOpen, setConfirmMarkOpen] = useState(false);
   const [confirmSupplier, setConfirmSupplier] = useState<StockPreparationGroup | null>(null);
   const [confirmNote, setConfirmNote] = useState('');
@@ -75,17 +65,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const queryChannel = channel === 'all' ? undefined : channel;
-      const [nextPreparation, nextOrders] = await Promise.all([
-        getStockPreparation(scopeParam, queryChannel),
-        getStockOrders(scopeParam, queryChannel),
-      ]);
-      setPreparation(nextPreparation);
-      setOrderView(nextOrders);
-      setSelectedItemIds((current) => {
-        const available = new Set(nextOrders.orders.flatMap((order) => order.items.filter((item) => !item.confirmed).map((item) => item.orderItemId)));
-        return new Set([...current].filter((id) => available.has(id)));
-      });
+      setPreparation(await getStockPreparation(scopeParam, channel === 'all' ? undefined : channel));
     } catch (error) {
       onNotify?.(errorText(error, '备货表加载失败'), 'error');
     } finally {
@@ -122,97 +102,6 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     onNotify?.('已复制到剪贴板', 'success');
   };
 
-  const orders = useMemo(() => orderView?.orders ?? [], [orderView]);
-  const confirmedItemCount = useMemo(
-    () => orders.reduce((sum, order) => sum + order.confirmedCount, 0),
-    [orders],
-  );
-  const pendingItemCount = useMemo(
-    () => orders.reduce((sum, order) => sum + (order.totalCount - order.confirmedCount), 0),
-    [orders],
-  );
-  const fullyConfirmedOrderCount = useMemo(
-    () => orders.filter((order) => order.totalCount > 0 && order.confirmedCount >= order.totalCount).length,
-    [orders],
-  );
-
-  const toggleItem = (orderItemId: number) => setSelectedItemIds((current) => {
-    const next = new Set(current);
-    if (next.has(orderItemId)) next.delete(orderItemId);
-    else next.add(orderItemId);
-    return next;
-  });
-  const toggleOrder = (order: StockOrder) => setSelectedItemIds((current) => {
-    const pending = order.items.filter((item) => !item.confirmed).map((item) => item.orderItemId);
-    const allSelected = pending.length > 0 && pending.every((id) => current.has(id));
-    const next = new Set(current);
-    for (const id of pending) {
-      if (allSelected) next.delete(id);
-      else next.add(id);
-    }
-    return next;
-  });
-
-  const confirmSelected = async () => {
-    const ids = [...selectedItemIds];
-    if (!ids.length) return;
-    setMarking(true);
-    try {
-      const result = await confirmStockOrderItems(ids);
-      // 服务端只返回实际标记成功的行（可能有些行已被其他页面确认）。
-      const confirmed = result.confirmedItemIds;
-      const advanced = result.advancedOrderIds.length;
-      const parts = [confirmed.length ? `已确认 ${confirmed.length} 项产品` : '所选产品已确认过或订单已推进，请刷新后查看'];
-      if (advanced) parts.push(`${advanced} 张订单全部备齐，已转入已备货`);
-      if (result.pendingReasons.length) parts.push(result.pendingReasons[0]);
-      if (confirmed.length && !advanced && !result.pendingReasons.length) parts.push('相关订单还有未备货产品，仍在待备货中');
-      onNotify?.(parts.join('；'), result.pendingReasons.length || !confirmed.length ? 'error' : 'success');
-      if (confirmed.length) setLastConfirmed(confirmed);
-      setSelectedItemIds(new Set());
-    } catch (error) {
-      onNotify?.(errorText(error, '确认备货失败'), 'error');
-    } finally {
-      setMarking(false);
-      await load();
-    }
-  };
-
-  const undoLastConfirm = async () => {
-    if (!lastConfirmed) return;
-    setMarking(true);
-    try {
-      const result = await unconfirmStockOrderItems(lastConfirmed);
-      onNotify?.(
-        result.cleared ? `已撤销 ${result.cleared} 项备货标记` : '没有需要撤销的备货标记',
-        result.cleared ? 'success' : 'error',
-      );
-      setLastConfirmed(null);
-    } catch (error) {
-      onNotify?.(errorText(error, '撤销失败'), 'error');
-    } finally {
-      setMarking(false);
-      await load();
-    }
-  };
-
-  // 整单已备齐但未能自动推进（例如先款后货未收齐全款）：收齐后在这里重试转入。
-  const retryAdvanceOrder = async (order: StockOrder) => {
-    setMarking(true);
-    try {
-      const result = await advanceStockOrders([order.orderId]);
-      if (result.advancedOrderIds.length) {
-        onNotify?.(`订单 ${order.orderNo} 已转入已备货`, 'success');
-      } else {
-        onNotify?.(result.pendingReasons[0] ?? '订单暂时不能转入已备货', 'error');
-      }
-    } catch (error) {
-      onNotify?.(errorText(error, '转入已备货失败'), 'error');
-    } finally {
-      setMarking(false);
-      await load();
-    }
-  };
-
   const markStocked = async () => {
     if (!orderIds.length) return;
     setMarking(true);
@@ -241,9 +130,10 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
         supplier: supplierTitle,
         note: confirmNote.trim(),
       });
-      const parts = [`已确认「${supplierTitle}」：${result.advancedOrderIds.length} 张订单推进到已备货`];
-      if (result.pendingOrderIds.length) parts.push(`${result.pendingOrderIds.length} 张订单还涉及其他供应商，暂未推进`);
-      if (result.failedOrderIds.length) parts.push(`${result.failedOrderIds.length} 张推进失败，请重试`);
+      const parts = [`已确认「${supplierTitle}」：${result.confirmation.itemCount} 项产品标记为已备货`];
+      if (result.advancedOrderIds.length) parts.push(`${result.advancedOrderIds.length} 张订单整单备齐，已转入已备货`);
+      if (result.pendingOrderIds.length) parts.push(`${result.pendingOrderIds.length} 张订单还涉及其他供应商，待其余产品备齐后自动转入`);
+      if (result.failedOrderIds.length) parts.push(`${result.failedOrderIds.length} 张已备齐但未能转入已备货，请到订单页处理`);
       onNotify?.(parts.join('；'), result.failedOrderIds.length ? 'error' : 'success');
     } catch (error) {
       onNotify?.(errorText(error, '确认备货失败'), 'error');
@@ -259,19 +149,15 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       <div className="stock-heading-copy">
         <span className="page-breadcrumb">履约 / 备货</span>
         <strong className="page-title">备货工作台</strong>
-        <span className="page-subtitle">按订单逐项确认备货：未备齐的留在待备货，备齐后自动转入已备货</span>
+        <span className="page-subtitle">按供应商生成备货卡片，确认后逐行标记该供应商的产品；整单备齐自动转入已备货</span>
       </div>
     </div>
     <section className="table-panel stock-panel">
       <div className="stock-stat-grid">
-        <div><span>待备货订单</span><strong>{orders.length}<small> 单</small></strong></div>
-        <div><span>已备产品</span><strong>{confirmedItemCount}<small> 项</small></strong></div>
-        <div><span>未备产品</span><strong>{pendingItemCount}<small> 项</small></strong></div>
-        <div><span>已备齐待转入</span><strong>{fullyConfirmedOrderCount}<small> 单</small></strong></div>
-      </div>
-      <div className="stock-view-tabs" role="tablist" aria-label="备货视图">
-        <button type="button" role="tab" aria-selected={view === 'orders'} className={view === 'orders' ? 'is-active' : undefined} onClick={() => setView('orders')}>按订单</button>
-        <button type="button" role="tab" aria-selected={view === 'suppliers'} className={view === 'suppliers' ? 'is-active' : undefined} onClick={() => setView('suppliers')}>按供应商</button>
+        <div><span>待备货订单</span><strong>{preparation?.orderCount ?? 0}<small> 单</small></strong></div>
+        <div><span>供应商</span><strong>{preparation?.supplierCount ?? 0}<small> 家</small></strong></div>
+        <div><span>产品项</span><strong>{preparation?.itemCount ?? 0}<small> 项</small></strong></div>
+        <div><span>合计数量</span><strong>{preparation?.totalQuantity ?? 0}</strong></div>
       </div>
       <div className="page-toolbar stock-toolbar">
         <div className="month-control" role="group" aria-label="备货范围">
@@ -292,35 +178,18 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
         <button className="icon-button" type="button" title="刷新备货表" disabled={loading} onClick={() => void load()}><RefreshCw size={15} /></button>
         <div className="stock-action-row">
           <button className="button button-secondary" type="button" onClick={() => setHistoryOpen(true)}><History size={14} />确认记录</button>
-          {view === 'orders' ? <>
-            {lastConfirmed && <button className="button button-secondary" type="button" disabled={marking} onClick={() => void undoLastConfirm()}><Undo2 size={14} />撤销上次确认</button>}
-            <button className="button button-primary" type="button" disabled={marking || !selectedItemIds.size} onClick={() => void confirmSelected()}><PackageCheck size={14} />确认已备货{selectedItemIds.size ? `（${selectedItemIds.size}）` : ''}</button>
-          </> : <>
-            <button className="button button-secondary" type="button" disabled={!groups.length || !preparation} onClick={() => { if (preparation) void copyStockText(buildCopyAllText(preparation, groups)); }}><Copy size={14} />复制全部</button>
-            <button className="button button-primary" type="button" disabled={marking || !orderIds.length} onClick={() => setConfirmMarkOpen(true)}><PackageOpen size={14} />标记已备货</button>
-          </>}
+          <button className="button button-secondary" type="button" disabled={!groups.length || !preparation} onClick={() => { if (preparation) void copyStockText(buildCopyAllText(preparation, groups)); }}><Copy size={14} />复制全部</button>
+          <button className="button button-primary" type="button" disabled={marking || !orderIds.length} onClick={() => setConfirmMarkOpen(true)}><PackageOpen size={14} />标记已备货</button>
         </div>
       </div>
-      {view === 'suppliers' && warningGroups.length > 0 && <div className="stock-warning-bar" role="status">
+      {warningGroups.length > 0 && <div className="stock-warning-bar" role="status">
         <TriangleAlert size={15} />
         <span>{warningGroups.map((group) => `${group.title} ${group.items.length} 项`).join('、')}：未关联或未填供应商的产品不会发给对应供应商，请先补全再报备。</span>
       </div>}
       <div className="stock-groups-scroll">
         {loading && <div className="table-state">正在生成备货表...</div>}
-        {!loading && view === 'orders' && !orders.length && <div className="table-state">当前范围没有待备货订单。订单发布后会自动出现在这里。</div>}
-        {!loading && view === 'orders' && orders.length > 0 && <div className="stock-orders">
-          {orders.map((order) => <StockOrderCard
-            key={order.orderId}
-            order={order}
-            selected={selectedItemIds}
-            onToggleItem={toggleItem}
-            onToggleOrder={toggleOrder}
-            onAdvanceOrder={(target) => void retryAdvanceOrder(target)}
-            marking={marking}
-          />)}
-        </div>}
-        {!loading && view === 'suppliers' && !groups.length && <div className="table-state">当前范围没有待备货订单。订单发布后会自动出现在这里。</div>}
-        {!loading && view === 'suppliers' && groups.length > 0 && <div className="stock-groups-grid">
+        {!loading && !groups.length && <div className="table-state">当前范围没有待备货订单。订单发布后会自动出现在这里。</div>}
+        {!loading && groups.length > 0 && <div className="stock-groups-grid">
           {groups.map((group) => <StockGroupCard
             key={`${group.kind}:${group.title}`}
             group={group}
@@ -353,9 +222,8 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     <Modal open={Boolean(confirmSupplier)} title="确认备货" onClose={() => setConfirmSupplier(null)} width={460} compact>
       <div style={{ display: 'grid', gap: 12, fontSize: 13, color: 'var(--color-text)' }}>
         <span>确认供应商「<strong>{confirmSupplier?.title}</strong>」的备货已完成？</span>
-        <span>将把 <strong>{supplierPlan.advanceOrderIds.length}</strong> 张只涉及该供应商的订单推进到「已备货」，这些订单会离开备货表。</span>
-        {supplierPlan.pendingOrderIds.length > 0 && <span style={{ color: 'var(--color-warning-text)' }}>{supplierPlan.pendingOrderIds.length} 张订单还涉及其他供应商，暂不推进；等其余供应商备齐后请点整页「标记已备货」。</span>}
-        {supplierPlan.advanceOrderIds.length === 0 && supplierPlan.pendingOrderIds.length > 0 && <span style={{ color: 'var(--color-warning-text)' }}>该供应商名下没有可单独推进的订单，确认后会留下记录。</span>}
+        <span>本次会把这个供应商的产品标记为已备货；其中 <strong>{supplierPlan.advanceOrderIds.length}</strong> 张只涉及该供应商的订单会整单转入「已备货」并离开备货表。</span>
+        {supplierPlan.pendingOrderIds.length > 0 && <span style={{ color: 'var(--color-warning-text)' }}>另有 {supplierPlan.pendingOrderIds.length} 张订单还涉及其他供应商或待补全分组：本次只标记该供应商的产品，订单留在备货表，等其余产品备齐后自动转入已备货。</span>}
         <label style={{ display: 'grid', gap: 5, fontSize: 12, color: 'var(--color-text-secondary)' }}>
           备注（可选）
           <input
@@ -369,7 +237,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
         <span style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>确认后会在「确认记录」里保存操作人、时间和本次备货明细。</span>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="button button-secondary" type="button" disabled={marking} onClick={() => setConfirmSupplier(null)}>取消</button>
-          <button className="button button-primary" type="button" disabled={marking || (supplierPlan.advanceOrderIds.length === 0 && supplierPlan.pendingOrderIds.length === 0)} onClick={() => void markSupplierStocked()}>{marking ? '处理中…' : supplierPlan.advanceOrderIds.length ? '确定' : '仅记录确认'}</button>
+          <button className="button button-primary" type="button" disabled={marking || (supplierPlan.advanceOrderIds.length === 0 && supplierPlan.pendingOrderIds.length === 0)} onClick={() => void markSupplierStocked()}>{marking ? '处理中…' : '确定'}</button>
         </div>
       </div>
     </Modal>
@@ -387,63 +255,6 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
 
     <StockConfirmationHistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
   </div>;
-}
-
-function StockOrderCard({ order, selected, onToggleItem, onToggleOrder, onAdvanceOrder, marking }: {
-  order: StockOrder;
-  selected: Set<number>;
-  onToggleItem: (orderItemId: number) => void;
-  onToggleOrder: (order: StockOrder) => void;
-  onAdvanceOrder: (order: StockOrder) => void;
-  marking: boolean;
-}) {
-  const pendingItems = order.items.filter((item) => !item.confirmed);
-  const allSelected = pendingItems.length > 0 && pendingItems.every((item) => selected.has(item.orderItemId));
-  const complete = order.totalCount > 0 && order.confirmedCount >= order.totalCount;
-  return <section className={`stock-order-card${complete ? ' is-complete' : ''}`}>
-    <div className="stock-order-head">
-      {pendingItems.length > 0 && <input
-        type="checkbox"
-        aria-label={`选择订单 ${order.orderNo} 的未备产品`}
-        checked={allSelected}
-        disabled={marking}
-        onChange={() => onToggleOrder(order)}
-      />}
-      <strong className="stock-order-no">{order.orderNo}</strong>
-      <span className="stock-order-customer">{order.customerName || '未填客户'}</span>
-      <span className="stock-order-date">{order.orderedAt.slice(0, 10)}</span>
-      <span className={`stock-order-progress${complete ? ' is-complete' : ''}`}>
-        {complete ? '已全部备货' : `已备 ${order.confirmedCount}/${order.totalCount}`}
-      </span>
-      {complete && <button
-        className="button button-secondary button-sm stock-order-advance"
-        type="button"
-        title="订单产品已全部备货，但仍未转入已备货（可能尚未收齐全款），收齐后点此重试"
-        disabled={marking}
-        onClick={() => onAdvanceOrder(order)}
-      >转入已备货</button>}
-    </div>
-    <div className="stock-order-items">
-      {order.items.map((item) => {
-        const checked = item.confirmed || selected.has(item.orderItemId);
-        return <div key={item.orderItemId} className={`stock-order-item${item.confirmed ? ' is-confirmed' : ''}`}>
-          <input
-            type="checkbox"
-            aria-label={`${item.confirmed ? '已备货' : '确认备货'}：${item.name}`}
-            checked={checked}
-            disabled={marking || item.confirmed}
-            onChange={() => onToggleItem(item.orderItemId)}
-          />
-          <span className="stock-order-item-main">
-            <span className="stock-order-item-name">{item.name}</span>
-            <span className="stock-order-item-spec">{item.specification ? `${item.specification} × ${item.quantity}` : `× ${item.quantity}`}</span>
-            <span className="stock-order-item-supplier">{item.supplier}</span>
-          </span>
-          {item.confirmed && <span className="stock-order-item-badge"><Check size={12} />已备货</span>}
-        </div>;
-      })}
-    </div>
-  </section>;
 }
 
 function StockGroupCard({ group, onCopyGroup, onLink, onConfirmSupplier, marking, systemProductCount }: {

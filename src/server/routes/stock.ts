@@ -64,32 +64,6 @@ function parseNote(value: unknown): string {
   return note;
 }
 
-/** 正整数 id 列表：只接受 number 或纯数字字符串，去重、上限 500。 */
-function parseIdList(value: unknown, field: string, emptyMessage: string): number[] {
-  if (!Array.isArray(value)) throw new ApiError(400, 'VALIDATION_ERROR', `${field} 必须是数组`, field);
-  const ids: number[] = [];
-  for (const entry of value) {
-    const id = typeof entry === 'number'
-      ? entry
-      : typeof entry === 'string' && /^\d+$/.test(entry.trim()) ? Number(entry.trim()) : Number.NaN;
-    if (!Number.isSafeInteger(id) || id <= 0) {
-      throw new ApiError(400, 'VALIDATION_ERROR', `${field} 只能包含正整数`, field);
-    }
-    if (!ids.includes(id)) ids.push(id);
-  }
-  if (!ids.length) throw new ApiError(400, 'VALIDATION_ERROR', emptyMessage, field);
-  if (ids.length > 500) throw new ApiError(400, 'VALIDATION_ERROR', `${field} 一次最多 500 个`, field);
-  return ids;
-}
-
-function parseOrderItemIds(value: unknown): number[] {
-  return parseIdList(value, 'orderItemIds', '请选择要确认备货的产品');
-}
-
-function parseOrderIds(value: unknown): number[] {
-  return parseIdList(value, 'orderIds', '请选择要转入已备货的订单');
-}
-
 export async function registerStockRoutes(app: FastifyInstance, options: StockRouteOptions): Promise<void> {
   app.get('/api/stock/preparation', async (
     request: FastifyRequest<{ Querystring: { date?: string; channel?: string } }>,
@@ -97,41 +71,6 @@ export async function registerStockRoutes(app: FastifyInstance, options: StockRo
   ) => safeRoute(() => {
     const preparation = options.service.getPreparation(parseScopeDate(request), parseChannel(request));
     return sendSuccess(reply, preparation);
-  }, reply));
-
-  app.get('/api/stock/orders', async (
-    request: FastifyRequest<{ Querystring: { date?: string; channel?: string } }>,
-    reply,
-  ) => safeRoute(() => {
-    const view = options.service.getOrderView(parseScopeDate(request), parseChannel(request));
-    return sendSuccess(reply, view);
-  }, reply));
-
-  app.post('/api/stock/orders/confirm', async (
-    request: FastifyRequest<{ Body: Record<string, unknown> }>,
-    reply,
-  ) => safeRoute(() => {
-    const body = asRecord(request.body);
-    const result = options.service.confirmOrderItems(parseOrderItemIds(body.orderItemIds));
-    return sendSuccess(reply, result);
-  }, reply));
-
-  app.post('/api/stock/orders/advance', async (
-    request: FastifyRequest<{ Body: Record<string, unknown> }>,
-    reply,
-  ) => safeRoute(() => {
-    const body = asRecord(request.body);
-    const result = options.service.retryAdvanceOrders(parseOrderIds(body.orderIds));
-    return sendSuccess(reply, result);
-  }, reply));
-
-  app.post('/api/stock/orders/unconfirm', async (
-    request: FastifyRequest<{ Body: Record<string, unknown> }>,
-    reply,
-  ) => safeRoute(() => {
-    const body = asRecord(request.body);
-    const cleared = options.service.unconfirmOrderItems(parseOrderItemIds(body.orderItemIds));
-    return sendSuccess(reply, { cleared });
   }, reply));
 
   app.get('/api/stock/confirmations', async (

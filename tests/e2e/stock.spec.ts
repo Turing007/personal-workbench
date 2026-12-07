@@ -68,7 +68,6 @@ test.describe('备货模块', () => {
     try {
       await page.goto('/');
       await page.getByRole('button', { name: '备货', exact: true }).click();
-      await page.getByRole('tab', { name: '按供应商' }).click();
       await expect(page.getByLabel('按下单日期筛选')).toBeVisible();
       await expect(page.getByRole('button', { name: '标记已备货' }).first()).toBeVisible();
       // 其他用例可能泄漏待备货订单，所有断言只作用于本用例自己的数据
@@ -110,7 +109,7 @@ test.describe('备货模块', () => {
     }
   });
 
-  test('供应商确认备货只推进只涉及该供应商的订单，跨供应商订单留给整页标记', async ({ page }) => {
+  test('供应商确认备货逐行标记产品，跨供应商订单在其余供应商备齐后自动转入已备货', async ({ page }) => {
     const stamp = Date.now();
     const today = localDateISO();
     const supplierA = `E2E供应商A${stamp}`;
@@ -159,7 +158,6 @@ test.describe('备货模块', () => {
     try {
       await page.goto('/');
       await page.getByRole('button', { name: '备货', exact: true }).click();
-      await page.getByRole('tab', { name: '按供应商' }).click();
       const groupA = page.locator('.stock-group', { hasText: supplierA });
       await expect(groupA).toBeVisible();
       // 同品名同规格合并数量：订单一 4 + 订单二 2
@@ -168,16 +166,26 @@ test.describe('备货模块', () => {
       await groupA.getByRole('button', { name: '确认备货' }).click();
       const dialog = page.getByRole('dialog', { name: '确认备货' });
       await expect(dialog).toContainText('1 张只涉及该供应商的订单');
-      await expect(dialog).toContainText('1 张订单还涉及其他供应商');
+      await expect(dialog).toContainText('另有 1 张订单还涉及其他供应商');
       await dialog.getByRole('button', { name: '确定' }).click();
 
-      // 只涉及 A 的订单推进到已备货；跨供应商订单留在备货表里（A 组剩 2 件）
-      await expect(groupA.locator('.stock-item-spec')).toContainText('58款 × 2');
+      // A 的产品已逐行标记并离开备货表；只涉及 A 的订单转入已备货，跨供应商订单仍在待备货。
+      await expect(groupA).toHaveCount(0);
       const orderADetail = (await (await page.request.get(`/api/orders/${orderAId}/detail`)).json()).data;
       expect(orderADetail.status).toBe('stock_reported');
       const orderABDetail = (await (await page.request.get(`/api/orders/${orderABId}/detail`)).json()).data;
       expect(orderABDetail.status).toBe('pending_stock');
-      await expect(page.locator('.stock-group', { hasText: supplierB }).locator('.stock-item-spec')).toContainText('30款 × 3');
+      const groupB = page.locator('.stock-group', { hasText: supplierB });
+      await expect(groupB.locator('.stock-item-spec')).toContainText('30款 × 3');
+
+      // B 是这单最后一家：确认后整单自动转入已备货，B 组也离开备货表。
+      await groupB.getByRole('button', { name: '确认备货' }).click();
+      const dialogB = page.getByRole('dialog', { name: '确认备货' });
+      await expect(dialogB).toContainText('1 张只涉及该供应商的订单');
+      await dialogB.getByRole('button', { name: '确定' }).click();
+      await expect(groupB).toHaveCount(0);
+      const orderABAfter = (await (await page.request.get(`/api/orders/${orderABId}/detail`)).json()).data;
+      expect(orderABAfter.status).toBe('stock_reported');
     } finally {
       await page.request.delete(`/api/orders/${orderABId}`);
       await page.request.delete(`/api/orders/${orderAId}`);

@@ -75,7 +75,7 @@ async function seedTwoSuppliers(app: FastifyInstance) {
 }
 
 describe('供应商备货确认记录', () => {
-  it('确认供应商会记录操作人、时间、产品与订单，并只推进只涉及该供应商的订单', async () => {
+  it('确认供应商会逐行标记产品，只涉及该供应商的订单立即推进，跨供应商订单等其余备齐后自动推进', async () => {
     const { app, database } = await testApp();
     const { exclusive, shared } = await seedTwoSuppliers(app);
 
@@ -95,6 +95,7 @@ describe('供应商备货确认记录', () => {
     });
     expect(confirmed.statusCode).toBe(201);
     const result = confirmed.json().data;
+    // 只涉及甲供的订单整单备齐；同时涉及乙供的订单只标记甲供产品，继续留在待备货。
     expect(result.advancedOrderIds).toEqual([exclusive.id]);
     expect(result.pendingOrderIds).toEqual([shared.id]);
     expect(result.failedOrderIds).toEqual([]);
@@ -119,23 +120,45 @@ describe('供应商备货确认记录', () => {
 
     expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(exclusive.id)?.status).toBe('stock_reported');
     expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(shared.id)?.status).toBe('pending_stock');
+    // 甲供的产品已经逐行标记，乙供的产品还没标记。
+    const markedRows = database.prepare(`
+      SELECT oi.name, oi.stock_confirmed_at FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      WHERE oi.name IN ('甲款脚', '乙款脚') ORDER BY o.id, oi.id
+    `).all() as Array<{ name: string; stock_confirmed_at: string | null }>;
+    expect(markedRows.filter((row) => row.name === '甲款脚').every((row) => row.stock_confirmed_at != null)).toBe(true);
+    expect(markedRows.filter((row) => row.name === '乙款脚').every((row) => row.stock_confirmed_at == null)).toBe(true);
 
+    // 甲供的产品已离开备货表；跨供应商订单只剩下乙供的产品。
     const after = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08' });
     const afterGroups = after.json().data.groups as Array<Record<string, any>>;
-    const afterA = afterGroups.find((group) => group.title === '甲供');
-    expect(afterA).toMatchObject({ lastConfirmedBy: 'admin', lastConfirmedOrderCount: 2 });
-    expect(typeof afterA?.lastConfirmedAt).toBe('string');
+    expect(afterGroups.map((group) => group.title)).toEqual(['乙供']);
+    expect(afterGroups[0].items[0]).toMatchObject({ displayName: '乙款脚', quantity: 3 });
 
-    // 乙供的订单同时涉及甲供，因此只留记录、不推进。
+    // 乙供是这单最后一家：确认后整单自动转入已备货，备货表清空。
     const second = await authInject(app, {
       method: 'POST',
       url: '/api/stock/confirmations',
       payload: { date: '2026-09-08', supplier: '乙供' },
     });
     expect(second.statusCode).toBe(201);
-    expect(second.json().data.advancedOrderIds).toEqual([]);
-    expect(second.json().data.pendingOrderIds).toEqual([shared.id]);
-    expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(shared.id)?.status).toBe('pending_stock');
+    expect(second.json().data.advancedOrderIds).toEqual([shared.id]);
+    expect(second.json().data.pendingOrderIds).toEqual([]);
+    expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(shared.id)?.status).toBe('stock_reported');
+    const empty = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08' });
+    expect(empty.json().data.groups).toEqual([]);
+
+    // 回退到待备货会清空逐行标记，订单的整单产品重新出现在备货表。
+    const rollback = await authInject(app, {
+      method: 'POST',
+      url: `/api/orders/${shared.id}/status`,
+      payload: { to: 'pending_stock', reason: 'rollback' },
+    });
+    expect(rollback.statusCode).toBe(200);
+    const reopened = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08' });
+    const reopenedGroups = reopened.json().data.groups as Array<Record<string, any>>;
+    expect(reopenedGroups.find((group) => group.title === '甲供')?.items[0]).toMatchObject({ displayName: '甲款脚', quantity: 2 });
+    expect(reopenedGroups.find((group) => group.title === '乙供')?.items[0]).toMatchObject({ displayName: '乙款脚', quantity: 3 });
 
     const history = await authInject(app, { method: 'GET', url: '/api/stock/confirmations?date=2026-09-08' });
     expect(history.statusCode).toBe(200);
@@ -212,8 +235,10 @@ describe('供应商备货确认记录', () => {
     expect(online.json().data).toHaveLength(0);
 
     const preparation = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08&channel=offline' });
-    const group = (preparation.json().data.groups as Array<Record<string, any>>).find((entry) => entry.title === '甲供');
-    expect(group?.lastConfirmedBy).toBe('admin');
+    const groups = preparation.json().data.groups as Array<Record<string, any>>;
+    // 甲供的产品已逐行标记，不再出现在该渠道的备货表；只剩乙供的产品。
+    expect(groups.map((group) => group.title)).toEqual(['乙供']);
+    expect(groups[0].items[0]).toMatchObject({ displayName: '乙款脚', quantity: 3 });
     const onlinePreparation = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08&channel=online' });
     expect(onlinePreparation.json().data.groups).toEqual([]);
   });

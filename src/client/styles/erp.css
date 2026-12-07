@@ -2457,111 +2457,6 @@
    ============================================================ */
 
 /* ---------- 备货工作台 ---------- */
-.stock-page .stock-view-tabs {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--erp-divider);
-  background: var(--erp-surface);
-}
-
-.stock-page .stock-view-tabs button {
-  padding: 8px 2px 7px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--erp-muted);
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.stock-page .stock-view-tabs button.is-active {
-  border-bottom-color: var(--color-accent);
-  color: var(--color-accent);
-  font-weight: 600;
-}
-
-.stock-page .stock-orders { display: grid; gap: 8px; }
-
-.stock-page .stock-order-card {
-  overflow: hidden;
-  border: 1px solid var(--erp-border);
-  border-radius: var(--radius-ui);
-  background: var(--erp-surface);
-}
-
-.stock-page .stock-order-card.is-complete { border-color: var(--color-success-border); }
-
-.stock-page .stock-order-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  min-height: 36px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--erp-divider);
-  background: var(--erp-surface-muted);
-}
-
-.stock-page .stock-order-no { color: var(--erp-text); font-size: 13px; font-weight: 650; }
-.stock-page .stock-order-customer { color: var(--erp-text-2); font-size: 11.5px; }
-.stock-page .stock-order-date { color: var(--erp-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-
-.stock-page .stock-order-progress {
-  margin-left: auto;
-  padding: 2px 7px;
-  border: 1px solid var(--color-warning-border);
-  border-radius: 999px;
-  background: var(--color-warning-soft);
-  color: var(--color-warning-text);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.stock-page .stock-order-progress.is-complete {
-  border-color: var(--color-success-border);
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-
-.stock-page .stock-order-items { display: grid; }
-
-.stock-page .stock-order-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 36px;
-  padding: 6px 10px;
-  border-top: 1px solid var(--erp-divider);
-}
-
-.stock-page .stock-order-item:first-child { border-top: 0; }
-.stock-page .stock-order-item.is-confirmed { background: var(--color-success-soft); }
-
-.stock-page .stock-order-item-main {
-  display: flex;
-  flex: 1;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 10px;
-  min-width: 0;
-}
-
-.stock-page .stock-order-item-name { color: var(--erp-text); font-size: 12.5px; font-weight: 500; }
-.stock-page .stock-order-item-spec { color: var(--erp-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.stock-page .stock-order-item-supplier { color: var(--erp-text-2); font-size: 11px; }
-
-.stock-page .stock-order-item-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--color-success);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
 @media (min-width: 901px) {
   .stock-page {
     display: flex;
@@ -2795,14 +2690,6 @@
   .stock-page .stock-group-title { font-size: 16px; font-weight: 700; }
   .stock-page .stock-group-hint { display: none; }
   .stock-page .stock-item { min-height: 40px; padding: 8px 10px; }
-
-  .stock-page .stock-orders { gap: 8px; }
-  .stock-page .stock-order-head { min-height: 38px; }
-  .stock-page .stock-order-item { min-height: 40px; padding: 8px 10px; }
-  .stock-page .stock-order-item-main { gap: 2px 8px; }
-  .stock-page .stock-view-tabs { padding: 0 2px; border-bottom: 0; background: transparent; }
-  .stock-page .stock-order-item-name { font-size: 13px; }
-  .stock-page .stock-order-item-badge { font-size: 10.5px; }
 }
 
 /* ---------- 发货工作区 ---------- */

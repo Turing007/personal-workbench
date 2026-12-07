@@ -17,6 +17,8 @@ export interface StockPreparationItem {
   specs: StockPreparationSpec[];
   /** 贡献该产品的待备货订单 id（去重），用于分供应商/整页确认备货。 */
   orderIds: number[];
+  /** 贡献该产品的订单产品行 id（去重），供应商确认时逐行标记为已备货。 */
+  orderItemIds: number[];
 }
 
 export type StockPreparationGroupKind = 'supplier' | 'missing-supplier' | 'unlinked';
@@ -40,37 +42,6 @@ export interface StockPreparation {
   itemCount: number;
   totalQuantity: number;
   groups: StockPreparationGroup[];
-}
-
-/** 备货工作台「按订单」视图的一行产品。 */
-export interface StockOrderItem {
-  orderItemId: number;
-  name: string;
-  specification: string;
-  quantity: number;
-  /** 供应商或「未填供应商」「未关联产品」。 */
-  supplier: string;
-  linked: boolean;
-  /** 该行是否已确认备货。 */
-  confirmed: boolean;
-  confirmedAt: string | null;
-  customerProductId: number | null;
-}
-
-export interface StockOrder {
-  orderId: number;
-  orderNo: string;
-  customerName: string;
-  orderedAt: string;
-  status: string;
-  items: StockOrderItem[];
-  confirmedCount: number;
-  totalCount: number;
-}
-
-export interface StockOrderView {
-  scope: string;
-  orders: StockOrder[];
 }
 
 /** 备货明细行文本：名称（规格 × 数量，规格 × 数量）。 */
@@ -121,19 +92,22 @@ export interface StockConfirmationInput {
 
 export interface StockConfirmationResult {
   confirmation: StockConfirmation;
+  /** 本次确认后整单备齐、已推进到「已备货」的订单。 */
   advancedOrderIds: number[];
+  /** 本次只标记了该供应商的产品，仍在等其余供应商/分组备齐的订单。 */
   pendingOrderIds: number[];
+  /** 整单已备齐但推进失败（如先款后货未收齐）的订单。 */
   failedOrderIds: number[];
 }
 
 export interface SupplierStockConfirmPlan {
-  /** 全部待备货明细都在该供应商组内：可以一起推进。 */
+  /** 本次确认后该订单不再有未备产品，可推进到已备货。 */
   advanceOrderIds: number[];
-  /** 还涉及其他供应商/待补全分组：留到整页「标记已备货」处理。 */
+  /** 还涉及其他供应商/待补全分组：本次只标记该供应商的产品，订单继续留在待备货。 */
   pendingOrderIds: number[];
 }
 
-/** 单个供应商确认备货时，只推进「只涉及该供应商」的订单，避免跨供应商的货没齐就进下一步。 */
+/** 单个供应商确认备货时，按订单剩余明细判断哪些订单可以整单推进。 */
 export function planSupplierStockConfirm(groups: StockPreparationGroup[], target: StockPreparationGroup): SupplierStockConfirmPlan {
   const groupCountByOrder = new Map<number, number>();
   for (const group of groups) {
