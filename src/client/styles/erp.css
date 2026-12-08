@@ -461,19 +461,42 @@
   white-space: nowrap;
 }
 
-/* 订单产品明细卡片：桌面两列、手机一列；图片左、信息右，图片完整显示不裁切。 */
+/* 订单产品明细卡片：桌面两列、手机一列；图片左、信息右，图片固定 1:1 方框铺满不裁卡片。 */
+/* grid-auto-rows: 1fr 让同一张单的所有卡片等高；图片区按宽度取正方形，卡片不随图片比例伸缩。 */
+.order-detail-cards-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.order-detail-cards-count {
+  color: var(--erp-muted);
+  font-size: 11px;
+}
+
+.order-detail-view-toggle .segmented-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+}
+
 .order-detail-cards {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: 10px;
 }
 
 .order-detail-card {
   display: grid;
   grid-template-columns: minmax(0, clamp(120px, 38%, 180px)) minmax(0, 1fr);
-  align-items: stretch;
+  align-items: start;
   gap: 12px;
   min-width: 0;
+  height: 100%;
   padding: 10px;
   border: 1px solid var(--erp-border);
   border-radius: var(--radius-ui);
@@ -484,23 +507,27 @@
   position: relative;
   display: grid;
   width: 100%;
-  min-height: 128px;
+  aspect-ratio: 1 / 1;
+  min-height: 0;
   place-items: center;
   overflow: hidden;
   padding: 0;
   border: 0;
   border-radius: var(--radius-ui);
-  background: transparent;
+  background: var(--erp-surface-muted);
   color: var(--erp-muted);
   cursor: zoom-in;
 }
 
+/* 固定 1:1 方框 + cover：原图比例不同也铺满方框，不留白边（原图不受影响，悬停大图仍是完整图）。
+   绝对定位撑满：百分比高度在 grid 子项里会按原图比例回退，竖图会撑高只露出顶部一段。 */
 .order-detail-card-media img {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
-  max-height: 240px;
-  object-fit: contain;
+  object-fit: cover;
 }
 
 .order-detail-card-media.is-empty { background: var(--erp-surface-muted); cursor: default; }
@@ -617,6 +644,131 @@
 }
 
 .order-detail-cards-empty { grid-column: 1 / -1; }
+
+/* 列表模式：小方图一行一款，便于整屏截图发给客户；装箱/包装快照等内部信息收起。 */
+.order-detail-list {
+  display: grid;
+  gap: 6px;
+}
+
+.order-detail-list-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface);
+}
+
+.order-detail-list-media {
+  position: relative;
+  display: grid;
+  width: 44px;
+  height: 44px;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface-muted);
+  color: var(--erp-muted);
+  cursor: zoom-in;
+}
+
+.order-detail-list-media.is-empty { cursor: default; }
+
+.order-detail-list-media img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.order-detail-list-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.order-detail-list-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.order-detail-list-title strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--erp-text);
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-detail-list-quantity {
+  flex: none;
+  color: var(--erp-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.order-detail-list-spec {
+  overflow: hidden;
+  color: var(--erp-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-detail-list-remark {
+  margin: 0;
+  color: var(--erp-text-2);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.order-detail-list-label {
+  margin: 0;
+  color: var(--erp-text-2);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.order-detail-list-label strong {
+  margin-right: 6px;
+  color: var(--color-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.order-detail-list-money {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+  color: var(--erp-muted);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.order-detail-list-money strong {
+  color: var(--color-accent);
+  font-size: 12.5px;
+  font-weight: 650;
+}
 
 /* 收件人姓名可点：桌面行和手机卡片共用 */
 .orders-page .order-recipient-link {
@@ -1518,9 +1670,9 @@
   }
 
   .order-detail-cards { grid-template-columns: 1fr; gap: 8px; }
-  .order-detail-card { grid-template-columns: minmax(0, clamp(112px, 36vw, 152px)) minmax(0, 1fr); gap: 10px; padding: 9px; }
-  .order-detail-card-media { min-height: 116px; }
-  .order-detail-card-media img { max-height: 220px; }
+  .order-detail-card { grid-template-columns: minmax(0, clamp(104px, 34vw, 140px)) minmax(0, 1fr); gap: 10px; padding: 9px; }
+  .order-detail-list-row { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 8px; padding: 7px 9px; }
+  .order-detail-list-media { width: 40px; height: 40px; }
 
   .orders-page .orders-bulk-bar {
     position: sticky;
