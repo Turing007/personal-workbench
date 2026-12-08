@@ -526,10 +526,10 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
    * 保存产品：连点两次会并发跑两遍图片差异同步，互相删掉对方刚上传的图，
    * 所以第二次点击复用第一次的任务，不再重跑。
    */
-  const saveProductRecord = (draft: ProductRecord, mode: 'draft' | 'active', options?: { addToCatalogId?: number }) => {
+  const saveProductRecord = (draft: ProductRecord, mode: 'draft' | 'active') => {
     if (productSaveTask.current) return productSaveTask.current;
     setProductSaving(true);
-    const task = syncProductFiles(draft, mode, options).finally(() => {
+    const task = syncProductFiles(draft, mode).finally(() => {
       productSaveTask.current = null;
       setProductSaving(false);
     });
@@ -537,17 +537,15 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     return task;
   };
 
-  const syncProductFiles = async (draft: ProductRecord, mode: 'draft' | 'active', options?: { addToCatalogId?: number }) => {
+  const syncProductFiles = async (draft: ProductRecord, mode: 'draft' | 'active') => {
     try {
       const isExisting = /^\d+$/.test(draft.id);
       const previousProduct = products.find((item) => item.id === draft.id);
       // 停售产品编辑保存后仍是停售：只有「存为草稿」按钮能改成 draft，其余情况保留它当前的状态。
       const preservedStatus = previousProduct?.status === 'discontinued' ? 'discontinued' : 'active';
-      // 「添加到产品图册」只随正式保存生效（草稿不进客户图册），服务端保存成功后追加进所选图册。
-      const payload: ProductRecord & { addToCatalogId?: number } = {
+      const payload: ProductRecord = {
         ...draft,
         status: mode === 'draft' ? 'draft' : preservedStatus,
-        ...(options?.addToCatalogId ? { addToCatalogId: options.addToCatalogId } : {}),
       };
       const saved = isExisting ? await updateProduct(draft.id, payload) : await saveProduct(payload);
       const savedProductId = String((saved as { id?: number }).id);

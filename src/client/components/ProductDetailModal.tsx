@@ -38,8 +38,6 @@ export interface ProductDetailModalProps {
   onOpenCalculator?: (product: ProductRecord) => void;
   /** 停售 / 恢复在售；未传则不显示按钮。 */
   onUpdateSaleStatus?: (product: ProductRecord, next: 'active' | 'discontinued') => void;
-  /** 删除产品入口从列表挪到了这里，属于不可逆操作，未传则不显示。 */
-  onDelete?: (product: ProductRecord) => void;
 }
 
 function packagingDetails(item: ProductRecord['packaging'][number]) {
@@ -65,7 +63,7 @@ function DetailItem({ label, children, fullWidth = false }: { label: string; chi
   );
 }
 
-export default function ProductDetailModal({ open, product, showSensitive = false, pendingImages = [], onClose, onOpenImages, onEdit, onOpenCalculator, onUpdateSaleStatus, onDelete }: ProductDetailModalProps) {
+export default function ProductDetailModal({ open, product, showSensitive = false, pendingImages = [], onClose, onOpenImages, onEdit, onOpenCalculator, onUpdateSaleStatus }: ProductDetailModalProps) {
   const { bind, previewElement } = useProductPreview();
   const [copied, setCopied] = useState(false);
   const [copiedSku, setCopiedSku] = useState(false);
@@ -138,7 +136,7 @@ export default function ProductDetailModal({ open, product, showSensitive = fals
     }
   };
 
-  // 停售与删除只放在详情弹窗里：列表点开的概率高，误操作的机会也多。
+  // 停售只放在详情弹窗里：列表点开的概率高，误操作的机会也多。删除在编辑器底部（带二次确认）。
   const detailTitle = product.name || product.sku || '未命名产品';
   const footer = <>
     {onEdit && <button className="button button-primary" type="button" title="打开产品编辑器修改资料" onClick={() => onEdit(product)}><Pencil size={14} />编辑产品</button>}
@@ -146,7 +144,6 @@ export default function ProductDetailModal({ open, product, showSensitive = fals
     {product.status === 'discontinued'
       ? onUpdateSaleStatus && <button className="button button-primary" type="button" onClick={() => { onUpdateSaleStatus(product, 'active'); onClose(); }}>恢复在售</button>
       : onUpdateSaleStatus && product.status !== 'draft' && <button className="button button-secondary" type="button" title="停售后不再出现在新建报价与销售开单的产品选择里" onClick={() => { if (window.confirm(`确定把「${detailTitle}」标为停售吗？资料与图片都保留，随时可以恢复在售。`)) { onUpdateSaleStatus(product, 'discontinued'); onClose(); } }}>停售</button>}
-    {onDelete && <button className="button button-danger" type="button" onClick={() => { if (window.confirm(`确定删除产品「${detailTitle}」吗？图片、包装与附件会一并删除，不能恢复。`)) { onDelete(product); onClose(); } }}>删除产品</button>}
   </>;
   const copyPackaging = async (item: ProductRecord['packaging'][number]) => {
     const details = packagingDetails(item);

@@ -193,7 +193,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   // 视频压缩队列：只在配了文件存储（生产/Docker）时启用，本地缺 ffmpeg 也不影响上传。
   const videoTranscodeQueue = options.fileStore ? new VideoTranscodeQueue(repositories, options.fileStore) : undefined;
   videoTranscodeQueue?.start();
-  await registerProductRoutes(app, { repositories, fileStore: options.fileStore, thumbnailService, settingsRepository, catalogRepository, pricePlanRepository, videoTranscodeQueue });
+  await registerProductRoutes(app, { repositories, fileStore: options.fileStore, thumbnailService, settingsRepository, pricePlanRepository, videoTranscodeQueue });
   const catalogService = new CatalogService(catalogRepository, {
     listProductRows: () => repositories.listProducts(),
     settingsRepository,

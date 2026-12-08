@@ -124,25 +124,29 @@ test('编辑停售产品保存后仍是停售', async ({ page }) => {
   }
 });
 
-test('详情页可以删除产品，取消确认则不删', async ({ page }) => {
+test('编辑器里删除产品需二次确认，取消则不删', async ({ page }) => {
   const kept = await seedProduct(page, `E2E删除取消${stamp}`);
   const gone = await seedProduct(page, `E2E删除确认${stamp}`);
   try {
     await openProducts(page, `E2E删除`);
     await expect(page.locator('.products-gallery .product-gallery-card')).toHaveCount(2);
 
-    // 先取消：产品还在。
-    await page.locator('.products-gallery .product-gallery-card', { hasText: kept.sku }).locator('.product-gallery-open').click();
-    page.once('dialog', (confirmation) => void confirmation.dismiss());
-    await page.getByRole('dialog').getByRole('button', { name: '删除产品' }).click();
-    await expect(page.getByRole('dialog')).toHaveCount(1);
-    await page.getByRole('dialog').locator('.modal-close').click();
+    // 第一步点「删除」只打开确认框；取消：产品还在，编辑器也还在。
+    await page.locator('.products-gallery .product-gallery-card', { hasText: kept.sku }).locator('button[title="编辑产品"]').click();
+    const editor = page.getByRole('dialog').filter({ hasText: '保存产品' });
+    await editor.getByRole('button', { name: '删除', exact: true }).click();
+    const confirm = page.getByRole('dialog').filter({ hasText: '确定删除产品' });
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: '取消' }).click();
+    await expect(page.getByRole('dialog').filter({ hasText: '确定删除产品' })).toHaveCount(0);
     await expect(page.locator('.products-gallery .product-gallery-card', { hasText: kept.sku })).toHaveCount(1);
+    await editor.locator('.modal-close').click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    // 再确认：产品消失。
-    await page.locator('.products-gallery .product-gallery-card', { hasText: gone.sku }).locator('.product-gallery-open').click();
-    page.once('dialog', (confirmation) => void confirmation.accept());
-    await page.getByRole('dialog').getByRole('button', { name: '删除产品' }).click();
+    // 两步都点才真正删除：确认框点「确认删除」后编辑器关闭、产品消失。
+    await page.locator('.products-gallery .product-gallery-card', { hasText: gone.sku }).locator('button[title="编辑产品"]').click();
+    await editor.getByRole('button', { name: '删除', exact: true }).click();
+    await page.getByRole('dialog').filter({ hasText: '确定删除产品' }).getByRole('button', { name: '确认删除' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.locator('.products-gallery .product-gallery-card', { hasText: gone.sku })).toHaveCount(0);
   } finally {

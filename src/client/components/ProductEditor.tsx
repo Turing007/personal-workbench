@@ -1,7 +1,7 @@
 import NumberField from './NumberField';
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent as ReactClipboardEvent } from 'react';
-import { getCategoryAccessoryPrices, listCatalogs, saveCategoryAccessoryPrices, type CatalogSummary } from '../api';
+import { getCategoryAccessoryPrices, saveCategoryAccessoryPrices } from '../api';
 import type { AccessoryPrice } from '../../shared/accessory-prices';
 import { Download, ExternalLink, FilePlus2, ClipboardPaste, Play, Plus, Save, Tags, Trash2, Video } from 'lucide-react';
 import ImagePasteUpload, { type ImageAttachment } from './ImagePasteUpload';
@@ -101,8 +101,9 @@ export interface ProductEditorProps {
   /** 点颜色 / 插脚旁的「管理 ›」时跳到设置页维护，未传则不显示入口。 */
   onManageProductOptions?: () => void;
   onClose: () => void;
-  /** options.addToCatalogId：「添加到产品图册」勾选后的目标图册，随保存请求带给服务端追加。 */
-  onSave: (product: ProductRecord, mode: 'draft' | 'active', options?: { addToCatalogId?: number }) => void;
+  onSave: (product: ProductRecord, mode: 'draft' | 'active') => void;
+  /** 删除当前产品（不可逆）：只有编辑已有产品时显示入口，组件内置二次确认。未传则不显示。 */
+  onDelete?: (product: ProductRecord) => void;
   /** 类目配件被改动后静默刷新产品列表：已有产品的固化标记需要跟着更新，详情才不会继续跟随新默认。 */
   onCategoryDefaultsSaved?: () => Promise<void> | void;
 }
@@ -537,11 +538,9 @@ function ProductAttachments({ value, onChange }: { value: ProductAttachment[]; o
   </section>;
 }
 
-export default function ProductEditor({ open, product, copyMode = false, showParameters: showParametersProp, packagingPresets, saving = false, productCategories = [], colorOptions, plugOptions, onManagePresets, onManageProductOptions, onClose, onSave, onCategoryDefaultsSaved }: ProductEditorProps) {
+export default function ProductEditor({ open, product, copyMode = false, showParameters: showParametersProp, packagingPresets, saving = false, productCategories = [], colorOptions, plugOptions, onManagePresets, onManageProductOptions, onClose, onSave, onDelete, onCategoryDefaultsSaved }: ProductEditorProps) {
   const [draft, setDraft] = useState<ProductRecord>(() => withFirstQuoteRow(product ?? blankProduct()));
-  const [catalogs, setCatalogs] = useState<CatalogSummary[]>([]);
-  const [addToCatalog, setAddToCatalog] = useState(false);
-  const [catalogId, setCatalogId] = useState<number | null>(null);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const showParameters = showParametersProp ?? Object.prototype.hasOwnProperty.call(draft, 'parameters');
   useEffect(() => {
     if (!open) return;
@@ -549,19 +548,7 @@ export default function ProductEditor({ open, product, copyMode = false, showPar
     // 复制产品时，源产品的配件清单算「这次动过」：副本应保留清单，而不是回落到类目默认。
     if (copyMode && nextDraft.accessoryPrices?.length) nextDraft.accessoryPricesTouched = true;
     setDraft(nextDraft);
-    // 「添加到产品图册」每次打开都重置为未勾选（只负责加入、默认不产生副作用），
-    // 图册列表现取最新，默认选第一条（在用的主图册）。
-    setAddToCatalog(false);
-    setCatalogId(null);
-    let cancelled = false;
-    listCatalogs()
-      .then((items) => {
-        if (cancelled) return;
-        setCatalogs(items);
-        setCatalogId(items[0]?.id ?? null);
-      })
-      .catch(() => { if (!cancelled) setCatalogs([]); });
-    return () => { cancelled = true; };
+    setConfirmingDelete(false);
   }, [open, product]);
   const set = <K extends keyof ProductRecord>(key: K, next: ProductRecord[K]) => setDraft((current) => ({ ...current, [key]: next }));
   const toggle = (key: 'colors' | 'batteryPlugs', item: string) => set(key, draft[key].includes(item) ? draft[key].filter((entry) => entry !== item) : [...draft[key], item]);
@@ -575,12 +562,7 @@ export default function ProductEditor({ open, product, copyMode = false, showPar
   const editingExisting = Boolean(product && /^\d+$/.test(product.id));
   const editingDraft = editingExisting && product?.status === 'draft';
   const saveDraft = () => onSave({ ...draft, status: 'draft' }, 'draft');
-  // 勾选框只对「保存产品」生效；存为草稿不进图册（草稿不进客户图册）。
-  const saveActive = () => onSave(
-    { ...draft, status: 'active' },
-    'active',
-    addToCatalog && catalogId ? { addToCatalogId: catalogId } : undefined,
-  );
+  const saveActive = () => onSave({ ...draft, status: 'active' }, 'active');
   // 分类只做建议：按品名里出现的最长现有分类名判定，点「建议」才写入，绝不自动覆盖人工填的值。
   // 报价数组是采购价与供应商的唯一入口，默认档那一条会写回 products 的镜像列。
   const purchaseQuotes = draft.purchaseQuotes ?? [];
@@ -588,14 +570,8 @@ export default function ProductEditor({ open, product, copyMode = false, showPar
   const categoryCandidates = orderCategoriesWithSuggestion(productCategories, categorySuggestion);
   /** 当前产品自身的分类（包装管理「可以装哪些产品」的匹配依据）。 */
   const activeProductCategories = (draft.category ?? '').trim() ? [String(draft.category).trim()] : [];
-  return <Modal open={open} title={copyMode ? '复制产品（新建）' : editingDraft ? '编辑产品（草稿）' : editingExisting ? '编辑产品' : '添加产品'} onClose={onClose} width={1040} footer={<div className="product-editor-footer">
-    {catalogs.length > 0 && <label className="product-editor-catalog-add" title="勾选后点「保存产品」，本产品会加入所选图册；已在图册中不会重复加，移出仍去图册模块操作">
-      <input type="checkbox" aria-label="添加到产品图册" checked={addToCatalog} disabled={saving} onChange={(event) => setAddToCatalog(event.target.checked)} />
-      <span>添加到产品图册</span>
-      <select className="product-editor-catalog-select" aria-label="选择要加入的图册" value={catalogId ?? ''} disabled={saving} onChange={(event) => setCatalogId(Number(event.target.value) || null)}>
-        {catalogs.map((catalog) => <option key={catalog.id} value={catalog.id}>{catalog.name}{catalog.enabled ? '' : '（已停用）'}</option>)}
-      </select>
-    </label>}
+  return <><Modal open={open} title={copyMode ? '复制产品（新建）' : editingDraft ? '编辑产品（草稿）' : editingExisting ? '编辑产品' : '添加产品'} onClose={onClose} width={1040} footer={<div className="product-editor-footer">
+    {editingExisting && !copyMode && onDelete && product && <button type="button" className="button button-danger button-sm product-editor-delete" title="删除该产品（需再次确认）" disabled={saving} onClick={() => setConfirmingDelete(true)}><Trash2 size={13} />删除</button>}
     <div className="product-editor-footer-actions">
       <button type="button" className="button button-secondary" onClick={onClose}>取消</button>{!editingExisting || editingDraft ? <button type="button" className="button button-secondary" title="暂存当前内容，稍后继续编辑" disabled={saving} onClick={saveDraft}>存为草稿</button> : null}<button type="button" className="button button-primary" disabled={saving} onClick={saveActive}><Save size={14} />{saving ? '保存中...' : editingDraft ? '完成并保存' : '保存产品'}</button>
     </div>
@@ -656,5 +632,14 @@ export default function ProductEditor({ open, product, copyMode = false, showPar
       <ProductVideoSection value={draft.videos ?? []} onChange={(videos) => set('videos', videos)} />
       <ProductAttachments value={draft.attachments ?? []} onChange={(attachments) => set('attachments', attachments)} />
     </div>
-  </Modal>;
+  </Modal>
+  {/* 二次确认：第一步点底部「删除」只是打开这里，第二步点「确认删除」才真正执行。 */}
+  <Modal open={confirmingDelete} title="删除产品" onClose={() => setConfirmingDelete(false)} width={420} compact layer={30} footer={<>
+    <button type="button" className="button button-secondary" onClick={() => setConfirmingDelete(false)}>取消</button>
+    <button type="button" className="button button-danger" onClick={() => { if (!product || !onDelete) return; setConfirmingDelete(false); onDelete(product); onClose(); }}><Trash2 size={14} />确认删除</button>
+  </>}>
+    <p>确定删除产品「<strong>{product?.name || product?.sku || '未命名产品'}</strong>」{product?.sku ? `（${product.sku}）` : ''}吗？</p>
+    <p className="product-editor-delete-warn">图片、包装与附件会一并删除，不能恢复。</p>
+  </Modal>
+  </>;
 }

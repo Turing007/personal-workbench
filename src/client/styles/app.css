@@ -634,8 +634,9 @@ select {
 /* 产品编辑器底部：「添加到产品图册」在左、按钮在右；只负责加入（保存时追加，已在册不重复）。 */
 .product-editor-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; width: 100%; }
 .product-editor-footer-actions { display: flex; gap: 9px; margin-left: auto; }
-.product-editor-catalog-add { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--color-text-secondary); cursor: pointer; }
-.product-editor-catalog-select { border: 1px solid var(--color-border-control); border-radius: var(--radius-ui); padding: 5px 8px; font: inherit; font-size: 12.5px; background: var(--control-bg); max-width: 180px; }
+/* 删除入口做小做弱：不可逆操作不抢视觉，点击后还有二次确认弹窗兜底。 */
+.product-editor-delete { padding: 0 10px; font-size: var(--text-2xs); }
+.product-editor-delete-warn { color: var(--color-danger); font-size: var(--text-xs); }
 
 @keyframes modal-fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes modal-scale-in { from { opacity: 0; transform: translateY(8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
