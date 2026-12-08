@@ -285,7 +285,7 @@ export default function ProductsPage({ products, loading, onSave, saving, onDele
       <div className="products-toolbar-actions">
       <button className="button button-secondary products-view-toggle" type="button" aria-pressed={view === 'gallery'} aria-label={view === 'gallery' ? '切换到列表视图' : '切换到大图浏览'} title={view === 'gallery' ? '切换到列表视图' : '切换到大图浏览'} onClick={toggleView}>{view === 'gallery' ? <List size={15} /> : <Images size={15} />}<span className="products-mobile-hidden">{view === 'gallery' ? '列表' : '大图'}</span></button>
       <button className="icon-button products-sensitive-toggle" type="button" aria-pressed={showSensitive} aria-label={showSensitive ? '隐藏供应商与价格' : '显示供应商与价格'} title={showSensitive ? '隐藏供应商与价格' : '显示供应商与价格'} onClick={() => setShowSensitive((current) => !current)}>{showSensitive ? <EyeOff size={16} /> : <Eye size={16} />}</button>
-      <button className="button button-secondary products-refresh-button" type="button" onClick={() => void refresh()} disabled={refreshing} aria-label="刷新" title="重新加载产品库"><RefreshCw size={15} /><span className="products-mobile-hidden">刷新</span></button>
+      <button className={`button button-secondary products-refresh-button${searchHidden ? ' is-scroll-hidden' : ''}`} type="button" onClick={() => void refresh()} disabled={refreshing} aria-label="刷新" title="重新加载产品库"><RefreshCw size={15} /><span className="products-mobile-hidden">刷新</span></button>
       <ToolbarMenu
         className="products-mobile-hidden"
         label="导入导出"
@@ -298,7 +298,7 @@ export default function ProductsPage({ products, loading, onSave, saving, onDele
         ]}
       />
       <input ref={importInputRef} type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void onImport(file); }} />
-      <button className="button button-primary" type="button" onClick={openNew}><Plus size={15} /><span>添加<span className="products-mobile-hidden">产品</span></span></button>
+      <button className="button button-primary products-add-button" type="button" onClick={openNew} aria-label="添加产品" title="添加产品"><Plus size={15} /><span className="products-mobile-hidden">添加产品</span></button>
       </div>
     </div>
     <section className={`table-panel products-panel${view === 'gallery' ? ' is-gallery' : ''}`}>

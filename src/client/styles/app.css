@@ -7069,49 +7069,68 @@ select {
   /* 手机端用不到导出 / 下载模板 / 导入，直接收起把高度留给产品列表；桌面端不受影响。 */
   .products-page .products-mobile-hidden { display: none; }
 
-  /* 工具条最多两行：状态 + 分类 + 排序一行，右侧操作按钮组一行（装得下时仍是一行）。
-     手机宽度只有 320~430px，按钮都是 flex:0 0 auto 不收缩，加了排序后一行必然超出，
-     所以间距 8→6、按钮内边距 10→8、筛选框降一档字号与内边距，刷新按钮只留图标。 */
+  /* 手机端只保留两行：第一行搜索框 + 刷新（都悬浮在视口顶部），
+     第二行 = 状态 / 分类 / 排序三个下拉 + 视图 / 小眼睛 / 添加，全部压进一行。
+     下拉用 flex:1 1 0 均分剩余宽度，极窄屏（320px）按比例收缩、文字截断，不产生横向滚动。 */
   .products-page .page-toolbar {
     align-items: center;
-    flex-wrap: wrap;
-    gap: var(--space-2);
+    flex-wrap: nowrap;
+    gap: var(--space-1);
     min-height: 0;
   }
   .products-page .page-toolbar .toolbar-select {
-    flex: 0 1 auto;
+    flex: 1 1 0;
     min-width: 0;
     height: 34px;
-    padding: 0 var(--space-2);
+    padding: 0 var(--space-1) 0 var(--space-2);
     font-size: var(--text-2xs);
   }
-  /* 「N 个产品」与分页条上的「共 N 个产品」重复，窄屏让位给状态与分类两个筛选框。 */
+  /* 「N 个产品」与分页条上的「共 N 个产品」重复，窄屏让位给筛选框。 */
   .products-page .page-toolbar .toolbar-count { display: none; }
-  /* 分类筛选框接管原来的撑开位，把右侧按钮推到行尾。锚点现在是包按钮的容器，
-     撑开与 margin 都交给它；幕布锚在容器上，仍贴在按钮下方。 */
-  .products-page .page-toolbar .products-category-filter-wrap { flex: 0 1 auto; min-width: 0; margin-right: auto; }
-  .products-page .page-toolbar .products-category-filter { min-width: 0; }
-  .products-page .page-toolbar .products-sort-filter-wrap { flex: 0 1 auto; min-width: 0; }
-  /* 操作按钮组整体换行、靠右：不会刷新/添加被挤到第二行而视图/小眼睛留在第一行。 */
-  .products-page .page-toolbar .products-toolbar-actions { display: flex; align-items: center; gap: var(--space-2); flex: 0 0 auto; margin-left: auto; }
-  .products-page .page-toolbar .button { flex: 0 0 auto; padding: 0 var(--space-3); }
-  /* 刷新收成 40×40 纯图标按钮，比「图标 + 刷新」窄约 30px。 */
+  .products-page .page-toolbar .products-category-filter-wrap,
+  .products-page .page-toolbar .products-sort-filter-wrap { flex: 1 1 0; min-width: 0; margin-right: 0; }
+  /* 幕布触发器跟着容器走满宽，文字过长时省略。 */
+  .products-page .page-toolbar .category-filter-trigger { width: 100%; min-width: 0; gap: 3px; }
+  .products-page .page-toolbar .category-filter-label { max-width: none; min-width: 0; flex: 1 1 auto; text-align: left; }
+  /* 操作按钮组不收缩、紧贴行尾；三个图标按钮统一 34px，把宽度让给三个下拉。 */
+  .products-page .page-toolbar .products-toolbar-actions { display: flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; margin-left: 0; }
+  .products-page .page-toolbar .button { flex: 0 0 auto; padding: 0 var(--space-2); }
+  /* 「添加」在窄屏收成 34px 纯加号（绿色实心仍醒目），省出的宽度让三个下拉显示完整文字。 */
+  .products-page .page-toolbar .products-add-button {
+    width: 34px;
+    height: 34px;
+    justify-content: center;
+    padding: 0;
+  }
+  /* 刷新与搜索框同排：脱离操作按钮组，悬浮在搜索框右侧。 */
   .products-page .page-toolbar .products-refresh-button {
+    position: fixed;
+    top: calc(var(--env-banner-h, 0px) + var(--space-4) + env(safe-area-inset-top, 0px));
+    right: var(--space-4);
+    z-index: var(--z-sidebar);
     width: 40px;
     height: 40px;
     justify-content: center;
     padding: 0;
+    background: var(--color-surface);
+    box-shadow: var(--shadow-popover);
+    transition: transform var(--ease-standard), opacity var(--ease-standard);
   }
-  /* 小眼睛是工具条里唯一的图标按钮，28px 手指点不准，补到 40px 触控区。 */
+  .products-page .page-toolbar .products-refresh-button.is-scroll-hidden {
+    transform: translateY(calc(-100% - var(--space-6)));
+    opacity: 0;
+    pointer-events: none;
+  }
+  /* 小眼睛是工具条里唯一的图标按钮，手指点不准，补到 34px 触控区。 */
   .products-page .page-toolbar .products-sensitive-toggle {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     border-radius: var(--radius-control);
   }
-  /* 视图切换在手机端收成 40px 纯图标（文案由 .products-mobile-hidden 收起），避免工具条挤出横向滚动。 */
+  /* 视图切换在手机端收成 34px 纯图标（文案由 .products-mobile-hidden 收起），与下拉同高。 */
   .products-page .page-toolbar .products-view-toggle {
-    width: 40px;
-    height: 40px;
+    width: 34px;
+    height: 34px;
     justify-content: center;
     padding: 0;
   }
@@ -7144,7 +7163,8 @@ select {
   .products-page .page-toolbar .search-control {
     position: fixed;
     top: calc(var(--env-banner-h, 0px) + var(--space-4) + env(safe-area-inset-top, 0px));
-    right: var(--space-4);
+    /* 右侧给同排的刷新按钮留位（40px 按钮 + 6px 间距）。 */
+    right: calc(var(--space-4) + 46px);
     left: var(--space-4);
     z-index: var(--z-sidebar);
     flex: none;
@@ -7804,13 +7824,20 @@ select {
     padding-left: calc(var(--space-4) + env(safe-area-inset-left, 0px));
   }
   .orders-page .orders-table-toolbar .search-control,
-  .products-page .page-toolbar .search-control,
   .finance-page .finance-toolbar .search-control,
   .quotation-page .quotation-toolbar .search-control,
   .sales-documents-page .sales-docs-toolbar .search-control,
   .customer-products-page .page-toolbar.customer-products-toolbar .search-control {
     right: calc(var(--space-4) + env(safe-area-inset-right, 0px));
     left: calc(var(--space-4) + env(safe-area-inset-left, 0px));
+  }
+  /* 产品库搜索框右侧让位给同排刷新按钮。 */
+  .products-page .page-toolbar .search-control {
+    right: calc(var(--space-4) + 46px + env(safe-area-inset-right, 0px));
+    left: calc(var(--space-4) + env(safe-area-inset-left, 0px));
+  }
+  .products-page .page-toolbar .products-refresh-button {
+    right: calc(var(--space-4) + env(safe-area-inset-right, 0px));
   }
   .toast-stack {
     right: calc(20px + env(safe-area-inset-right, 0px));
