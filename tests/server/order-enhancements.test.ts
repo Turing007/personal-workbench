@@ -1484,7 +1484,8 @@ describe('订单列表金额汇总', () => {
     const afterSplit = await app.inject({ method: 'GET', url: '/api/orders?channel=online&pageSize=200' });
     expect(afterSplit.json().data.rows.length).toBeGreaterThan(2);
     // 子单还没勾「整单成本已核对」，拆分主单暂时不计毛利；金额汇总不能被子单行放大。
-    expect(afterSplit.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 2 });
+    // 待补口径与「只看成本待补」筛选一致：主单无产品行不计，两张未核对的子单各算一单 → 2 子单 + 第二单 = 3。
+    expect(afterSplit.json().data.totals).toEqual({ receivableCents: 5000, receivedCents: 4000, outstandingCents: 1500, profitCents: 0, profitOrderCount: 0, costPendingOrderCount: 3 });
     await app.close();
     database.close();
   });
@@ -1526,6 +1527,8 @@ describe('订单列表成本待补筛选', () => {
     expect(ids).toContain(pending.id);
     expect(ids).not.toContain(complete.id);
     expect(filtered.json().data.total).toBe(1);
+    // 汇总里的「N 单待补」必须和筛选结果条数一致（点筛选后数字不能变小）。
+    expect(filtered.json().data.totals.costPendingOrderCount).toBe(1);
 
     // 拆成两张子单：主单没有产品行、不参与；未补录成本的子单仍会被筛出。
     const split = await app.inject({
@@ -1543,6 +1546,7 @@ describe('订单列表成本待补筛选', () => {
     expect(afterIds).not.toContain(pending.id);
     expect(afterIds).toEqual(expect.arrayContaining(childIds));
     expect(afterIds).not.toContain(complete.id);
+    expect(afterSplit.json().data.totals.costPendingOrderCount).toBe(afterSplit.json().data.total);
 
     // 子单补录并确认后不再出现在待补筛选里。
     for (const childId of childIds) {
@@ -1557,6 +1561,7 @@ describe('订单列表成本待补筛选', () => {
     }
     const cleared = await app.inject({ method: 'GET', url: '/api/orders?channel=offline&costPending=1&pageSize=200' });
     expect(cleared.json().data.total).toBe(0);
+    expect(cleared.json().data.totals.costPendingOrderCount).toBe(0);
     await app.close();
     database.close();
   });

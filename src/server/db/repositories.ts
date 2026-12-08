@@ -14,7 +14,7 @@ import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror }
 import { cartonLabelRequirement } from '../../shared/customers.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
 import { allowsEmptyTracking, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
-import { ORDER_COST_COMPLETE_SQL, ORDER_TOTAL_COST_SQL } from './order-cost-sql.js';
+import { ORDER_COST_COMPLETE_SQL, ORDER_COST_PENDING_SQL, ORDER_TOTAL_COST_SQL } from './order-cost-sql.js';
 import {
   aggregateOrderFinanceForMerge,
   getFinanceMasterSummaryRow,
@@ -1914,13 +1914,7 @@ export class DatabaseRepositories {
     if (filters.costPending) {
       // 只按订单自身成本判断：有产品行，且整单未确认或存在未核对的产品行。
       // 拆分主单没有产品行（成本在子单），不在这里出现，避免筛出无法补录的归档行。
-      conditions.push(`(
-        EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id)
-        AND (
-          COALESCE(o.cost_confirmed, 0) = 0
-          OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.cost_confirmed, 0) = 0)
-        )
-      )`);
+      conditions.push(ORDER_COST_PENDING_SQL);
     }
     if (query) {
       conditions.push(`(
@@ -1948,7 +1942,7 @@ export class DatabaseRepositories {
         COALESCE(SUM(CASE WHEN o.finance_master_order_id IS NULL AND ${ORDER_COST_COMPLETE_SQL}
           THEN o.amount_cents - ${ORDER_TOTAL_COST_SQL} ELSE 0 END), 0) AS profit_cents,
         COALESCE(SUM(CASE WHEN o.finance_master_order_id IS NULL AND ${ORDER_COST_COMPLETE_SQL} THEN 1 ELSE 0 END), 0) AS profit_order_count,
-        COALESCE(SUM(CASE WHEN o.finance_master_order_id IS NULL AND NOT ${ORDER_COST_COMPLETE_SQL} THEN 1 ELSE 0 END), 0) AS cost_pending_order_count
+        COALESCE(SUM(CASE WHEN ${ORDER_COST_PENDING_SQL} THEN 1 ELSE 0 END), 0) AS cost_pending_order_count
       FROM orders o LEFT JOIN order_finance f ON f.order_id = o.id ${where}
     `).get(...values) as Record<string, unknown> | undefined;
     const rows = this.database

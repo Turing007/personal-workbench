@@ -35,3 +35,17 @@ export const ORDER_COST_COMPLETE_SQL = `(
     ) ELSE COALESCE(o.cost_confirmed, 0) = 1 END
   )
 )`;
+
+/**
+ * 「只看成本待补」筛选口径：按订单自身判断，有产品行，且整单未确认或存在未核对的产品行。
+ * 拆分主单没有产品行（成本在子单），不出现在筛选结果里；子单各算各的单。
+ * 列表 WHERE 与汇总「N 单待补」必须共用这一个口径，否则点了筛选后数字会对不上。
+ * 使用方需保证查询里 orders 的别名为 o。
+ */
+export const ORDER_COST_PENDING_SQL = `(
+  EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id)
+  AND (
+    COALESCE(o.cost_confirmed, 0) = 0
+    OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.cost_confirmed, 0) = 0)
+  )
+)`;
