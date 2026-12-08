@@ -14,6 +14,10 @@ export interface CategoryFilterSelectProps {
   options: CategoryOption[];
   onChange: (value: string) => void;
   ariaLabel?: string;
+  /** 幕布顶部标题，默认「按分类筛选」；排序等其它单选场景复用本组件时传入。 */
+  title?: string;
+  /** 选项竖排成窄条（排序用）：一行一个，不用宽幅横排胶囊面板。 */
+  vertical?: boolean;
   className?: string;
   disabled?: boolean;
 }
@@ -23,7 +27,7 @@ export interface CategoryFilterSelectProps {
  * 点一下即筛选 —— 与搜索历史的幕布同一套交互。不用原生 select：手机端原生选择器
  * 与页面风格割裂，也没法像胶囊那样一眼看全。
  */
-export default function CategoryFilterSelect({ value, options, onChange, ariaLabel = '分类筛选', className, disabled = false }: CategoryFilterSelectProps) {
+export default function CategoryFilterSelect({ value, options, onChange, ariaLabel = '分类筛选', title = '按分类筛选', vertical = false, className, disabled = false }: CategoryFilterSelectProps) {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const current = options.find((option) => option.value === value) ?? options[0];
@@ -39,24 +43,24 @@ export default function CategoryFilterSelect({ value, options, onChange, ariaLab
         disabled={disabled}
         onClick={() => setOpen((current) => !current)}
       >
-        <span className="category-filter-label">{current?.label ?? '全部分类'}</span>
+        <span className="category-filter-label">{current?.label ?? options[0]?.label}</span>
         <ChevronDown size={13} />
       </button>
       <PickerCurtain
         open={open}
         onClose={() => setOpen(false)}
         anchorRef={anchorRef}
-        wide
+        wide={!vertical}
         ariaLabel={ariaLabel}
-        className="category-filter-curtain"
+        className={vertical ? 'category-filter-curtain category-filter-curtain-vertical' : 'category-filter-curtain'}
       >
         <div className="search-history-head">
-          <span>按分类筛选</span>
+          <span>{title}</span>
           {value !== options[0]?.value && (
             <button
               type="button"
               className="search-history-clear"
-              title="清除分类筛选"
+              title="恢复默认"
               onClick={() => { onChange(options[0]?.value ?? ''); setOpen(false); }}
             ><X size={11} />清除</button>
           )}

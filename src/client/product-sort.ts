@@ -25,3 +25,42 @@ export function compareProductByName(left: ProductRecord, right: ProductRecord):
   const byName = leftName.localeCompare(rightName, 'zh-Hans-CN');
   return byName !== 0 ? byName : compareStableTail(left, right);
 }
+
+/** SKU 是 VT-0001 递增序号，倒序即最新添加在前；numeric 让导入的非补零 SKU 也按数值排。 */
+export function compareProductBySku(direction: 'asc' | 'desc') {
+  return (left: ProductRecord, right: ProductRecord): number => {
+    const leftSku = (left.sku ?? '').trim();
+    const rightSku = (right.sku ?? '').trim();
+    if (!leftSku || !rightSku) {
+      if (leftSku === rightSku) return compareStableTail(left, right);
+      return leftSku ? -1 : 1;
+    }
+    const bySku = leftSku.localeCompare(rightSku, 'zh-Hans-CN', { numeric: true });
+    if (bySku !== 0) return direction === 'asc' ? bySku : -bySku;
+    return compareStableTail(left, right);
+  };
+}
+
+export type ProductsSort = 'name' | 'sku-desc' | 'sku-asc';
+
+export function productComparator(sort: ProductsSort): (left: ProductRecord, right: ProductRecord) => number {
+  if (sort === 'sku-desc') return compareProductBySku('desc');
+  if (sort === 'sku-asc') return compareProductBySku('asc');
+  return compareProductByName;
+}
+
+const SORT_STORAGE_KEY = 'workbench:products-sort';
+
+/** 默认按品名拼音；用户切到 SKU 排序后本地记住，下次打开沿用。 */
+export function loadProductsSort(): ProductsSort {
+  try {
+    const saved = window.localStorage.getItem(SORT_STORAGE_KEY);
+    return saved === 'sku-desc' || saved === 'sku-asc' ? saved : 'name';
+  } catch {
+    return 'name';
+  }
+}
+
+export function saveProductsSort(sort: ProductsSort) {
+  try { window.localStorage.setItem(SORT_STORAGE_KEY, sort); } catch { /* 存储不可用时本次生效即可 */ }
+}

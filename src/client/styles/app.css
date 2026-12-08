@@ -367,6 +367,15 @@ select {
 .category-chip em { font-style: normal; font-size: var(--text-2xs); color: var(--color-text-muted); }
 .category-chip.is-selected em { color: inherit; }
 
+/* 竖排变体（产品排序）：选项一行一个铺满窄条，左对齐、8px 圆角，不再是横排胶囊。 */
+.category-filter-curtain-vertical .search-history-chips { flex-direction: column; gap: 4px; }
+.category-filter-curtain-vertical .category-chip {
+  width: 100%;
+  justify-content: flex-start;
+  border-radius: var(--radius-ui);
+  padding: 7px 11px;
+}
+
 .button {
   display: inline-flex;
   align-items: center;
@@ -780,6 +789,9 @@ select {
   height: calc(100vh - var(--env-banner-h));
   height: calc(100dvh - var(--env-banner-h));
 }
+
+/* 桌面端操作按钮组透明化：子元素直接参与工具条 flex 布局，与拆开写完全一致。 */
+.products-toolbar-actions { display: contents; }
 
 .products-page .table-panel {
   flex: 1;
@@ -7056,13 +7068,12 @@ select {
   /* 手机端用不到导出 / 下载模板 / 导入，直接收起把高度留给产品列表；桌面端不受影响。 */
   .products-page .products-mobile-hidden { display: none; }
 
-  /* 工具条一行装下：状态筛选 + 条数 + 小眼睛 + 刷新 + 添加。
-     手机宽度只有 320~430px，按桌面尺寸排下来约 384px 固定宽（按钮都是 flex:0 0 auto
-     不收缩），加上小眼睛后必然超出一屏，所以这里统一收窄：间距 8→6、按钮内边距 10→8、
-     筛选框降一档字号与内边距，刷新按钮在手机端只留图标（文案由 .products-mobile-hidden 收起）。 */
+  /* 工具条最多两行：状态 + 分类 + 排序一行，右侧操作按钮组一行（装得下时仍是一行）。
+     手机宽度只有 320~430px，按钮都是 flex:0 0 auto 不收缩，加了排序后一行必然超出，
+     所以间距 8→6、按钮内边距 10→8、筛选框降一档字号与内边距，刷新按钮只留图标。 */
   .products-page .page-toolbar {
     align-items: center;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: var(--space-2);
     min-height: 0;
   }
@@ -7079,6 +7090,9 @@ select {
      撑开与 margin 都交给它；幕布锚在容器上，仍贴在按钮下方。 */
   .products-page .page-toolbar .products-category-filter-wrap { flex: 0 1 auto; min-width: 0; margin-right: auto; }
   .products-page .page-toolbar .products-category-filter { min-width: 0; }
+  .products-page .page-toolbar .products-sort-filter-wrap { flex: 0 1 auto; min-width: 0; }
+  /* 操作按钮组整体换行、靠右：不会刷新/添加被挤到第二行而视图/小眼睛留在第一行。 */
+  .products-page .page-toolbar .products-toolbar-actions { display: flex; align-items: center; gap: var(--space-2); flex: 0 0 auto; margin-left: auto; }
   .products-page .page-toolbar .button { flex: 0 0 auto; padding: 0 var(--space-3); }
   /* 刷新收成 40×40 纯图标按钮，比「图标 + 刷新」窄约 30px。 */
   .products-page .page-toolbar .products-refresh-button {

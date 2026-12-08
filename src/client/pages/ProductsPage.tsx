@@ -8,7 +8,7 @@ import Modal from '../components/Modal';
 import { initialProductsView, saveProductsView, type ProductsView } from '../products-view';
 import ProductEditor, { type ProductRecord } from '../components/ProductEditor';
 import ToolbarMenu from '../components/ToolbarMenu';
-import { compareProductByName } from '../product-sort';
+import { loadProductsSort, productComparator, saveProductsSort, type ProductsSort } from '../product-sort';
 import { PAGE_SIZES, clampPage, pageWindow, readStoredPageSize, rememberPageSize, slicePage, totalPages } from '../pagination';
 import ProductDetailModal from '../components/ProductDetailModal';
 import PriceCalculatorModal from '../components/PriceCalculatorModal';
@@ -138,6 +138,9 @@ export default function ProductsPage({ products, loading, onSave, saving, onDele
   // 供应商与采购价默认显示，工具条小眼睛用于临时收起（例如给人看屏幕时）；不记住上次的选择。
   const [showSensitive, setShowSensitive] = useState(true);
   const [categoryFilter, setCategoryFilter] = useState(CATEGORY_ALL);
+  // 排序默认品名拼音；切到 SKU 排序后本地记住，方便回来继续看最近新增的产品。
+  const [sort, setSort] = useState<ProductsSort>(loadProductsSort);
+  const changeSort = (next: ProductsSort) => { setSort(next); saveProductsSort(next); };
   // 每个产品正在上传的图片，按入队顺序。已传完但正式图还没进记录的先继续显示，
   // 靠 uploadedId 和产品图片对齐：正式图一到，占位就撤掉。
   const pendingByProduct = useMemo(() => {
@@ -182,11 +185,11 @@ export default function ProductsPage({ products, loading, onSave, saving, onDele
         if (!needle) return true;
         return [product.name, product.sku, product.supplier, product.category].join(' ').toLowerCase().includes(needle);
       })
-      // 列表按品名的拼音序展示：同名的按 SKU、id 兜底，保证翻页时顺序稳定。
-      .sort(compareProductByName);
-  }, [products, query, statusFilter, categoryFilter]);
+      // 默认按品名的拼音序展示；切到 SKU 排序时新→旧即最近添加在前。同值按 id 兜底，保证翻页时顺序稳定。
+      .sort(productComparator(sort));
+  }, [products, query, statusFilter, categoryFilter, sort]);
   // 换了搜索词、状态或分类筛选后结果集会整个变，留在原页码会看到不相干的一页，所以回到第 1 页。
-  useEffect(() => { setPage(1); }, [query, statusFilter, categoryFilter]);
+  useEffect(() => { setPage(1); }, [query, statusFilter, categoryFilter, sort]);
   const pageCount = totalPages(filtered.length, pageSize);
   const currentPage = clampPage(page, filtered.length, pageSize);
   const visible = slicePage(filtered, currentPage, pageSize);
@@ -265,7 +268,21 @@ export default function ProductsPage({ products, loading, onSave, saving, onDele
           ...(categoryOptions.hasUncategorized ? [{ value: CATEGORY_UNCATEGORIZED, label: '未分类', count: categoryOptions.uncategorized }] : []),
         ]}
       />
+      <CategoryFilterSelect
+        className="products-sort-filter-wrap"
+        ariaLabel="产品排序"
+        title="排序方式"
+        vertical
+        value={sort}
+        onChange={(value) => changeSort(value as ProductsSort)}
+        options={[
+          { value: 'name', label: '品名拼音' },
+          { value: 'sku-desc', label: 'SKU 新→旧' },
+          { value: 'sku-asc', label: 'SKU 旧→新' },
+        ]}
+      />
       <span className="toolbar-count">{filtered.length} 个产品</span>
+      <div className="products-toolbar-actions">
       <button className="button button-secondary products-view-toggle" type="button" aria-pressed={view === 'gallery'} aria-label={view === 'gallery' ? '切换到列表视图' : '切换到大图浏览'} title={view === 'gallery' ? '切换到列表视图' : '切换到大图浏览'} onClick={toggleView}>{view === 'gallery' ? <List size={15} /> : <Images size={15} />}<span className="products-mobile-hidden">{view === 'gallery' ? '列表' : '大图'}</span></button>
       <button className="icon-button products-sensitive-toggle" type="button" aria-pressed={showSensitive} aria-label={showSensitive ? '隐藏供应商与价格' : '显示供应商与价格'} title={showSensitive ? '隐藏供应商与价格' : '显示供应商与价格'} onClick={() => setShowSensitive((current) => !current)}>{showSensitive ? <EyeOff size={16} /> : <Eye size={16} />}</button>
       <button className="button button-secondary products-refresh-button" type="button" onClick={() => void refresh()} disabled={refreshing} aria-label="刷新" title="重新加载产品库"><RefreshCw size={15} /><span className="products-mobile-hidden">刷新</span></button>
@@ -282,6 +299,7 @@ export default function ProductsPage({ products, loading, onSave, saving, onDele
       />
       <input ref={importInputRef} type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void onImport(file); }} />
       <button className="button button-primary" type="button" onClick={openNew}><Plus size={15} /><span>添加<span className="products-mobile-hidden">产品</span></span></button>
+      </div>
     </div>
     <section className={`table-panel products-panel${view === 'gallery' ? ' is-gallery' : ''}`}>
       {view === 'gallery' && <div className="products-gallery">

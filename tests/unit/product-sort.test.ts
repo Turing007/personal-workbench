@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareProductByName } from '../../src/client/product-sort';
+import { compareProductByName, compareProductBySku, productComparator } from '../../src/client/product-sort';
 import type { ProductRecord } from '../../src/client/components/ProductEditor';
 
 function product(overrides: Partial<ProductRecord> & { sku: string; name: string }): ProductRecord {
@@ -81,5 +81,61 @@ describe('产品库按品名排序', () => {
     ];
     [...list].sort(compareProductByName);
     expect(list.map((item) => item.name)).toEqual(['乙', '甲']);
+  });
+});
+
+describe('产品库按 SKU 排序', () => {
+  it('新→旧：SKU 序号大的（最近添加）排最前', () => {
+    const list = [
+      product({ sku: 'VT-0002', name: '乙' }),
+      product({ sku: 'VT-0100', name: '丙' }),
+      product({ sku: 'VT-0010', name: '甲' }),
+    ];
+    expect([...list].sort(compareProductBySku('desc')).map((item) => item.sku)).toEqual(['VT-0100', 'VT-0010', 'VT-0002']);
+  });
+
+  it('旧→新：SKU 序号小的排最前', () => {
+    const list = [
+      product({ sku: 'VT-0100', name: '丙' }),
+      product({ sku: 'VT-0002', name: '乙' }),
+      product({ sku: 'VT-0010', name: '甲' }),
+    ];
+    expect([...list].sort(compareProductBySku('asc')).map((item) => item.sku)).toEqual(['VT-0002', 'VT-0010', 'VT-0100']);
+  });
+
+  it('导入的非补零 SKU 按数值比较，不是字典序', () => {
+    const list = [
+      product({ sku: 'A2', name: '乙' }),
+      product({ sku: 'A10', name: '甲' }),
+    ];
+    expect([...list].sort(compareProductBySku('asc')).map((item) => item.sku)).toEqual(['A2', 'A10']);
+  });
+
+  it('空 SKU 两个方向都排最后，空值之间按 id 兜底', () => {
+    const list = [
+      product({ id: '2', sku: '', name: '草稿' }),
+      product({ id: '1', sku: 'VT-0001', name: '甲' }),
+      product({ id: '3', sku: '  ', name: '草稿2' }),
+    ];
+    expect([...list].sort(compareProductBySku('desc')).map((item) => item.id)).toEqual(['1', '2', '3']);
+    expect([...list].sort(compareProductBySku('asc')).map((item) => item.id)).toEqual(['1', '2', '3']);
+  });
+
+  it('SKU 相同时按 id 升序兜底，顺序稳定', () => {
+    const list = [
+      product({ id: '12', sku: 'VT-0001', name: '同款' }),
+      product({ id: '3', sku: 'VT-0001', name: '同款' }),
+    ];
+    expect([...list].sort(compareProductBySku('desc')).map((item) => item.id)).toEqual(['3', '12']);
+  });
+
+  it('productComparator 按排序方式分发，默认仍是品名拼音', () => {
+    const list = [
+      product({ sku: 'VT-0002', name: '甲' }),
+      product({ sku: 'VT-0001', name: '乙' }),
+    ];
+    expect([...list].sort(productComparator('name')).map((item) => item.name)).toEqual(['甲', '乙']);
+    expect([...list].sort(productComparator('sku-desc')).map((item) => item.sku)).toEqual(['VT-0002', 'VT-0001']);
+    expect([...list].sort(productComparator('sku-asc')).map((item) => item.sku)).toEqual(['VT-0001', 'VT-0002']);
   });
 });
