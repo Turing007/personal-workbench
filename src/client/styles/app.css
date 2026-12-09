@@ -897,14 +897,30 @@ select {
 }
 
 .product-gallery-sku {
+  /* 文字型小按钮（点开详情），去掉按钮默认外观、只继承排版。 */
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
   color: var(--color-text-secondary);
   font-size: var(--text-2xs);
   font-variant-numeric: tabular-nums;
 }
 
+.product-gallery-sku:hover { color: var(--tone-accent-text); }
+
+.product-gallery-sku-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
 .product-gallery-meta {
   display: flex;
-  align-items: baseline;
+  /* 行内有 22px 复制小按钮，按中心对齐比基线对齐更稳。 */
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
 }
