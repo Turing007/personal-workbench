@@ -125,6 +125,11 @@ export interface OrderItemInput {
   labelRequirement?: string;
   /** 随主机配件（电池/充电器）：不单独打箱唛、不占箱号。 */
   isAccessory?: boolean;
+  /**
+   * 本行单独贴的产品图（/files/ 下的相对路径）。快速单每行一张，优先于客户产品图/系统产品图。
+   * undefined 表示沿用旧行图片（编辑整单会重建行，靠客户端把原路径带回）。
+   */
+  imageRelativePath?: string | null;
 }
 
 export interface OrderItemCostUpdateInput {
@@ -1094,9 +1099,9 @@ export class DatabaseRepositories {
           (order_id, customer_product_id, product_id, name, sku, specification, packaging_name, pack_count, quantity,
            unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, is_accessory, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
-           accessory_cost_cents, other_cost_cents, cost_confirmed,
+           accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1142,6 +1147,7 @@ export class DatabaseRepositories {
             item.accessoryCostCents ?? null,
             item.otherCostCents ?? null,
             item.costConfirmed ? 1 : 0,
+            item.imageRelativePath ?? null,
             itemIndex,
             timestamp,
             timestamp,
@@ -1188,7 +1194,7 @@ export class DatabaseRepositories {
         : input.settlementType === 'personal' ? 'personal' : 'corporate';
       const previousItems = database.prepare(`SELECT id, name, sku, specification, pack_count, quantity, remark, label_requirement, is_accessory,
         machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
-        packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed
+        packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;
       const previousLogisticsMethod = normalizeLogisticsMethod(existing.logistics_method);
       const logisticsMethod = normalizeLogisticsMethod(input.logisticsMethod, previousLogisticsMethod);
@@ -1365,9 +1371,9 @@ export class DatabaseRepositories {
           (order_id, customer_product_id, product_id, name, sku, specification, packaging_name, pack_count, quantity,
            unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, is_accessory, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
-           accessory_cost_cents, other_cost_cents, cost_confirmed,
+           accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1415,6 +1421,9 @@ export class DatabaseRepositories {
             preserveNullableCost(item.accessoryCostCents, previousItem.accessory_cost_cents),
             preserveNullableCost(item.otherCostCents, previousItem.other_cost_cents),
             itemCostConfirmed ? 1 : 0,
+            item.imageRelativePath === undefined
+              ? (previousItem.image_relative_path == null ? null : String(previousItem.image_relative_path))
+              : item.imageRelativePath,
             itemIndex,
             timestamp,
             timestamp,
@@ -1548,6 +1557,11 @@ export class DatabaseRepositories {
         ...database.prepare('SELECT relative_path FROM order_contracts WHERE order_id = ?').all(orderId),
         ...database.prepare('SELECT relative_path FROM payment_proofs WHERE order_id = ?').all(orderId),
         ...database.prepare('SELECT relative_path FROM order_detail_images WHERE order_id = ?').all(orderId),
+        // 产品行图片只删本系统上传的（order-detail-images/），客户产品/系统产品图是共享资源不能删。
+        ...database.prepare(`
+          SELECT image_relative_path AS relative_path FROM order_items
+          WHERE order_id = ? AND image_relative_path LIKE 'order-detail-images/%'
+        `).all(orderId),
         // 发票文件挂在 finance_invoices 下，随订单级联删除前必须先收集物理路径。
         ...database.prepare(`
           SELECT f.relative_path FROM finance_invoice_files f
@@ -2193,6 +2207,7 @@ export class DatabaseRepositories {
     const rows = this.database
       .prepare(
         `SELECT oi.id AS order_item_id,
+            NULLIF(trim(oi.image_relative_path), '') AS oi_image,
             cp.id AS cp_id, cp.image_cleared AS cp_image_cleared,
             NULLIF(trim(cp.image_relative_path), '') AS cp_image,
             pi.relative_path AS pi_relative_path, pi.original_name, pi.mime_type
@@ -2204,6 +2219,7 @@ export class DatabaseRepositories {
       )
       .all(orderId) as Array<{
         order_item_id: number;
+        oi_image: string | null;
         cp_id: number | null;
         cp_image_cleared: number | null;
         cp_image: string | null;
@@ -2215,6 +2231,13 @@ export class DatabaseRepositories {
     for (const row of rows) {
       if (!result[row.order_item_id]) result[row.order_item_id] = [];
       if (result[row.order_item_id].length >= 5) continue;
+      // 行级产品图（快速单每行单独贴的那张）最优先，且只有这一张。
+      if (row.oi_image) {
+        if (!result[row.order_item_id].length) {
+          result[row.order_item_id].push({ url: `/files/${row.oi_image}`, name: '', mimeType: 'image/png' });
+        }
+        continue;
+      }
       const linked = row.cp_id != null;
       // 客户产品已主动清除图片：尊重清除，不回退系统图。
       if (linked && Number(row.cp_image_cleared) === 1) continue;
@@ -2325,6 +2348,25 @@ export class DatabaseRepositories {
 
   getOrderDetailImage(imageId: number) {
     return this.database.prepare('SELECT * FROM order_detail_images WHERE id = ?').get(imageId);
+  }
+
+  /**
+   * 设置某产品行单独的产品图。返回该行之前的路径，供调用方删除被替换掉的旧文件。
+   * 行必须属于该订单，否则返回 undefined。
+   */
+  setOrderItemImage(
+    orderId: number,
+    itemId: number,
+    relativePath: string | null,
+  ): { previousPath: string | null } | undefined {
+    const row = this.database
+      .prepare('SELECT image_relative_path FROM order_items WHERE id = ? AND order_id = ?')
+      .get(itemId, orderId) as { image_relative_path?: unknown } | undefined;
+    if (!row) return undefined;
+    this.database
+      .prepare('UPDATE order_items SET image_relative_path = ?, updated_at = ? WHERE id = ? AND order_id = ?')
+      .run(relativePath, now(), itemId, orderId);
+    return { previousPath: row.image_relative_path == null ? null : String(row.image_relative_path) || null };
   }
 
   deleteOrderDetailImage(imageId: number): { relativePath: string; orderId: number } | undefined {

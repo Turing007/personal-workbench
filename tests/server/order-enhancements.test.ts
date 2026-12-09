@@ -822,6 +822,49 @@ describe('订单号基础设施', () => {
     expect((await app.inject({ method: 'GET', url: `/api/orders/${orderId}` })).statusCode).toBe(404);
     database.close();
   });
+  it('产品行图片：上传后按行返回，编辑重建行后仍保留，删除会清理文件', async () => {
+    const { app, database, fileStore } = await makeContext();
+    const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderInput() });
+    expect(created.statusCode).toBe(201);
+    const orderId = Number(created.json().data.id);
+    const orderNo = String(created.json().data.order_no);
+    const itemId = Number(created.json().data.items[0].id);
+
+    const upload = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${orderId}/items/${itemId}/image`,
+      ...multipartImage('line-one.png', Buffer.from('line-one')),
+    });
+    expect(upload.statusCode).toBe(201);
+    const path = upload.json().data.relativePath as string;
+    expect(path).toMatch(/^order-detail-images\/[0-9a-f-]+\.png$/);
+    expect(await fileStore.readFile(path)).toEqual(Buffer.from('line-one'));
+
+    const images = await app.inject({ method: 'GET', url: `/api/orders/${orderId}/items-images` });
+    expect(images.statusCode).toBe(200);
+    expect(images.json().data.itemImages[itemId][0].url).toBe(`/files/${path}`);
+
+    // 编辑订单会整批重建产品行：把路径带回，新行仍能取到这张图。
+    const updated = await app.inject({
+      method: 'PUT',
+      url: `/api/orders/${orderId}`,
+      payload: orderInput({ orderNo, items: [{ ...orderInput().items[0], imageRelativePath: path }] }),
+    });
+    expect(updated.statusCode).toBe(200);
+    const updatedDetail = await app.inject({ method: 'GET', url: `/api/orders/${orderId}` });
+    const newItemId = Number(updatedDetail.json().data.items[0].id);
+    const imagesAfterEdit = await app.inject({ method: 'GET', url: `/api/orders/${orderId}/items-images` });
+    expect(imagesAfterEdit.json().data.itemImages[newItemId][0].url).toBe(`/files/${path}`);
+
+    // 清空行图片：接口删路径并删文件。
+    const removed = await app.inject({ method: 'DELETE', url: `/api/orders/${orderId}/items/${newItemId}/image` });
+    expect(removed.statusCode).toBe(200);
+    await expect(fileStore.readFile(path)).rejects.toThrow();
+    const imagesAfterRemove = await app.inject({ method: 'GET', url: `/api/orders/${orderId}/items-images` });
+    expect(imagesAfterRemove.json().data.itemImages[newItemId] ?? []).toHaveLength(0);
+    await app.close();
+    database.close();
+  });
 
   it('详情接口返回订单快照、附件元数据和统一 URL', async () => {
     const { app, database } = await makeContext();

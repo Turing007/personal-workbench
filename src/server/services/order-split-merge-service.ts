@@ -102,6 +102,7 @@ function itemInput(row: OrderItemRow, quantity: number): OrderItemInput {
     remark: text(row.remark),
     labelRequirement: text(row.label_requirement),
     isAccessory: numberValue(row.is_accessory) === 1,
+    imageRelativePath: row.image_relative_path == null ? null : text(row.image_relative_path) || null,
   };
 }
 

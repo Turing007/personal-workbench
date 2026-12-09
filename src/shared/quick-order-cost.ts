@@ -20,6 +20,8 @@ export interface QuickCostLine {
   expressBagTotalCents: number | null;
   /** 产品标贴/说明书：整行总额。 */
   labelManualTotalCents: number | null;
+  /** 产品行图片（/files/ 下相对路径）：快速单每行单独贴的一张，列表缩略图直接用它。 */
+  imageRelativePath?: string | null;
 }
 
 export interface QuickCostSheet {
@@ -80,6 +82,7 @@ export function emptyQuickCostLine(id: string, name = '', quantity = 1): QuickCo
     boxUnitCents: null,
     expressBagTotalCents: null,
     labelManualTotalCents: null,
+    imageRelativePath: null,
   };
 }
 
@@ -199,6 +202,7 @@ export function quickCostLineFromOrderItem(item: {
   chargerCostCents?: number | null;
   packagingCostCents?: number | null;
   accessoryCostCents?: number | null;
+  imageRelativePath?: string | null;
 }, id: string): QuickCostLine {
   return {
     ...emptyQuickCostLine(id, item.name, item.quantity),
@@ -210,5 +214,6 @@ export function quickCostLineFromOrderItem(item: {
     chargerCount: 1,
     accessoryUnitCents: item.accessoryCostCents ?? null,
     boxUnitCents: item.packagingCostCents ?? null,
+    imageRelativePath: item.imageRelativePath ?? null,
   };
 }

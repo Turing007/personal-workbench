@@ -586,6 +586,7 @@ export class OrderService {
         accessoryCostCents: item.accessory_cost_cents == null ? null : Number(item.accessory_cost_cents),
         otherCostCents: item.other_cost_cents == null ? null : Number(item.other_cost_cents),
         costConfirmed: Boolean(item.cost_confirmed),
+        imageRelativePath: item.image_relative_path == null ? null : String(item.image_relative_path),
         remark: String(item.remark ?? ''),
       })),
     };
@@ -808,6 +809,40 @@ export class OrderService {
     const deleted = this.repositories.deleteOrderDetailImage(imageId);
     if (deleted && this.fileStore) await this.fileStore.deleteFile(deleted.relativePath).catch(() => undefined);
     return mapped;
+  }
+
+  /** 上传某产品行单独的产品图（快速单每行一张），替换时删除旧文件。 */
+  async uploadOrderItemImage(
+    orderId: number,
+    itemId: number,
+    stream: Readable,
+    originalName: string,
+    mimeType: string,
+  ): Promise<{ itemId: number; relativePath: string; url: string }> {
+    if (!this.repositories.getOrderDetail(orderId)) throw new Error('订单不存在');
+    if (!this.fileStore) throw new Error('附件存储尚未配置');
+    const stored = await this.fileStore.saveImage(stream, 'order-detail', originalName, mimeType);
+    const updated = this.repositories.setOrderItemImage(orderId, itemId, stored.relativePath);
+    if (!updated) {
+      await this.fileStore.deleteFile(stored.relativePath).catch(() => undefined);
+      throw new Error('产品行不存在');
+    }
+    // 旧图只删自己上传的行图片，客户产品/系统产品图是共享资源不能动。
+    if (updated.previousPath?.startsWith('order-detail-images/')) {
+      await this.fileStore.deleteFile(updated.previousPath).catch(() => undefined);
+    }
+    return { itemId, relativePath: stored.relativePath, url: `/files/${stored.relativePath}` };
+  }
+
+  /** 清空某产品行单独的产品图，并删除对应文件。 */
+  async deleteOrderItemImage(orderId: number, itemId: number): Promise<{ itemId: number; relativePath: string } | undefined> {
+    const updated = this.repositories.setOrderItemImage(orderId, itemId, null);
+    if (!updated) return undefined;
+    const previousPath = updated.previousPath;
+    if (previousPath?.startsWith('order-detail-images/') && this.fileStore) {
+      await this.fileStore.deleteFile(previousPath).catch(() => undefined);
+    }
+    return { itemId, relativePath: previousPath ?? '' };
   }
 
   /** 有发货记录后锁定产品行，只允许改订单头和附件；防止重建行导致已发数量、箱唛和发货历史错位。 */

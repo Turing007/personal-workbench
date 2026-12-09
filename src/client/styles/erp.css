@@ -461,6 +461,57 @@
   white-space: nowrap;
 }
 
+/* 快速单产品行图片：小方框，粘贴（Ctrl+V）或点击上传，列表速览卡直接用它当缩略图。 */
+.quick-line-image {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px dashed var(--color-border-control);
+  border-radius: var(--radius-ui);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.quick-line-image:focus-visible {
+  outline: 2px solid var(--color-accent-border);
+  outline-offset: 1px;
+}
+
+.quick-line-image.has-image {
+  border-style: solid;
+  border-color: var(--tone-border-soft);
+  background: var(--color-surface);
+}
+
+.quick-line-image img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.quick-line-image-clear {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(16, 32, 51, .66);
+  color: #fff;
+  cursor: pointer;
+}
+
 /* 订单产品明细卡片：桌面两列、手机一列；图片左、信息右，图片固定 1:1 方框铺满不裁卡片。 */
 /* grid-auto-rows: 1fr 让同一张单的所有卡片等高；图片区按宽度取正方形，卡片不随图片比例伸缩。 */
 .order-detail-cards-toolbar {

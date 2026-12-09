@@ -126,6 +126,14 @@ function optionalBoolean(value: unknown): boolean | undefined {
   return value === true || value === 'true';
 }
 
+/** 产品行图片路径：undefined = 沿用旧行图片，null = 明确清空，字符串 = /files/ 下的相对路径。 */
+function optionalRelativeImagePath(value: unknown, field: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== 'string') throw new ApiError(400, 'VALIDATION_ERROR', '产品行图片路径必须是文本', field);
+  return value.trim() || null;
+}
+
 function parseRequirementAttachments(value: unknown, field: string) {
   if (value === undefined || value === null) return undefined;
   if (!Array.isArray(value)) throw new ApiError(400, 'VALIDATION_ERROR', '客户资料附件必须是数组', field);
@@ -296,6 +304,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean;
         accessoryCostCents: nullableCents(item.accessoryCostCents, `${prefix}.accessoryCostCents`, '配件成本'),
         otherCostCents: nullableCents(item.otherCostCents, `${prefix}.otherCostCents`, '其他单件成本'),
         costConfirmed: optionalBoolean(item.costConfirmed),
+        imageRelativePath: optionalRelativeImagePath(item.imageRelativePath ?? item.image_relative_path, `${prefix}.imageRelativePath`),
         packaging: parsePackaging(item.packaging, `${prefix}.packaging`),
         remark: optionalText(item.remark, `${prefix}.remark`, '产品备注'),
         labelRequirement: optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '产品备注'),
@@ -858,6 +867,35 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
       if (!file) throw new ApiError(400, 'FILE_REQUIRED', '请选择订单详情图片', 'file');
       const image = await service.uploadOrderDetailImage(orderId, Readable.from(fileBuffer ?? Buffer.alloc(0)), file.filename, file.mimetype);
       return sendSuccess(reply, { ...image, url: `/files/${image.relativePath}` }, 201);
+    }, reply),
+  );
+
+  app.post('/api/orders/:id/items/:itemId/image', async (request: FastifyRequest<{ Params: { id: string; itemId: string } }>, reply) =>
+    safeRoute(async () => {
+      const orderId = parseId(request.params.id);
+      const itemId = parseId(request.params.itemId);
+      if (!service.get(orderId)) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      let file: MultipartFile | undefined;
+      let fileBuffer: Buffer | undefined;
+      for await (const part of request.parts(imagePartsOptions)) {
+        if (part.type !== 'file') continue;
+        if (file) throw new ApiError(400, 'FILE_COUNT_INVALID', '一次只能上传一张产品行图片');
+        if (part.fieldname !== 'file') throw new ApiError(400, 'FILE_FIELD_INVALID', '图片字段必须是 file', 'file');
+        file = part;
+        fileBuffer = await part.toBuffer();
+        assertMultipartFileNotTruncated(file, 'image');
+      }
+      if (!file) throw new ApiError(400, 'FILE_REQUIRED', '请选择产品行图片', 'file');
+      const image = await service.uploadOrderItemImage(orderId, itemId, Readable.from(fileBuffer ?? Buffer.alloc(0)), file.filename, file.mimetype);
+      return sendSuccess(reply, image, 201);
+    }, reply),
+  );
+
+  app.delete('/api/orders/:id/items/:itemId/image', async (request: FastifyRequest<{ Params: { id: string; itemId: string } }>, reply) =>
+    safeRoute(async () => {
+      const deleted = await service.deleteOrderItemImage(parseId(request.params.id), parseId(request.params.itemId));
+      if (!deleted) throw new ApiError(404, 'NOT_FOUND', '产品行不存在');
+      return sendSuccess(reply, deleted);
     }, reply),
   );
 

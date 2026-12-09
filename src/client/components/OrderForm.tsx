@@ -64,6 +64,10 @@ export interface OrderItemDraft {
   productId?: string;
   /** 产品图片相对路径（/files/ 下）：客户产品自有/借用图或系统产品图，用于明细行缩略图与放大。 */
   imageRelativePath?: string | null;
+  /** 客户端临时：快速单产品行还没上传的图片文件；保存成功后由 App 调接口补传。 */
+  pendingImageFile?: File | null;
+  /** 客户端临时：编辑时清空了已保存的行图片；保存成功后由 App 调删除接口清理文件。 */
+  imageCleared?: boolean;
   name: string;
   sku: string;
   specification: string;

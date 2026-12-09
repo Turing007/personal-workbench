@@ -792,6 +792,18 @@ export function deleteOrderDetailImage(id: number | string) {
   return request<null>(`/api/order-detail-images/${id}`, { method: 'DELETE' });
 }
 
+/** 快速单产品行图片：每行单独贴一张，保存订单后按行补传。 */
+export async function uploadOrderItemImage(orderId: number | string, itemId: number, file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  return request<{ itemId: number; relativePath: string; url: string }>(`/api/orders/${orderId}/items/${itemId}/image`, { method: 'POST', body: form });
+}
+
+/** 清空产品行图片并删除文件（订单更新后行 id 会重建，需用保存后的新 id 调用）。 */
+export function deleteOrderItemImage(orderId: number | string, itemId: number) {
+  return request<{ itemId: number; relativePath: string }>(`/api/orders/${orderId}/items/${itemId}/image`, { method: 'DELETE' });
+}
+
 export async function uploadOrderContract(orderId: number | string, file: File) {
   const form = new FormData();
   form.append('file', file);

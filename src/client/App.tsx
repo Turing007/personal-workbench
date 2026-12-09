@@ -67,6 +67,8 @@ import {
   uploadPaymentProof,
   uploadOrderContract,
   uploadOrderDetailImage,
+  uploadOrderItemImage,
+  deleteOrderItemImage,
   updateProductImage,
   deleteProductImage,
   deleteProductVideo,
@@ -726,7 +728,9 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
       ...(draft.contracts ?? []).filter((item) => item.file).map((contract) => [contract.name || '订单附件', () => uploadOrderContract(orderId, contract.file!)] as const),
       ...(draft.orderDetailImages ?? []).filter((item) => item.file).map((image) => [image.name || '订单详情图片', () => uploadOrderDetailImage(orderId, image.file!)] as const),
     ];
-    if (pendingUploads.length) notify(`正在上传 ${pendingUploads.length} 个附件，请稍候`, 'info');
+    // 快速单产品行图片：保存时产品行会整批重建，行 id 变了，按保存后的明细顺序补传/清理。
+    const lineImages = draft.quickOrder ? draft.items.filter((item) => item.pendingImageFile || item.imageCleared) : [];
+    if (pendingUploads.length || lineImages.length) notify(`正在上传 ${pendingUploads.length + lineImages.length} 个附件，请稍候`, 'info');
     const upload = async (name: string, run: () => Promise<unknown>) => {
       try {
         await run();
@@ -737,6 +741,25 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     };
     for (const [name, run] of pendingUploads) await upload(name, run);
     for (const contractId of draft.deletedContractIds ?? []) await upload('删除附件', () => deleteOrderContract(contractId));
+    if (lineImages.length) {
+      try {
+        const detail = await getOrderDetail(orderId);
+        const savedItems = detail.items ?? [];
+        for (const [index, item] of draft.items.entries()) {
+          if (!item.pendingImageFile && !item.imageCleared) continue;
+          const label = `${item.name || `第 ${index + 1} 行`}的产品图`;
+          const itemId = Number(savedItems[index]?.id);
+          if (!Number.isSafeInteger(itemId) || itemId <= 0) {
+            failed.push(`${label}（保存后找不到对应产品行）`);
+            continue;
+          }
+          if (item.pendingImageFile) await upload(label, () => uploadOrderItemImage(orderId, itemId, item.pendingImageFile!));
+          else await upload(label, () => deleteOrderItemImage(orderId, itemId));
+        }
+      } catch (error) {
+        failed.push(`产品行图片（${(error as { message?: string }).message ?? '读取订单失败'}）`);
+      }
+    }
     await loadOrders();
     if (failed.length) {
       notify(`订单已保存，但 ${failed.length} 个附件处理失败：${failed.join('、')}。可先打开订单确认是否已上传，未上传的重新编辑该订单补传`, 'error');

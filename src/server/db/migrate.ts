@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 65;
+const CURRENT_SCHEMA_VERSION = 67;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2006,6 +2006,51 @@ function migrateVersionSixtyFive(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '65', now);
 }
 
+/**
+ * 1688 卖家订单接入：平台来源标识 + 平台单号（幂等键）+ 买家会员名（自动建档查重）。
+ * channel 仍只有 online/offline，1688 单归 online，用 platform 区分，避免波及下游渠道筛选。
+ * 死信表记录同步失败的平台单，供设置页人工复核，不静默丢单。
+ */
+function migrateVersionSixtySix(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'platform', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, 'orders', 'platform_order_no', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, 'orders', 'platform_status', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, 'orders', 'platform_synced_at', 'TEXT');
+  addColumnIfMissing(database, 'customers', 'platform_member_id', "TEXT NOT NULL DEFAULT ''");
+  // 部分唯一索引：只约束非空值，手工单（platform_order_no=''）不受影响。
+  database.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_platform_order_no
+      ON orders(platform, platform_order_no)
+      WHERE platform_order_no <> '';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_platform_member_id
+      ON customers(platform_member_id)
+      WHERE platform_member_id <> '';
+    CREATE TABLE IF NOT EXISTS platform_sync_dead_letters (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      platform TEXT NOT NULL DEFAULT '1688',
+      platform_order_no TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      payload_json TEXT NOT NULL DEFAULT '{}',
+      resolved INTEGER NOT NULL DEFAULT 0 CHECK (resolved IN (0, 1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_platform_dead_letters_open
+      ON platform_sync_dead_letters(resolved, created_at DESC, id DESC);
+  `);
+  upsertSetting(database, 'schema_version', '66', now);
+}
+
+/**
+ * 产品行图片：快速单每行单独贴一张产品图，存的是 /files/ 下的相对路径。
+ * 行级图片优先于客户产品图/系统产品图；编辑整单会重建产品行，所以客户端每次都要把路径原样带回。
+ * 必须经 ALTER 追加到表尾，不能写进 schemaSql 中段，否则备份按位置复制会列错位。
+ */
+function migrateVersionSixtySeven(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'order_items', 'image_relative_path', 'TEXT');
+  upsertSetting(database, 'schema_version', '67', now);
+}
+
 /** 财务其他成本：公司日常支出台账（订阅费、办公等），可关联订单但不改订单成本。 */
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
@@ -2281,6 +2326,8 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSixtyThree(transactionDatabase, now);
     migrateVersionSixtyFour(transactionDatabase, now);
     migrateVersionSixtyFive(transactionDatabase, now);
+    migrateVersionSixtySix(transactionDatabase, now);
+    migrateVersionSixtySeven(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

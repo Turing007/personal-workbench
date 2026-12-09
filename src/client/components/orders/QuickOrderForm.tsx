@@ -1,5 +1,5 @@
-import { Calculator, Plus, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Calculator, ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { dateInputValue, dateOnlyValue } from '../../../shared/date-input';
 import { LOGISTICS_METHOD_LABELS, LOGISTICS_METHOD_OPTIONS, normalizeLogisticsMethod, type LogisticsMethod } from '../../../shared/logistics-method';
@@ -92,9 +92,59 @@ function hasAnyCost(line: QuickCostLine): boolean {
 }
 
 function initialLines(order?: OrderDraft): QuickCostLine[] {
-  if (order?.quickCost?.lines.length) return order.quickCost.lines;
-  if (order?.items?.length) return order.items.map((item) => quickCostLineFromOrderItem(item, item.id));
-  return [emptyQuickCostLine(`quick-line-${Date.now()}`)];
+  const source = order?.quickCost?.lines.length
+    ? order.quickCost.lines
+    : order?.items?.length
+      ? order.items.map((item) => quickCostLineFromOrderItem(item, item.id))
+      : [emptyQuickCostLine(`quick-line-${Date.now()}`)];
+  // 行图片以产品行为准（quick_cost 老数据里没有这个字段）。
+  return source.map((line, index) => ({
+    ...line,
+    imageRelativePath: line.imageRelativePath ?? order?.items?.[index]?.imageRelativePath ?? null,
+  }));
+}
+
+/** 产品行小图：粘贴（Ctrl+V）或点击上传，已保存的显示缩略图并可移除。 */
+function LineImageBox({ line, pending, onPick, onClear }: {
+  line: QuickCostLine;
+  pending?: File;
+  onPick: (file: File) => void;
+  onClear: () => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [previewUrl, setPreviewUrl] = useState<string>();
+  useEffect(() => {
+    if (!pending) return undefined;
+    const url = URL.createObjectURL(pending);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [pending]);
+  const savedUrl = line.imageRelativePath ? `/files/${line.imageRelativePath}` : '';
+  const display = previewUrl ?? savedUrl;
+  const pickFromClipboard = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const file = Array.from(event.clipboardData.files).find((entry) => entry.type.startsWith('image/'));
+    if (!file) return;
+    event.preventDefault();
+    onPick(file);
+  };
+  return <div
+    className={`quick-line-image${display ? ' has-image' : ''}`}
+    tabIndex={0}
+    role="button"
+    aria-label="粘贴或上传产品图"
+    title={display ? '点击更换产品图（也可 Ctrl+V 粘贴）' : '粘贴（Ctrl+V）或点击上传产品图'}
+    onPaste={pickFromClipboard}
+    onClick={() => inputRef.current?.click()}
+    onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); inputRef.current?.click(); } }}
+  >
+    {display ? <img src={display} alt="" /> : <ImagePlus size={16} />}
+    <input ref={inputRef} type="file" accept="image/*" hidden onChange={(event) => {
+      const file = event.target.files?.[0];
+      if (file) onPick(file);
+      event.target.value = '';
+    }} />
+    {display && <button type="button" className="quick-line-image-clear" aria-label="移除产品图" title="移除产品图" onClick={(event) => { event.stopPropagation(); onClear(); }}><X size={11} /></button>}
+  </div>;
 }
 
 export default function QuickOrderForm({ open, order, onSubmit, onClose, onNotify }: QuickOrderFormProps) {
@@ -104,6 +154,9 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose, onNotif
   const [logisticsMethod, setLogisticsMethod] = useState<LogisticsMethod>(() => normalizeLogisticsMethod(order?.logisticsMethod, 'courier'));
   const [payeeName, setPayeeName] = useState(() => order?.quickCost?.payeeName ?? '');
   const [lines, setLines] = useState<QuickCostLine[]>(() => initialLines(order));
+  // 每行待上传的产品图与已清空的旧图（保存订单后由 App 统一补传/删除）。
+  const [pendingImages, setPendingImages] = useState<Record<string, File>>({});
+  const [clearedImages, setClearedImages] = useState<Set<string>>(() => new Set());
   const [shippingCents, setShippingCents] = useState<number | null>(order?.logisticsCostCents ?? null);
   const [platformFeeCents, setPlatformFeeCents] = useState<number | null>(order?.quickCost?.platformFeeCents ?? null);
   const [receivedInput, setReceivedInput] = useState('');
@@ -138,6 +191,30 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose, onNotif
 
   const addLine = () => setLines((current) => [...current, emptyQuickCostLine(`quick-line-${Date.now()}-${current.length}`)]);
 
+  const pickLineImage = (lineId: string, file: File) => {
+    setPendingImages((current) => ({ ...current, [lineId]: file }));
+    setClearedImages((current) => {
+      if (!current.has(lineId)) return current;
+      const next = new Set(current);
+      next.delete(lineId);
+      return next;
+    });
+  };
+
+  /** 移除行图片：刚贴还没上传的直接丢弃；已保存的标记待删除（保存成功后调接口清文件）。 */
+  const clearLineImage = (line: QuickCostLine) => {
+    setPendingImages((current) => {
+      if (!current[line.id]) return current;
+      const next = { ...current };
+      delete next[line.id];
+      return next;
+    });
+    if (line.imageRelativePath) {
+      setLines((current) => current.map((entry) => entry.id === line.id ? { ...entry, imageRelativePath: null } : entry));
+      setClearedImages((current) => new Set(current).add(line.id));
+    }
+  };
+
   const buildDraft = (): OrderDraft => {
     const items: OrderItemDraft[] = lines.map((line) => {
       const costs = quickCostLineToItemCosts(line);
@@ -154,6 +231,10 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose, onNotif
         unitPriceCents: 0,
         amountCents: 0,
         freightPerBoxCents: 0,
+        // 只把已保存的路径带回；待上传/已清空的行保持 undefined，避免更新时提前丢旧图。
+        imageRelativePath: line.imageRelativePath ?? undefined,
+        pendingImageFile: pendingImages[line.id] ?? null,
+        imageCleared: clearedImages.has(line.id),
         machineCostCents: costs.machineCostCents,
         batteryCostCents: costs.batteryCostCents,
         batteryCount: costs.batteryCount,
@@ -249,7 +330,13 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose, onNotif
         <div style={{ display: 'grid', gap: 9 }}>{lines.map((line) => {
           const totals = quickCostLineTotals(line);
           return <div key={line.id} style={{ display: 'grid', gap: 8, padding: '9px 10px', border: '1px solid var(--tone-border-soft)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface)' }}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'end' }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+              <LineImageBox
+                line={line}
+                pending={pendingImages[line.id]}
+                onPick={(file) => pickLineImage(line.id, file)}
+                onClear={() => clearLineImage(line)}
+              />
               <label style={{ ...labelStyle, flex: 1 }}>销售明细<input aria-label="销售明细" value={line.name} onChange={(event) => updateLine(line.id, { name: event.target.value })} placeholder="产品名称、规格、颜色等" style={controlStyle} /></label>
               <label style={{ ...labelStyle, width: 84 }}>数量<NumberField min={1} integer ariaLabel="数量" value={line.quantity} onChange={(next) => updateLine(line.id, { quantity: next })} style={controlStyle} /></label>
               <button type="button" title="删除产品" aria-label="删除产品" onClick={() => setLines((current) => current.length > 1 ? current.filter((entry) => entry.id !== line.id) : current)} style={{ display: 'inline-flex', border: 0, background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer', padding: '7px 2px' }}><Trash2 size={15} /></button>
