@@ -4799,6 +4799,9 @@
 .order-items-locked textarea,
 .order-items-locked button { pointer-events: none; opacity: .72; }
 
+/* 有发货记录时明细整体锁定，但单价允许调整：改价不动行结构、箱唛和发货记录。 */
+.order-items-locked .order-item-cell.is-price input { pointer-events: auto; opacity: 1; }
+
 /* 选品卡标题按内容最多显示两行，行高随标题增长。 */
 .customer-product-picker-name {
   display: -webkit-box;
