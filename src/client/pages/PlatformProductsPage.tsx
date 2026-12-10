@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calculator, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, Store } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Calculator, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, Store, X } from 'lucide-react';
 import {
   batchPlatform1688Price,
   getPlatform1688PriceSummary,
@@ -13,12 +13,13 @@ import {
 } from '../api';
 import type { ProductRecord } from '../components/ProductEditor';
 import PriceCalculatorModal from '../components/PriceCalculatorModal';
-import { planSpecFill, type PriceCalcFillValues } from '../../shared/platform-spec-fill';
+import { describePlatformSpec, parsePlatformSpec, planSpecFill, type PriceCalcFillValues } from '../../shared/platform-spec-fill';
 import { thumbUrl } from '../image-urls';
 import { listCacheKey, readListCache, writeListCache } from '../list-cache';
 import { pageWindow, totalPages } from '../pagination';
 import { formatDateTime } from '../../shared/formatters';
 import Modal from '../components/Modal';
+import PickerCurtain from '../components/PickerCurtain';
 import SearchInput from '../components/SearchInput';
 
 export interface PlatformProductsPageProps {
@@ -241,18 +242,13 @@ interface PriceEditorModalProps {
   onReload: () => Promise<void>;
 }
 
-type PriceMode = 'fixed' | 'percent' | 'share';
-
 /**
- * 单商品规格改价弹窗：主机关联一次（商品级）；关联后可直接打开该产品的售价计算器，
- * 算好的价格复制后粘贴到对应规格的新价（粘贴时自动取「xx元」里的数字）。
+ * 单商品规格改价弹窗：主机关联一次（商品级，带搜索）；关联后可直接打开该产品的售价计算器，
+ * 算好的价格可一键填回规格（裸机 / N节一电一充 / N节两电一充），也可粘贴「xx元」自动取数。
  * 提交仍是「预览旧→新 → 确认」，只提交有变化的规格。
  */
 function PriceEditorModal({ open, productId, group, systemProducts, onClose, onNotify, onReload }: PriceEditorModalProps) {
   const [inputs, setInputs] = useState<Record<number, string>>({});
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [mode, setMode] = useState<PriceMode>('fixed');
-  const [batchValue, setBatchValue] = useState('');
   const [note, setNote] = useState('');
   const [stage, setStage] = useState<'edit' | 'preview'>('edit');
   const [submitting, setSubmitting] = useState(false);
@@ -261,6 +257,9 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
   const [settings, setSettings] = useState<{ systemProductId: number | null }>({ systemProductId: null });
   const [savingSettings, setSavingSettings] = useState(false);
   const [calculatorOpen, setCalculatorOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [productQuery, setProductQuery] = useState('');
+  const productAnchorRef = useRef<HTMLDivElement>(null);
 
   const head = group[0];
   const tierLocked = (summary?.tierCount ?? 0) > 1;
@@ -272,17 +271,17 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
   useEffect(() => {
     if (!open) {
       setCalculatorOpen(false);
+      setPickerOpen(false);
       return;
     }
     setInputs(Object.fromEntries(group.map((row) => [row.id, priceInputValue(row.price_cents)])));
-    setSelected(new Set());
-    setMode('fixed');
-    setBatchValue('');
     setNote('');
     setStage('edit');
     setSubmitting(false);
     setSettings({ systemProductId: group[0]?.system_product_id ?? null });
     setCalculatorOpen(false);
+    setPickerOpen(false);
+    setProductQuery('');
     // 只在换商品时初始化，避免列表刷新把正在编辑的输入冲掉。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, productId]);
@@ -331,80 +330,12 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
     return { min: Math.min(...prices), max: Math.max(...prices) };
   }, [group]);
 
-  const toggle = (id: number) => {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const selectableRows = useMemo(() => group.filter((row) => row.spec_id), [group]);
-  const allSelected = selectableRows.length > 0 && selectableRows.every((row) => selected.has(row.id));
-
-  const toggleAll = () => {
-    setSelected(allSelected ? new Set() : new Set(selectableRows.map((row) => row.id)));
-  };
-
-  const applyBatch = () => {
-    const targets = group.filter((row) => selected.has(row.id) && row.spec_id);
-    if (!targets.length) {
-      onNotify?.('请先勾选要改价的规格', 'error');
-      return;
-    }
-    const raw = batchValue.trim();
-    const next: Record<number, string> = {};
-    if (mode === 'fixed') {
-      const cents = parseYuan(raw);
-      if (cents == null) {
-        onNotify?.('请输入统一新价（元，最多两位小数）', 'error');
-        return;
-      }
-      for (const row of targets) next[row.id] = (cents / 100).toFixed(2);
-    } else if (mode === 'percent') {
-      const percent = Number(raw);
-      if (!raw || !Number.isFinite(percent)) {
-        onNotify?.('请输入调整百分比，如 10 或 -5', 'error');
-        return;
-      }
-      for (const row of targets) {
-        const base = row.price_cents ?? 0;
-        const cents = Math.round(base * (1 + percent / 100));
-        if (cents <= 0) {
-          onNotify?.('计算后存在非正价格，请调整百分比', 'error');
-          return;
-        }
-        next[row.id] = (cents / 100).toFixed(2);
-      }
-    } else {
-      // 按总价比例分摊：按当前价占比分配，尾差给最后一行，保证合计正好等于输入总价。
-      const totalCents = parseYuan(raw);
-      if (totalCents == null) {
-        onNotify?.('请输入这组规格的合计总价（元）', 'error');
-        return;
-      }
-      const withPrice = targets.filter((row) => (row.price_cents ?? 0) > 0);
-      if (withPrice.length !== targets.length) {
-        onNotify?.('所选规格中有未设价格的，无法按比例分摊，请先单独填价', 'error');
-        return;
-      }
-      const baseSum = withPrice.reduce((sum, row) => sum + (row.price_cents ?? 0), 0);
-      let remaining = totalCents;
-      withPrice.forEach((row, index) => {
-        const cents = index === withPrice.length - 1
-          ? remaining
-          : Math.round((totalCents * (row.price_cents ?? 0)) / baseSum);
-        remaining -= cents;
-        next[row.id] = (cents / 100).toFixed(2);
-      });
-      if (Object.values(next).some((text) => parseYuan(text) == null)) {
-        onNotify?.('分摊后存在非正价格，请调整总价', 'error');
-        return;
-      }
-    }
-    setInputs((current) => ({ ...current, ...next }));
-  };
+  /** 关联系统产品搜索：品名 / SKU 过滤。 */
+  const filteredProducts = useMemo(() => {
+    const key = productQuery.trim().toLowerCase();
+    if (!key) return systemProducts;
+    return systemProducts.filter((product) => [product.name, product.sku ?? ''].join(' ').toLowerCase().includes(key));
+  }, [systemProducts, productQuery]);
 
   const saveSettings = async (patch: { systemProductId?: number | null }) => {
     if (savingSettings) return;
@@ -418,6 +349,13 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
     } finally {
       setSavingSettings(false);
     }
+  };
+
+  const chooseProduct = (systemProductId: number | null) => {
+    setPickerOpen(false);
+    setProductQuery('');
+    if ((settings.systemProductId ?? null) === systemProductId) return;
+    void saveSettings({ systemProductId });
   };
 
   const toPreview = () => {
@@ -495,7 +433,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
       footer={<div className="pp-modal-footer">
         {stage === 'edit'
           ? <>
-            <span className="pp-footer-hint">{changed.length ? `将改 ${changed.length} 个规格` : '填写或套用新价后可预览'}</span>
+            <span className="pp-footer-hint">{changed.length ? `将改 ${changed.length} 个规格` : '填写新价后可预览'}</span>
             <button className="button button-secondary" type="button" onClick={onClose} disabled={submitting}>关闭</button>
             <button className="button button-primary" type="button" onClick={toPreview} disabled={submitting}>预览改价</button>
           </>
@@ -516,21 +454,69 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
         </div>
 
         <div className="pp-settings-bar">
-          <label className="pp-settings-field">
+          <div className="pp-settings-field">
             <span>关联系统产品（主机）</span>
-            <select
-              className="toolbar-select"
-              value={settings.systemProductId ?? ''}
-              disabled={savingSettings || tierLocked}
-              onChange={(event) => void saveSettings({ systemProductId: event.target.value ? Number(event.target.value) : null })}
-              title="关联一次覆盖该商品全部规格；订单行会带出这台主机"
-            >
-              <option value="">未关联系统产品</option>
-              {systemProducts.map((product) => (
-                <option key={product.id} value={Number(product.id)}>{product.name}{product.sku ? `（${product.sku}）` : ''}</option>
-              ))}
-            </select>
-          </label>
+            <div ref={productAnchorRef} className="pp-product-picker">
+              <button
+                className="toolbar-select pp-product-trigger"
+                type="button"
+                disabled={savingSettings || tierLocked}
+                aria-haspopup="dialog"
+                aria-expanded={pickerOpen}
+                title="关联一次覆盖该商品全部规格；订单行会带出这台主机"
+                onClick={() => setPickerOpen((current) => !current)}
+              >
+                <span className="pp-product-trigger-label">
+                  {linkedProduct ? `${linkedProduct.name}${linkedProduct.sku ? `（${linkedProduct.sku}）` : ''}` : '未关联系统产品'}
+                </span>
+                <ChevronDown size={13} />
+              </button>
+              <PickerCurtain
+                open={pickerOpen}
+                onClose={() => setPickerOpen(false)}
+                anchorRef={productAnchorRef}
+                ariaLabel="选择系统产品"
+                className="pp-product-curtain"
+              >
+                <div className="pp-product-search">
+                  <input
+                    className="input"
+                    value={productQuery}
+                    onChange={(event) => setProductQuery(event.target.value)}
+                    placeholder="搜品名 / SKU"
+                    aria-label="搜索系统产品"
+                  />
+                  {!!productQuery && <button
+                    className="pp-product-search-clear"
+                    type="button"
+                    aria-label="清空搜索"
+                    title="清空"
+                    onClick={() => setProductQuery('')}
+                  ><X size={13} /></button>}
+                </div>
+                <div className="pp-product-list">
+                  <button
+                    className={`pp-product-option${settings.systemProductId == null ? ' is-selected' : ''}`}
+                    type="button"
+                    onClick={() => chooseProduct(null)}
+                  >未关联系统产品</button>
+                  {filteredProducts.map((product) => (
+                    <button
+                      key={product.id}
+                      className={`pp-product-option${Number(product.id) === settings.systemProductId ? ' is-selected' : ''}`}
+                      type="button"
+                      title={product.name}
+                      onClick={() => chooseProduct(Number(product.id))}
+                    >
+                      {product.name}
+                      {product.sku && <em>{product.sku}</em>}
+                    </button>
+                  ))}
+                  {!filteredProducts.length && <div className="pp-product-empty">没有匹配的系统产品</div>}
+                </div>
+              </PickerCurtain>
+            </div>
+          </div>
           <button
             className="button button-secondary pp-calculator-button"
             type="button"
@@ -547,27 +533,6 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
         {tierLocked && <p className="pp-warning">该商品为多阶梯报价（{summary?.tierCount} 档），在线整表替换会压平阶梯，暂不支持在这里改价，请到 1688 后台修改。</p>}
         {summary && !summary.ok && <p className="pp-hint">读取平台报价失败：{summary.error}。仍可编辑，提交时会再次校验。</p>}
 
-        <div className="pp-batch-bar">
-          <label className="pp-select-all">
-            <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={tierLocked || selectableRows.length === 0} />
-            全选（{selected.size}/{selectableRows.length}）
-          </label>
-          <select className="toolbar-select" value={mode} onChange={(event) => setMode(event.target.value as PriceMode)} disabled={tierLocked}>
-            <option value="fixed">统一新价（元）</option>
-            <option value="percent">按百分比调整</option>
-            <option value="share">按总价分摊</option>
-          </select>
-          <input
-            className="input pp-batch-input"
-            inputMode="decimal"
-            placeholder={mode === 'fixed' ? '新单价' : mode === 'percent' ? '如 10 或 -5' : '合计总价'}
-            value={batchValue}
-            onChange={(event) => setBatchValue(event.target.value)}
-            disabled={tierLocked}
-          />
-          <button className="button button-secondary" type="button" onClick={applyBatch} disabled={tierLocked}>套用到已选</button>
-        </div>
-
         <div className="pp-spec-list">
           {group.map((row) => {
             const text = inputs[row.id] ?? '';
@@ -575,10 +540,15 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
             const invalid = text.trim() !== '' && cents == null;
             const isChanged = cents != null && cents !== row.price_cents;
             const noSpec = !row.spec_id;
+            const recognizedLabel = describePlatformSpec(parsePlatformSpec(row.specification));
             return <div key={row.id} className={`pp-spec-row${isChanged ? ' is-changed' : ''}${noSpec ? ' is-locked' : ''}`}>
-              <input type="checkbox" className="pp-spec-check" checked={selected.has(row.id)} onChange={() => toggle(row.id)} disabled={tierLocked || noSpec} title="选择用于批量套用" />
               <div className="pp-spec-main">
-                <span className="pp-spec-name" title={row.specification}>{row.specification || '无规格'}</span>
+                <span className="pp-spec-name" title={row.specification}>
+                  {row.specification || '无规格'}
+                  {recognizedLabel
+                    ? <em className="pp-spec-tag" title="系统识别的规格，一键填充会按它取价">{recognizedLabel}</em>
+                    : noSpec ? null : <em className="pp-spec-tag is-muted" title="识别不出（带配件或写法不同），一键填充会跳过，请手填">未识别</em>}
+                </span>
                 <span className="pp-spec-code">
                   {row.cargo_number ? `编码 ${row.cargo_number}` : '无商家编码'}{noSpec ? ' · 无规格商品需到平台改价' : ''}
                 </span>

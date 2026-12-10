@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parsePlatformSpec, planSpecFill } from '../../src/shared/platform-spec-fill';
+import { describePlatformSpec, parsePlatformSpec, planSpecFill } from '../../src/shared/platform-spec-fill';
 
 describe('parsePlatformSpec', () => {
   it('整行裸机/单机识别为裸机', () => {
@@ -25,6 +25,14 @@ describe('parsePlatformSpec', () => {
     expect(parsePlatformSpec('全套配件')).toBeNull();
     expect(parsePlatformSpec('5节电池')).toBeNull();
     expect(parsePlatformSpec('')).toBeNull();
+  });
+
+  it('识别结果文案', () => {
+    expect(describePlatformSpec({ kind: 'bare' })).toBe('裸机');
+    expect(describePlatformSpec({ kind: 'combo', packCount: 5, batteryCount: 1, chargerCount: 1 })).toBe('5节 · 一电一充');
+    expect(describePlatformSpec({ kind: 'combo', packCount: 10, batteryCount: 2, chargerCount: 1 })).toBe('10节 · 两电一充');
+    expect(describePlatformSpec({ kind: 'combo', packCount: 15, batteryCount: 1, chargerCount: 0 })).toBe('15节 · 一电');
+    expect(describePlatformSpec(null)).toBe('');
   });
 });
 

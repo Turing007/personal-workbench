@@ -45,6 +45,15 @@ export function parsePlatformSpec(specification: string): PlatformSpecConfig | n
   return { kind: 'combo', packCount, batteryCount, chargerCount };
 }
 
+/** 识别结果的展示文案：裸机 / 5节 · 一电一充；识别不出返回空串。 */
+export function describePlatformSpec(config: PlatformSpecConfig | null): string {
+  if (!config) return '';
+  if (config.kind === 'bare') return '裸机';
+  const battery = config.batteryCount === 2 ? '两电' : '一电';
+  const charger = config.chargerCount === 2 ? '两充' : config.chargerCount === 1 ? '一充' : '';
+  return `${config.packCount}节 · ${battery}${charger}`;
+}
+
 /** 售价计算器某一容量行回填给 1688 规格的价格（元，按计算器显示口径四舍五入到 0.5）。 */
 export interface PriceCalcFillValues {
   bareSale: number;

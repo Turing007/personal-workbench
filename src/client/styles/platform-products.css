@@ -326,33 +326,26 @@
 .pp-settings-field .toolbar-select { width: 100%; height: 30px; font-size: 12px; }
 .pp-calculator-button { align-self: end; height: 30px; white-space: nowrap; }
 
-.pp-batch-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--erp-border);
-  border-radius: var(--radius-ui);
-}
-
-.pp-select-all {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--erp-text-2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.pp-batch-bar .toolbar-select { width: auto; height: 30px; }
-.pp-batch-input { max-width: 130px; height: 30px; }
+/* 关联系统产品：搜索 + 列表幕布（产品多，原生下拉不好找）。 */
+.pp-product-picker { position: relative; min-width: 0; }
+.pp-product-trigger { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; height: 30px; padding: 0 8px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.pp-product-trigger-label { overflow: hidden; text-overflow: ellipsis; }
+.pp-product-curtain { width: min(420px, calc(100vw - 60px)); max-width: none; }
+.pp-product-search { position: relative; }
+.pp-product-search .input { width: 100%; height: 30px; padding-right: 26px; font-size: 12px; }
+.pp-product-search-clear { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 0; border-radius: 50%; padding: 0; color: var(--color-text-muted); background: transparent; cursor: pointer; }
+.pp-product-list { display: grid; gap: 2px; max-height: min(300px, 45vh); overflow-y: auto; overscroll-behavior-y: contain; }
+.pp-product-option { display: block; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--radius-ui); background: transparent; color: var(--erp-text); font-size: 12.5px; text-align: left; cursor: pointer; }
+.pp-product-option:hover { background: var(--color-surface-subtle); }
+.pp-product-option.is-selected { background: var(--color-accent-soft); color: var(--color-accent); }
+.pp-product-option em { margin-left: 5px; color: var(--erp-muted); font-size: 11px; font-style: normal; }
+.pp-product-empty { padding: 10px; color: var(--color-text-muted); font-size: 12px; text-align: center; }
 
 .pp-spec-list { display: grid; gap: 4px; }
 
 .pp-spec-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1.4fr) auto 108px;
+  grid-template-columns: minmax(0, 1.4fr) auto 108px;
   align-items: center;
   gap: 10px;
   padding: 7px 8px;
@@ -367,8 +360,6 @@
 
 .pp-spec-row.is-locked { opacity: .72; }
 
-.pp-spec-check { flex: 0 0 auto; }
-
 .pp-spec-main { display: grid; gap: 1px; min-width: 0; }
 
 .pp-spec-name {
@@ -377,6 +368,25 @@
   font-size: 12.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 系统识别的规格标签：能一键填充的标主色，识别不出的灰着提示手填。 */
+.pp-spec-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-ui);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-size: 9.5px;
+  font-style: normal;
+  line-height: 15px;
+}
+
+.pp-spec-tag.is-muted {
+  border-color: var(--erp-border);
+  background: var(--erp-surface-muted);
+  color: var(--erp-muted);
 }
 
 .pp-spec-code {
@@ -481,14 +491,13 @@
   .pp-settings-bar { grid-template-columns: 1fr; }
 
   .pp-spec-row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
-      'check main price'
-      'check input input';
+      'main price'
+      'input input';
     row-gap: 6px;
   }
 
-  .pp-spec-check { grid-area: check; align-self: start; margin-top: 3px; }
   .pp-spec-main { grid-area: main; }
   .pp-spec-price { grid-area: price; }
   .pp-spec-input { grid-area: input; }
