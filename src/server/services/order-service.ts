@@ -369,7 +369,7 @@ export class OrderService {
         throw new Error('订单已有发货记录，订单号不能修改');
       }
       if (this.itemSnapshotChanged(normalized.items, previousItems)) {
-        throw new Error('订单已有发货记录，产品明细、数量、包装和价格不能修改；请先撤销发货记录');
+        throw new Error('订单已有发货记录，品名、数量、包装和明细行不能修改；只有单价可以调整');
       }
     }
     const previousPaths = this.getOrderRequirementPaths(orderId);
@@ -425,6 +425,33 @@ export class OrderService {
     return this.repositories.updateOrderRemark(orderId, String(value ?? '').trim());
   }
 
+  /**
+   * 只改产品行单价（任意流程状态可用，含发货中/已发货与拆分子单）。
+   * 数量、装箱、明细行结构不动；金额与财务应收按新单价重算，拆分子单会回写主单应收。
+   */
+  updateItemPrices(orderId: number, entries: Array<{ itemId: number; unitPriceCents: number }>) {
+    const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
+    if (!detail) return undefined;
+    if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单价格请在编辑快速单或财务流水中调整');
+    const status = String(detail.status ?? '');
+    if (status === 'merged' || status === 'merged_back') throw new Error('已合并的订单不能修改价格');
+    // 有有效发票时，改价后总额不能低于已开发票合计（与整单编辑口径一致）。
+    const locks = this.repositories.getOrderFinanceLocks(orderId);
+    if (locks.hasValidInvoice) {
+      const items = Array.isArray(detail.items) ? detail.items as Array<Record<string, unknown>> : [];
+      const priceById = new Map(entries.map((entry) => [entry.itemId, entry.unitPriceCents]));
+      const nextAmount = items.reduce((sum, item) => {
+        const quantity = Math.max(0, Math.trunc(Number(item.quantity ?? 0)));
+        const price = priceById.get(Number(item.id)) ?? Math.max(0, Math.trunc(Number(item.unit_price_cents ?? 0)));
+        return sum + quantity * price;
+      }, 0) + Math.max(0, Math.trunc(Number(detail.shipping_cents ?? 0)));
+      if (nextAmount < locks.validInvoiceCents) {
+        throw new Error(`订单金额不能低于已开发票合计 ¥${(locks.validInvoiceCents / 100).toFixed(2)}；请先作废相关发票`);
+      }
+    }
+    const updated = this.repositories.updateOrderItemPrices(orderId, entries);
+    return updated;
+  }
   /** 成本专用保存：拆分/合并单也允许补录，但不修改产品、金额、状态或财务。 */
   updateCosts(orderId: number, input: OrderCostUpdateInput) {
     const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
@@ -863,7 +890,7 @@ export class OrderService {
       specification: String(item.specification ?? '').trim(),
       packCount: Math.max(1, Number(item.packCount ?? item.packaging?.[0]?.packCount ?? 1)),
       quantity: Number(item.quantity ?? 0),
-      unitPriceCents: Number(item.unitPriceCents ?? 0),
+      // 单价不参与锁定比较：有发货记录后仍允许改价（改价不动行结构、箱唛和发货记录）。
       freightPerBoxCents: Number(item.freightPerBoxCents ?? 0),
       packaging: normalizePackaging(item.packaging),
       remark: String(item.remark ?? '').trim(),
@@ -877,7 +904,6 @@ export class OrderService {
       specification: String(item.specification ?? '').trim(),
       packCount: Math.max(1, Number(item.pack_count ?? 1)),
       quantity: Number(item.quantity ?? 0),
-      unitPriceCents: Number(item.unit_price_cents ?? 0),
       freightPerBoxCents: Number(item.freight_per_box_cents ?? 0),
       packaging: normalizePackaging(item.packaging),
       remark: String(item.remark ?? '').trim(),

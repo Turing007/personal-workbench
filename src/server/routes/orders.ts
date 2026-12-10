@@ -559,6 +559,28 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
   );
 
   // 拆分：所有产品按 groups 分成两张以上子单；原单清空产品，只保留财务和关联。
+  // 只改产品行单价：任意流程状态可用（含发货中/已发货、拆分子单），数量与行结构不动。
+  app.patch('/api/orders/:id/prices', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(async () => {
+      const orderId = parseId(request.params.id);
+      const body = asRecord(request.body);
+      const rawItems = Array.isArray(body.items) ? body.items : [];
+      if (!rawItems.length) throw new ApiError(400, 'VALIDATION_ERROR', '至少提交一行产品单价', 'items');
+      const seen = new Set<number>();
+      const items = rawItems.map((raw, index) => {
+        const item = asRecord(raw);
+        const itemId = positiveInteger(item.id ?? item.itemId, `items[${index}].id`, '产品行');
+        if (seen.has(itemId)) throw new ApiError(400, 'VALIDATION_ERROR', '产品行重复提交', 'items');
+        seen.add(itemId);
+        const unitPriceCents = optionalCents(item.unitPriceCents ?? item.unit_price_cents, `items[${index}].unitPriceCents`, '单价');
+        if (unitPriceCents == null) throw new ApiError(400, 'VALIDATION_ERROR', '请填写单价', `items[${index}].unitPriceCents`);
+        return { itemId, unitPriceCents };
+      });
+      const updated = await service.updateItemPrices(orderId, items);
+      if (!updated) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, updated);
+    }, reply),
+  );
   app.post('/api/orders/:id/split', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
     safeRoute(() => {
       const body = asRecord(request.body);

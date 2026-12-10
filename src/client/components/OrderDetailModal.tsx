@@ -24,6 +24,8 @@ export interface OrderDetailModalProps {
   onEditOrder?: (order: OrderDraft) => void;
   /** 成本专用入口：拆分单/合并单不能整单编辑，但可以补录成本。 */
   onEditCosts?: (order: OrderDraft) => void;
+  /** 单价专用入口：拆分子单不能整单编辑，但可以只改单价（自动回写主单应收）。 */
+  onEditItemPrices?: (order: OrderDraft) => void;
   onCopyOrder?: (order: OrderDraft) => void;
   onEditLabels?: (order: OrderDraft) => void;
   onPrintLabels?: (order: OrderDraft) => void;
@@ -127,6 +129,7 @@ export default function OrderDetailModal({
   onClose,
   onEditOrder,
   onEditCosts,
+  onEditItemPrices,
   onCopyOrder,
   onEditLabels,
   onPrintLabels,
@@ -310,6 +313,7 @@ export default function OrderDetailModal({
         {labels.length > 0 && <section style={{ display: 'grid', gap: 7 }}><div style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Package size={15} /><strong style={{ fontSize: 13 }}>箱唛摘要</strong><span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>（{labels.length} 箱）</span></div><div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{labels.map((label, index) => <span key={String(label.id ?? index)} style={{ padding: '5px 8px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', color: 'var(--color-text-secondary)', fontSize: 11 }}>第 {String(label.box_no ?? label.boxNo ?? index + 1)} 箱 / 共 {String(label.total_boxes ?? label.totalBoxes ?? labels.length)} 箱</span>)}</div></section>}
         {order.remark && <div style={{ display: 'grid', gap: 4 }}><span style={labelStyle}>订单备注</span><span style={{ ...valueStyle, whiteSpace: 'pre-wrap' }}>{order.remark}</span></div>}
         <div className="order-detail-actions">
+          {onEditItemPrices && splitChild && order.items.length > 0 && <button type="button" title="子单只开放单价修改，保存后自动回写主单应收" onClick={() => onEditItemPrices(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Wallet size={14} />修改单价</button>}
           {onEditOrder && !archived && !splitChild && <button type="button" onClick={() => onEditOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}>编辑订单</button>}
           {onCopyOrder && !archived && !quickOrder && order.items.length > 0 && <button type="button" title="复制为新订单，改单号即可重复下单" onClick={() => onCopyOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Copy size={14} />复制订单</button>}
           {onSplitOrder && canSplit && <button type="button" title="把全部产品自由分到两张以上子单" onClick={() => onSplitOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Scissors size={14} />拆分订单</button>}

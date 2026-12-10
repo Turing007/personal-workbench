@@ -1609,3 +1609,100 @@ describe('订单列表成本待补筛选', () => {
     database.close();
   });
 });
+
+describe('订单改价', () => {
+  const pricedItem = (unitPriceCents: number, quantity = 2) => ({
+    name: '改价产品',
+    sku: 'PRICE-001',
+    specification: '标准',
+    packagingName: '彩盒',
+    packCount: 10,
+    quantity,
+    unitPriceCents,
+  });
+
+  it('有发货记录后仍可只改单价，数量改动仍被拦截', async () => {
+    const { app, database } = await makeContext();
+    const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderInput({ orderNo: 'SO-PRICE-LOCK', amount: 200, items: [pricedItem(10000)] }) });
+    expect(created.statusCode).toBe(201);
+    const orderId = Number(created.json().data.id);
+    database.prepare('UPDATE order_items SET shipped_quantity = quantity WHERE order_id = ?').run(orderId);
+
+    // 按详情原样带回行字段（含包装），只改单价，模拟页面的编辑保存。
+    const before = (await app.inject({ method: 'GET', url: `/api/orders/${orderId}` })).json().data.items[0];
+    const payloadItem = (unitPriceCents: number, quantity = 2) => ({
+      name: before.name,
+      sku: before.sku,
+      specification: before.specification,
+      packagingName: before.packaging_name ?? '彩盒',
+      packCount: Number(before.pack_count ?? 10),
+      quantity,
+      unitPriceCents,
+      packaging: (Array.isArray(before.packaging) ? before.packaging : []).map((pack: Record<string, unknown>) => ({ name: pack.name, packCount: pack.packCount ?? pack.pack_count })),
+    });
+
+    const updated = await app.inject({
+      method: 'PUT',
+      url: `/api/orders/${orderId}`,
+      payload: orderInput({ orderNo: 'SO-PRICE-LOCK', amount: 300, items: [payloadItem(15000)] }),
+    });
+    expect(updated.statusCode).toBe(200);
+    const detail = await app.inject({ method: 'GET', url: `/api/orders/${orderId}` });
+    expect(detail.json().data.items[0].unit_price_cents).toBe(15000);
+    expect(detail.json().data.items[0].amount_cents).toBe(30000);
+    expect(detail.json().data.amount_cents).toBe(30000);
+    const finance = database.prepare('SELECT receivable_cents, outstanding_cents, payment_status FROM order_finance WHERE order_id = ?').get(orderId) as Record<string, unknown>;
+    expect(finance.receivable_cents).toBe(30000);
+    expect(finance.outstanding_cents).toBe(30000);
+
+    const quantityChanged = await app.inject({
+      method: 'PUT',
+      url: `/api/orders/${orderId}`,
+      payload: orderInput({ orderNo: 'SO-PRICE-LOCK', amount: 450, items: [payloadItem(15000, 3)] }),
+    });
+    expect(quantityChanged.statusCode).toBe(400);
+    await app.close();
+    database.close();
+  });
+
+  it('拆分子单改价：只更新子单金额，并回写主单应收', async () => {
+    const { app, database } = await makeContext();
+    const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderInput({ orderNo: 'SO-PRICE-SPLIT', amount: 200, items: [pricedItem(10000)] }) });
+    expect(created.statusCode).toBe(201);
+    const orderId = Number(created.json().data.id);
+    const itemId = Number(created.json().data.items[0].id);
+    const split = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${orderId}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: itemId, quantity: 1 }] },
+        { items: [{ orderItemId: itemId, quantity: 1 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+    const childId = Number(split.json().data.splitOrderIds[0]);
+    const childDetail = await app.inject({ method: 'GET', url: `/api/orders/${childId}` });
+    const childItemId = Number(childDetail.json().data.items[0].id);
+
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${childId}/prices`,
+      payload: { items: [{ id: childItemId, unitPriceCents: 15000 }] },
+    });
+    expect(patched.statusCode).toBe(200);
+    const childAfter = await app.inject({ method: 'GET', url: `/api/orders/${childId}` });
+    expect(childAfter.json().data.items[0].unit_price_cents).toBe(15000);
+    expect(childAfter.json().data.amount_cents).toBe(15000);
+
+    const masterRow = database.prepare('SELECT amount_cents, shipping_cents FROM orders WHERE id = ?').get(orderId) as Record<string, unknown>;
+    expect(masterRow.amount_cents).toBe(25000);
+    const masterFinance = database.prepare('SELECT receivable_cents, outstanding_cents FROM order_finance WHERE order_id = ?').get(orderId) as Record<string, unknown>;
+    expect(masterFinance.receivable_cents).toBe(25000);
+    expect(masterFinance.outstanding_cents).toBe(25000);
+    // 主单本身没有产品行，改价接口拒绝在主单上直接调用。
+    const masterPrice = await app.inject({ method: 'PATCH', url: `/api/orders/${orderId}/prices`, payload: { items: [{ id: childItemId, unitPriceCents: 10000 }] } });
+    expect(masterPrice.statusCode).toBe(400);
+    await app.close();
+    database.close();
+  });
+});

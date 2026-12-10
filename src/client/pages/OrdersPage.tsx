@@ -11,6 +11,7 @@ import QuickOrderForm from '../components/orders/QuickOrderForm';
 import OrderProductQuickList from '../components/orders/OrderProductQuickList';
 import OrderSplitModal, { type SplitOrderGroupInput } from '../components/orders/OrderSplitModal';
 import OrderMergeModal from '../components/orders/OrderMergeModal';
+import OrderItemPricesModal from '../components/orders/OrderItemPricesModal';
 import ShippingOrderMobileCard from '../components/orders/ShippingOrderMobileCard';
 import OrdersFilterPanel from '../components/orders/OrdersFilterPanel';
 import ShippingOrderTableRow from '../components/orders/ShippingOrderTableRow';
@@ -329,6 +330,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const [relatedOrders, setRelatedOrders] = useState<Record<string, OrderDraft>>({});
   const relationFetches = useRef(new Set<number>());
   const [productsOrder, setProductsOrder] = useState<OrderDraft>();
+  const [pricesOrder, setPricesOrder] = useState<OrderDraft>();
   const [editingOrder, setEditingOrder] = useState<OrderDraft>();
   const [quickEditingOrder, setQuickEditingOrder] = useState<OrderDraft>();
   const [copyingOrder, setCopyingOrder] = useState<{ sourceNo: string; draft: OrderDraft }>();
@@ -1216,10 +1218,17 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>发票编辑请从订单详情的“打开财务详情”进入财务页。</p>
       </div>}
     </Modal>
-    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onEditCosts={openCostModal} onCopyOrder={openCopy} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onNotify={onNotify} />
+    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onEditItemPrices={(order) => setPricesOrder(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onEditCosts={openCostModal} onCopyOrder={openCopy} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onNotify={onNotify} />
     <OrderSplitModal open={Boolean(splitTarget)} order={splitTarget} onClose={() => setSplitTarget(undefined)} onConfirm={confirmSplit} />
     <OrderMergeModal open={Boolean(mergeTarget)} order={mergeTarget} onClose={() => setMergeTarget(undefined)} onConfirm={confirmMerge} />
     <OrderMergeModal open={Boolean(bulkMergeOrders)} order={bulkMergeOrders?.[0]} presetOrders={bulkMergeOrders} onClose={() => setBulkMergeOrders(undefined)} onConfirm={confirmMerge} />
+    <OrderItemPricesModal open={Boolean(pricesOrder)} order={pricesOrder} onClose={() => setPricesOrder(undefined)} onNotify={onNotify} onSaved={async (saved) => {
+      await onRefreshOrders?.();
+      if (detailOrder && saved?.id != null && String(detailOrder.id) === String(saved.id) && fetchOrderById) {
+        const fresh = await fetchOrderById(saved.id).catch(() => undefined);
+        if (fresh) setDetailOrder(fresh);
+      }
+    }} />
     <Modal open={Boolean(productsOrder)} title={productsOrder ? `产品明细 · ${productsOrder.orderNo}` : '产品明细'} onClose={() => setProductsOrder(undefined)} width={920}>{productsOrder && <div style={{ display: 'grid', gap: 12 }}>
       <div style={{ display: 'grid', gridTemplateColumns: narrow ? 'repeat(2, minmax(0, 1fr))' : 'repeat(5, minmax(0, 1fr))', gap: 12, padding: 12, background: 'var(--tone-surface-frost)', border: '1px solid var(--tone-border-soft)', borderRadius: 'var(--radius-ui)' }}>
         <div style={{ display: 'grid', gap: 4, minWidth: 0 }}><span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>订单号</span><strong style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{productsOrder.orderNo}</strong></div>

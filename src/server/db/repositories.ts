@@ -21,6 +21,7 @@ import {
   getOrderFinanceSnapshot,
   getFinanceGroupContext,
   refreshGroupFinanceFromTransactions,
+  syncSplitMasterAmountFromChildren,
   resolveFinanceMasterOrderId,
   restoreOrderFinanceSnapshot,
   zeroOrderFinance,
@@ -1194,7 +1195,7 @@ export class DatabaseRepositories {
         : input.settlementType === 'personal' ? 'personal' : 'corporate';
       const previousItems = database.prepare(`SELECT id, name, sku, specification, pack_count, quantity, remark, label_requirement, is_accessory,
         machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
-        packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path
+        packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path, unit_price_cents
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;
       const previousLogisticsMethod = normalizeLogisticsMethod(existing.logistics_method);
       const logisticsMethod = normalizeLogisticsMethod(input.logisticsMethod, previousLogisticsMethod);
@@ -1316,6 +1317,18 @@ export class DatabaseRepositories {
             Number(previousItem.id),
             orderId,
           );
+        });
+        // 有发货记录时数量/行结构锁定，但仍允许改单价：按行原位更新单价与金额，不重建行。
+        const updateItemPrice = database.prepare(
+          'UPDATE order_items SET unit_price_cents = ?, amount_cents = ?, updated_at = ? WHERE id = ? AND order_id = ?',
+        );
+        input.items.forEach((item, index) => {
+          const previousItem = previousItems[index];
+          if (!previousItem) return;
+          const unitPriceCents = item.unitPriceCents ?? Math.max(0, Math.trunc(Number(previousItem.unit_price_cents ?? 0)));
+          const quantity = Math.max(0, Math.trunc(Number(previousItem.quantity ?? item.quantity ?? 0)));
+          const amountCents = item.amountCents ?? Math.round(quantity * unitPriceCents);
+          updateItemPrice.run(unitPriceCents, amountCents, timestamp, Number(previousItem.id), orderId);
         });
         return this.getOrderDetail(orderId);
       }
@@ -1998,6 +2011,51 @@ export class DatabaseRepositories {
     };
   }
 
+  /**
+   * 只改产品行单价（原位，不重建行）：任意流程状态可用。
+   * 普通单重算自身金额与应收；拆分子单改价后把主单应收同步为「子单金额合计 + 主单运费」。
+   */
+  updateOrderItemPrices(
+    orderId: number,
+    entries: Array<{ itemId: number; unitPriceCents: number }>,
+  ) {
+    const timestamp = now();
+    return withTransaction(this.database, (database) => {
+      const order = database.prepare('SELECT id, shipping_cents, finance_master_order_id FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+      if (!order) return undefined;
+      const hasChildren = database.prepare('SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? LIMIT 1').get(orderId) !== undefined;
+      if (hasChildren) throw new Error('拆分主单没有产品行，请到子单上修改单价');
+      const rows = database.prepare('SELECT id, quantity FROM order_items WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
+      const rowById = new Map(rows.map((row) => [Number(row.id), row]));
+      const updateItem = database.prepare('UPDATE order_items SET unit_price_cents = ?, amount_cents = ?, updated_at = ? WHERE id = ? AND order_id = ?');
+      for (const entry of entries) {
+        const row = rowById.get(entry.itemId);
+        if (!row) throw new Error('产品行不属于该订单');
+        if (!Number.isSafeInteger(entry.unitPriceCents) || entry.unitPriceCents < 0) throw new Error('单价必须是非负整数分');
+        const quantity = Math.max(0, Math.trunc(Number(row.quantity ?? 0)));
+        updateItem.run(entry.unitPriceCents, quantity * entry.unitPriceCents, timestamp, entry.itemId, orderId);
+      }
+      const productTotal = Number((database.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM order_items WHERE order_id = ?').get(orderId) as { total?: unknown } | undefined)?.total ?? 0);
+      const amountCents = productTotal + Math.max(0, Math.trunc(Number(order.shipping_cents ?? 0)));
+      database.prepare('UPDATE orders SET amount_cents = ?, amount = ?, updated_at = ? WHERE id = ?').run(amountCents, amountCents / 100, timestamp, orderId);
+      const masterId = order.finance_master_order_id == null ? null : Number(order.finance_master_order_id);
+      if (masterId != null) {
+        // 子单自身财务保持清零，应收统一挂主单。
+        zeroOrderFinance(database, orderId);
+        syncSplitMasterAmountFromChildren(database, masterId);
+      } else {
+        const finance = database.prepare('SELECT received_cents FROM order_finance WHERE order_id = ?').get(orderId) as { received_cents?: unknown } | undefined;
+        if (finance) {
+          const receivedCents = Math.max(0, Math.trunc(Number(finance.received_cents ?? 0)));
+          database.prepare(`
+            UPDATE order_finance SET receivable_cents = ?, outstanding_cents = ?, payment_status = ?, updated_at = ?
+            WHERE order_id = ?
+          `).run(amountCents, calculateOutstandingCents(amountCents, receivedCents), deriveFinancePaymentStatus(amountCents, receivedCents), timestamp, orderId);
+        }
+      }
+      return this.getOrderDetail(orderId);
+    });
+  }
   /** 合并候选：同客户、同渠道、同收件信息，且没有发货/拆合关联的未归档订单。 */
   listMergeCandidateOrders(orderId: number): Array<Record<string, unknown>> {
     const source = this.database.prepare(`

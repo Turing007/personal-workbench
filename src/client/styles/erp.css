@@ -1782,6 +1782,9 @@
     white-space: nowrap;
   }
 
+  .orders-page .order-card-title strong > .badge { flex: none; }
+  .orders-page .order-card-title strong > .split-child-badge { flex: none; }
+
   .orders-page .order-card-title span {
     overflow: hidden;
     color: var(--erp-muted);

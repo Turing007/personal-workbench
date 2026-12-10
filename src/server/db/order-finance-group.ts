@@ -271,3 +271,37 @@ export function getFinanceMasterSummaryRow(database: DatabaseSync, orderId: numb
     FROM order_finance WHERE order_id = ?
   `).get(masterOrderId) as Record<string, unknown> | undefined;
 }
+
+/**
+ * 拆分子单改价后同步主单：
+ * 主单金额/应收 = 有效子单金额合计 + 主单运费；已收/退款/水单/发票状态按整组记录重算。
+ */
+export function syncSplitMasterAmountFromChildren(
+  database: DatabaseSync,
+  masterOrderId: number,
+): Record<string, unknown> | undefined {
+  const master = database
+    .prepare('SELECT id, shipping_cents FROM orders WHERE id = ?')
+    .get(masterOrderId) as Record<string, unknown> | undefined;
+  if (!master) throw new Error('财务主单不存在');
+  const childSum = database
+    .prepare("SELECT COALESCE(SUM(amount_cents), 0) AS total FROM orders WHERE finance_master_order_id = ? AND status <> 'merged_back'")
+    .get(masterOrderId) as { total?: unknown } | undefined;
+  const receivableCents = numberValue(childSum?.total) + numberValue(master.shipping_cents);
+  const timestamp = now();
+  database
+    .prepare('UPDATE orders SET amount_cents = ?, amount = ?, updated_at = ? WHERE id = ?')
+    .run(receivableCents, receivableCents / 100, timestamp, masterOrderId);
+  const { orderIds } = getFinanceGroupContext(database, masterOrderId);
+  const refundedCents = sumRefunds(database, orderIds);
+  const receivedCents = sumReceipts(database, orderIds) - refundedCents;
+  if (receivedCents < 0) throw new Error('退款金额不能超过订单已收金额');
+  return writeMasterAndClearChildren(database, masterOrderId, orderIds, {
+    receivableCents,
+    receivedCents,
+    refundedCents,
+    paymentStatus: deriveFinancePaymentStatus(receivableCents, receivedCents),
+    proofStatus: groupProofStatus(database, orderIds),
+    invoiceStatus: groupInvoiceStatus(database, orderIds),
+  });
+}

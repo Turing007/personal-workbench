@@ -778,6 +778,14 @@ export function publishOrder(id: number | string) {
   return request<ApiOrderDetail>(`/api/orders/${id}/publish`, { method: 'POST' });
 }
 
+/** 只改产品行单价：任意流程状态可用；拆分子单改价由服务端回写主单应收。 */
+export function updateOrderItemPrices(orderId: number | string, items: Array<{ id: number; unitPriceCents: number }>) {
+  return request<ApiOrderDetail>(`/api/orders/${orderId}/prices`, {
+    method: 'PATCH',
+    body: JSON.stringify({ items }),
+  });
+}
+
 export function deleteOrder(id: number | string) {
   return request<null>(`/api/orders/${id}`, { method: 'DELETE' });
 }
