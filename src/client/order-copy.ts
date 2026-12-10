@@ -28,6 +28,10 @@ export function buildOrderCopyDraft(source: OrderDraft): OrderDraft {
     id: undefined,
     orderNo: '',
     orderNoAuto: true,
+    // 复制件是手工单：清掉平台标识，避免与源平台单号撞唯一键。
+    platform: undefined,
+    platformOrderNo: undefined,
+    platformStatus: undefined,
     orderedAt: dateInputValue(),
     status: 'pending_stock',
     quickOrder: false,

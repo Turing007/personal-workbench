@@ -521,6 +521,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
         dateFrom: parseOrderDateQuery(query.dateFrom, 'dateFrom'),
         dateTo: parseOrderDateQuery(query.dateTo, 'dateTo'),
         costPending: query.costPending === '1' || query.costPending === 'true' ? true : undefined,
+        platform: query.platform === '1688' || query.platform === 'manual' ? query.platform : undefined,
         page: queryPositiveInteger(query.page, 'page', '页码'),
         pageSize: queryPositiveInteger(query.pageSize, 'pageSize', '每页条数'),
       }));

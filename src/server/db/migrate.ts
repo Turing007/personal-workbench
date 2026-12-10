@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 67;
+const CURRENT_SCHEMA_VERSION = 73;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -731,7 +731,9 @@ type MigratedTable =
   | 'order_finance'
   | 'catalogs'
   | 'companies'
-  | 'shipments';
+  | 'shipments'
+  | 'platform_price_changes'
+  | 'platform_product_skus';
 
 interface MigrationPreflight {
   schemaVersion: number;
@@ -2051,7 +2053,120 @@ function migrateVersionSixtySeven(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '67', now);
 }
 
-/** 财务其他成本：公司日常支出台账（订阅费、办公等），可关联订单但不改订单成本。 */
+/**
+ * 1688 商品管理：本店商品 × 规格 SKU 行，维护与系统产品的关联。
+ * 订单行按 spec_id 命中关联后自动带 system_product_id；未关联的平台订单行不进备货表。
+ */
+function migrateVersionSixtyEight(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'order_items', 'platform_spec_id', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, 'order_items', 'platform_product_id', "TEXT NOT NULL DEFAULT ''");
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS platform_product_skus (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id TEXT NOT NULL,
+      spec_id TEXT NOT NULL DEFAULT '',
+      sku_id TEXT NOT NULL DEFAULT '',
+      cargo_number TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      specification TEXT NOT NULL DEFAULT '',
+      image_url TEXT NOT NULL DEFAULT '',
+      image_relative_path TEXT,
+      price_cents INTEGER CHECK (price_cents IS NULL OR price_cents >= 0),
+      status TEXT NOT NULL DEFAULT '',
+      system_product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_platform_product_skus_key
+      ON platform_product_skus(product_id, spec_id);
+    CREATE INDEX IF NOT EXISTS idx_platform_product_skus_spec
+      ON platform_product_skus(spec_id);
+    CREATE INDEX IF NOT EXISTS idx_platform_product_skus_system
+      ON platform_product_skus(system_product_id);
+  `);
+  upsertSetting(database, 'schema_version', '68', now);
+}
+
+/** 1688 批量改价审计：改价前旧价快照 + 每次提交结果，供追溯与回滚参考。 */
+function migrateVersionSixtyNine(database: DatabaseSync, now: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS platform_price_changes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id TEXT NOT NULL,
+      sku_row_id INTEGER NOT NULL,
+      product_id TEXT NOT NULL DEFAULT '',
+      spec_id TEXT NOT NULL DEFAULT '',
+      old_price_cents INTEGER,
+      new_price_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      error TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_platform_price_changes_batch
+      ON platform_price_changes(batch_id, id);
+  `);
+  upsertSetting(database, 'schema_version', '69', now);
+}
+
+/** 订单行「需备货」开关：1 需备货（进备货表）/ 0 有库存直发（跳过备货）。默认需备货。 */
+function migrateVersionSeventy(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'order_items', 'needs_stock', 'INTEGER NOT NULL DEFAULT 1 CHECK (needs_stock IN (0, 1))');
+  upsertSetting(database, 'schema_version', '70', now);
+}
+
+/**
+ * 1688 改价审计补「调价原因」并按商品查历史。
+ * 原因由改价弹窗选填，只进审计表，不回写平台；商品维度索引用于弹窗底部「最近改价」。
+ */
+function migrateVersionSeventyOne(database: DatabaseSync, now: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS platform_price_changes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      batch_id TEXT NOT NULL,
+      sku_row_id INTEGER NOT NULL,
+      product_id TEXT NOT NULL DEFAULT '',
+      spec_id TEXT NOT NULL DEFAULT '',
+      old_price_cents INTEGER,
+      new_price_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      error TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+  `);
+  addColumnIfMissing(database, 'platform_price_changes', 'note', "TEXT NOT NULL DEFAULT ''");
+  database.exec(`
+    CREATE INDEX IF NOT EXISTS idx_platform_price_changes_product
+      ON platform_price_changes(product_id, id DESC);
+  `);
+  upsertSetting(database, 'schema_version', '71', now);
+}
+
+/**
+ * 1688 商品级关联与固定值计价：
+ * - platform_product_links：一个 1688 商品只关联一次系统产品（主机），覆盖该商品全部规格；
+ *   电池容量/充电器用于弹窗里按固定值推算组合规格价（设置里的电池矩阵 + 充电器价格）。
+ * - platform_product_skus.main_image_url：平台商品首图，列表卡片默认显示它。
+ */
+function migrateVersionSeventyThree(database: DatabaseSync, now: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS platform_product_links (
+      product_id TEXT PRIMARY KEY,
+      system_product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+      battery_capacity INTEGER NOT NULL DEFAULT 0,
+      charger_id TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+    INSERT OR IGNORE INTO platform_product_links (product_id, system_product_id, battery_capacity, charger_id, updated_at)
+    SELECT product_id, MAX(system_product_id), 0, '', '${now}'
+    FROM platform_product_skus
+    WHERE system_product_id IS NOT NULL
+    GROUP BY product_id;
+  `);
+  addColumnIfMissing(database, 'platform_product_skus', 'main_image_url', "TEXT NOT NULL DEFAULT ''");
+  upsertSetting(database, 'schema_version', '73', now);
+}
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2328,6 +2443,11 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSixtyFive(transactionDatabase, now);
     migrateVersionSixtySix(transactionDatabase, now);
     migrateVersionSixtySeven(transactionDatabase, now);
+    migrateVersionSixtyEight(transactionDatabase, now);
+    migrateVersionSixtyNine(transactionDatabase, now);
+    migrateVersionSeventy(transactionDatabase, now);
+    migrateVersionSeventyOne(transactionDatabase, now);
+    migrateVersionSeventyThree(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

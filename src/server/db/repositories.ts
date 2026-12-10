@@ -131,6 +131,11 @@ export interface OrderItemInput {
    * undefined 表示沿用旧行图片（编辑整单会重建行，靠客户端把原路径带回）。
    */
   imageRelativePath?: string | null;
+  /** 平台规格 ID / 商品 ID：仅平台同步写入，编辑时不传则保留旧值。 */
+  platformSpecId?: string;
+  platformProductId?: string;
+  /** 需备货开关：true 进备货表 / false 有库存直发；不传保留旧值（新建默认 true）。 */
+  needsStock?: boolean;
 }
 
 export interface OrderItemCostUpdateInput {
@@ -227,6 +232,14 @@ export interface CreateOrderInput {
   receipts?: readonly CreateOrderReceiptInput[];
   /** 创建人用户名，由服务端从会话注入，不接受客户端提交。 */
   createdBy?: string;
+  /** 平台来源标识（如 1688）；手工单留空。仅平台同步写入，不接受客户端提交。 */
+  platform?: string;
+  /** 平台订单号，对账/售后依据，也是同步幂等键。 */
+  platformOrderNo?: string;
+  /** 平台原始状态文本，仅展示与筛选，不驱动工作台状态。 */
+  platformStatus?: string;
+  /** 最近一次平台同步时间。 */
+  platformSyncedAt?: string | null;
   items: OrderItemInput[];
 }
 
@@ -244,6 +257,8 @@ export interface OrderListFilters {
   dateTo?: string;
   /** 只看成本没核对完整的订单：按订单自身产品行与整单确认判断，拆分主单（无产品行）不参与。 */
   costPending?: boolean;
+  /** 平台来源筛选：'1688' 只看平台单；'manual' 只看手工单；不传不限。 */
+  platform?: string;
   page?: number;
   pageSize?: number;
 }
@@ -1007,8 +1022,9 @@ export class DatabaseRepositories {
            order_no, ordered_at, recipient_name, recipient_info, amount, amount_cents, shipping_cents,
            logistics_cost_cents, label_cost_cents, other_cost_cents, other_cost_note, cost_confirmed,
            tracking_no, payment_note, order_detail, remark, status, channel, quick_order, quick_cost_json, logistics_method, source_sales_document_id, settlement_type,
-           personal_invoice, company_id, payment_policy, deposit_percent, credit_days, created_at, updated_at, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           personal_invoice, company_id, payment_policy, deposit_percent, credit_days, created_at, updated_at, created_by,
+           platform, platform_order_no, platform_status, platform_synced_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
           .run(
             input.customerId ?? null,
@@ -1047,6 +1063,10 @@ export class DatabaseRepositories {
             timestamp,
             timestamp,
             input.createdBy ?? '',
+            input.platform ?? '',
+            input.platformOrderNo ?? '',
+            input.platformStatus ?? '',
+            input.platformSyncedAt ?? null,
           ),
       );
       const importedReceipts = (input.receipts ?? [])
@@ -1101,8 +1121,9 @@ export class DatabaseRepositories {
            unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, is_accessory, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
+           platform_spec_id, platform_product_id, needs_stock,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1149,6 +1170,9 @@ export class DatabaseRepositories {
             item.otherCostCents ?? null,
             item.costConfirmed ? 1 : 0,
             item.imageRelativePath ?? null,
+            item.platformSpecId ?? '',
+            item.platformProductId ?? '',
+            item.needsStock === undefined ? 1 : item.needsStock ? 1 : 0,
             itemIndex,
             timestamp,
             timestamp,
@@ -1386,8 +1410,9 @@ export class DatabaseRepositories {
            unit_price_cents, amount_cents, freight_per_box_cents, remark, label_requirement, is_accessory, battery_count,
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
+           platform_spec_id, platform_product_id, needs_stock,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1438,6 +1463,9 @@ export class DatabaseRepositories {
             item.imageRelativePath === undefined
               ? (previousItem.image_relative_path == null ? null : String(previousItem.image_relative_path))
               : item.imageRelativePath,
+            item.platformSpecId === undefined ? String(previousItem.platform_spec_id ?? '') : item.platformSpecId,
+            item.platformProductId === undefined ? String(previousItem.platform_product_id ?? '') : item.platformProductId,
+            item.needsStock === undefined ? Number(previousItem.needs_stock ?? 1) : item.needsStock ? 1 : 0,
             itemIndex,
             timestamp,
             timestamp,
@@ -1917,11 +1945,8 @@ export class DatabaseRepositories {
     });
   }
 
-  listOrders(filters: OrderListFilters = {}) {
-    const rawPage = Math.trunc(Number(filters.page ?? 1));
-    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
-    const rawPageSize = Math.trunc(Number(filters.pageSize ?? 50));
-    const pageSize = Number.isFinite(rawPageSize) ? Math.min(200, Math.max(1, rawPageSize)) : 50;
+  /** 订单列表与异常分桶计数共用的基础条件（状态/渠道/来源/时间/搜索），不含分页与桶/标签。 */
+  private orderBaseConditions(filters: OrderListFilters): { conditions: string[]; values: SqlValue[] } {
     const query = (filters.query ?? filters.q)?.trim();
     const statuses = (filters.statuses?.length ? filters.statuses : filters.status ? [filters.status] : [])
       .filter((status): status is string => typeof status === 'string' && status.length > 0);
@@ -1936,6 +1961,12 @@ export class DatabaseRepositories {
       conditions.push('o.channel = ?');
       values.push(filters.channel);
     }
+    if (filters.platform === 'manual') {
+      conditions.push("COALESCE(o.platform, '') = ''");
+    } else if (filters.platform) {
+      conditions.push('o.platform = ?');
+      values.push(filters.platform);
+    }
     if (filters.dateFrom) {
       conditions.push('date(o.ordered_at) >= ?');
       values.push(filters.dateFrom);
@@ -1944,20 +1975,29 @@ export class DatabaseRepositories {
       conditions.push('date(o.ordered_at) <= ?');
       values.push(filters.dateTo);
     }
-    if (filters.costPending) {
-      // 只按订单自身成本判断：有产品行，且整单未确认或存在未核对的产品行。
-      // 拆分主单没有产品行（成本在子单），不在这里出现，避免筛出无法补录的归档行。
-      conditions.push(ORDER_COST_PENDING_SQL);
-    }
     if (query) {
       conditions.push(`(
-        ${orderDisplayNoSql('o')} LIKE ? OR o.order_no LIKE ? OR o.customer_name LIKE ? OR o.recipient_name LIKE ? OR
+        ${orderDisplayNoSql('o')} LIKE ? OR o.order_no LIKE ? OR o.platform_order_no LIKE ? OR o.customer_name LIKE ? OR o.recipient_name LIKE ? OR
         o.recipient_info LIKE ? OR o.tracking_no LIKE ? OR EXISTS (
           SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND
             (oi.name LIKE ? OR oi.sku LIKE ? OR oi.specification LIKE ?)
         )
       )`);
-      values.push(...Array(9).fill(`%${query}%`));
+      values.push(...Array(10).fill(`%${query}%`));
+    }
+    return { conditions, values };
+  }
+
+  listOrders(filters: OrderListFilters = {}) {
+    const rawPage = Math.trunc(Number(filters.page ?? 1));
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const rawPageSize = Math.trunc(Number(filters.pageSize ?? 50));
+    const pageSize = Number.isFinite(rawPageSize) ? Math.min(200, Math.max(1, rawPageSize)) : 50;
+    const { conditions, values } = this.orderBaseConditions(filters);
+    if (filters.costPending) {
+      // 只按订单自身成本判断：有产品行，且整单未确认或存在未核对的产品行。
+      // 拆分主单没有产品行（成本在子单），不在这里出现，避免筛出无法补录的归档行。
+      conditions.push(ORDER_COST_PENDING_SQL);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const count = Number(this.database.prepare(`SELECT COUNT(*) AS count FROM orders o ${where}`).get(...values)?.count ?? 0);

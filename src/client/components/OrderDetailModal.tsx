@@ -7,8 +7,10 @@ import { normalizePaymentPolicy, paymentPolicySummary } from '../../shared/payme
 import { LOGISTICS_METHOD_LABELS } from '../../shared/logistics-method';
 import { quickCostLineTotals, quickCostSheetTotals } from '../../shared/quick-order-cost';
 import { ORDER_STATUS_LABELS_WITH_DRAFT, isArchivedOrderStatus } from '../../shared/domain';
+import { platformStatusLabel } from '../../shared/platform-orders';
 import { formatDateTime } from '../../shared/formatters';
 import { thumbUrl } from '../image-urls';
+import { copyText } from '../copy-text';
 import Modal from './Modal';
 import AttachmentNameEditor from './AttachmentNameEditor';
 import OrderItemCards from './OrderItemCards';
@@ -218,6 +220,7 @@ export default function OrderDetailModal({
           <div style={detailStyle}><span style={labelStyle}>付款方式</span><strong style={{ fontSize: 13 }}>{paymentPolicySummary(normalizePaymentPolicy(order.paymentPolicy), order.depositPercent ?? 0, order.creditDays ?? 0)}</strong></div>
           <div style={detailStyle}><span style={labelStyle}>总箱数</span><strong style={{ fontSize: 13 }}>{quickOrder || splitChildCount > 0 ? '—' : (order.totalBoxes ?? order.items.reduce((sum, item) => sum + item.boxes, 0))}</strong></div>
           <div style={detailStyle}><span style={labelStyle}>物流单号</span><strong style={{ fontSize: 13 }}>{order.trackingNo || '未填写'}</strong></div>
+          {order.platform && <div style={detailStyle}><span style={labelStyle}>平台来源</span><strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>{order.platform}<button type="button" className="icon-button" title="复制平台单号（即订单号）" aria-label="复制平台单号" onClick={() => { void copyText(order.platformOrderNo || order.orderNo); }}><Copy size={13} /></button></strong><span style={{ color: 'var(--tone-text-soft)', fontSize: 11 }}>平台状态 · {order.platformStatus ? platformStatusLabel(order.platformStatus) : '—'}（单号即平台单号）</span></div>}
         </div>
 
         {relationLinks.length > 0 && <div className="order-relation-banner">

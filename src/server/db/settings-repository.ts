@@ -23,6 +23,7 @@ import {
   type ProductOptionPresets,
 } from '../../shared/product-options.js';
 import type { CustomerProductTaxMode } from '../../shared/customers.js';
+import { EMPTY_PLATFORM_1688_SETTINGS, type Platform1688Settings } from '../../shared/platform-orders.js';
 
 const COMPANY_PROFILE_KEY = 'company_profile';
 const CONTRACT_TEMPLATE_KEY = 'contract_template';
@@ -35,6 +36,7 @@ const CATEGORY_ACCESSORY_PRICES_KEY = 'category_accessory_prices';
 const PRODUCT_OPTION_PRESETS_KEY = 'product_option_presets';
 const VOLUME_DIVISOR_KEY = 'volume_divisor';
 const CUSTOMER_PRODUCT_TAX_FLAGS_KEY = 'customer_product_tax_flags';
+const PLATFORM_1688_SETTINGS_KEY = 'platform_1688_settings';
 
 export interface AutoBackupSettingsRecord {
   /** 自定义备份目录；空字符串 = 默认目录（数据目录/backups）。 */
@@ -336,6 +338,45 @@ export class SettingsRepository {
       )
       .run(CATEGORY_ACCESSORY_PRICES_KEY, JSON.stringify(all), new Date().toISOString());
     return all[key];
+  }
+
+  /** 1688 对接配置。AppSecret 明文存服务端 settings 表；读取接口负责掩码，不回显前端。 */
+  getPlatform1688Settings(): Platform1688Settings {
+    const row = this.database.prepare('SELECT value FROM settings WHERE key = ?').get(PLATFORM_1688_SETTINGS_KEY) as { value?: string } | undefined;
+    if (!row?.value) return { ...EMPTY_PLATFORM_1688_SETTINGS };
+    try {
+      const parsed = JSON.parse(row.value) as Partial<Platform1688Settings>;
+      return {
+        appKey: String(parsed.appKey ?? '').trim(),
+        appSecret: String(parsed.appSecret ?? '').trim(),
+        accessToken: String(parsed.accessToken ?? '').trim(),
+        enabled: Boolean(parsed.enabled),
+      };
+    } catch {
+      return { ...EMPTY_PLATFORM_1688_SETTINGS };
+    }
+  }
+
+  savePlatform1688Settings(value: Partial<Platform1688Settings>): Platform1688Settings {
+    const current = this.getPlatform1688Settings();
+    const merged: Platform1688Settings = {
+      appKey: value.appKey !== undefined ? String(value.appKey).trim() : current.appKey,
+      // 掩码值（**** 开头）表示前端未修改密钥，保留原值。
+      appSecret: value.appSecret !== undefined && !String(value.appSecret).startsWith('****')
+        ? String(value.appSecret).trim()
+        : current.appSecret,
+      accessToken: value.accessToken !== undefined && !String(value.accessToken).startsWith('****')
+        ? String(value.accessToken).trim()
+        : current.accessToken,
+      enabled: value.enabled !== undefined ? Boolean(value.enabled) : current.enabled,
+    };
+    this.database
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(PLATFORM_1688_SETTINGS_KEY, JSON.stringify(merged), new Date().toISOString());
+    return merged;
   }
 }
 

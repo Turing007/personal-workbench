@@ -22,7 +22,16 @@ export class StockRepository {
    * 已标记的产品不再出现在备货表里；订单本身仍留在待备货，直到全部产品备齐。
    */
   listPendingStockItems(date?: string, channel?: string): StockPreparationRow[] {
-    const clauses = ["o.status = 'pending_stock'", 'oi.stock_confirmed_at IS NULL'];
+    const clauses = [
+      "o.status = 'pending_stock'",
+      'oi.stock_confirmed_at IS NULL',
+      // 平台订单行未关联系统产品前不进备货表；关联后自动进入。
+      "NOT (COALESCE(o.platform, '') <> '' AND COALESCE(cp.system_product_id, oi.product_id) IS NULL)",
+      // 行级「需备货」开关：有库存直发的行跳过备货。
+      'COALESCE(oi.needs_stock, 1) = 1',
+      // 平台单只有待付款/待发货才备货；取消/关闭/已完成/已发货等状态只显示不备货。
+      "NOT (COALESCE(o.platform, '') <> '' AND COALESCE(o.platform_status, '') NOT IN ('waitbuyerpay', 'waitsellersend'))",
+    ];
     const parameters: Array<string | number> = [];
     if (date) {
       clauses.push('substr(o.ordered_at, 1, 10) = ?');

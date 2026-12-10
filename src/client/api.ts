@@ -142,6 +142,9 @@ export interface ApiOrderRow {
   order_no: string;
   ordered_at: string;
   channel?: string;
+  platform?: string;
+  platform_order_no?: string;
+  platform_status?: string;
   customer_id?: number | null;
   customer_name?: string;
   customer_contact_name?: string;
@@ -596,7 +599,7 @@ export function draftToInput(draft: OrderDraft) {
     paymentPolicy: draft.paymentPolicy ?? 'before_ship',
     depositPercent: Math.max(0, Math.min(100, Math.trunc(draft.depositPercent ?? 0))),
     creditDays: Math.max(0, Math.trunc(draft.creditDays ?? 0)),
-    items: draft.items.map((item) => ({ customerProductId: item.customerProductId ?? null, productId: item.productId ? Number(item.productId) : null, name: item.name.trim(), sku: item.sku.trim(), specification: item.specification.trim(), packCount: Math.max(1, Math.trunc(item.packSize)), quantity: Math.max(1, Math.trunc(item.quantity)), unitPriceCents: Math.max(0, Math.trunc(item.unitPriceCents ?? 0)), freightPerBoxCents: Math.max(0, Math.trunc(item.freightPerBoxCents ?? 0)), machineCostCents: item.machineCostCents ?? null, batteryCostCents: item.batteryCostCents ?? null, batteryCount: Math.max(0, Math.trunc(item.batteryCount ?? 1)), chargerCostCents: item.chargerCostCents ?? null, packagingCostCents: item.packagingCostCents ?? null, accessoryCostCents: item.accessoryCostCents ?? null, otherCostCents: item.otherCostCents ?? null, costConfirmed: Boolean(item.costConfirmed), packaging: item.packaging?.length ? item.packaging.map((pack) => ({ name: pack.name, innerSize: pack.innerSize, innerWeight: Number(pack.innerWeight) || 0, outerSize: pack.outerSize, outerWeight: Number(pack.outerWeight) || 0, packCount: Math.max(1, Math.trunc(pack.packSize)) })) : [{ name: '', packCount: Math.max(1, Math.trunc(item.packSize)) }], remark: item.remark, labelRequirement: (item.labelRequirement ?? '').trim(), isAccessory: Boolean(item.isAccessory) }))
+    items: draft.items.map((item) => ({ customerProductId: item.customerProductId ?? null, productId: item.productId ? Number(item.productId) : null, name: item.name.trim(), sku: item.sku.trim(), specification: item.specification.trim(), packCount: Math.max(1, Math.trunc(item.packSize)), quantity: Math.max(1, Math.trunc(item.quantity)), unitPriceCents: Math.max(0, Math.trunc(item.unitPriceCents ?? 0)), freightPerBoxCents: Math.max(0, Math.trunc(item.freightPerBoxCents ?? 0)), machineCostCents: item.machineCostCents ?? null, batteryCostCents: item.batteryCostCents ?? null, batteryCount: Math.max(0, Math.trunc(item.batteryCount ?? 1)), chargerCostCents: item.chargerCostCents ?? null, packagingCostCents: item.packagingCostCents ?? null, accessoryCostCents: item.accessoryCostCents ?? null, otherCostCents: item.otherCostCents ?? null, costConfirmed: Boolean(item.costConfirmed), packaging: item.packaging?.length ? item.packaging.map((pack) => ({ name: pack.name, innerSize: pack.innerSize, innerWeight: Number(pack.innerWeight) || 0, outerSize: pack.outerSize, outerWeight: Number(pack.outerWeight) || 0, packCount: Math.max(1, Math.trunc(pack.packSize)) })) : [{ name: '', packCount: Math.max(1, Math.trunc(item.packSize)) }], remark: item.remark, labelRequirement: (item.labelRequirement ?? '').trim(), isAccessory: Boolean(item.isAccessory), needsStock: item.needsStock !== false }))
     , orderAttachments: draft.items.flatMap((item) => (item.customerProductAttachments ?? []).map((attachment) => ({ category: attachment.category, sourceCustomerProductId: item.customerProductId ?? null, relativePath: attachment.relativePath, originalName: attachment.originalName, mimeType: attachment.mimeType, size: attachment.size }))),
     ...(!draft.id && (draft.channel ?? 'offline') === 'online' && draft.initialReceivedCents && draft.initialReceivedCents > 0
       ? { receipts: [{ receivedAt: draft.orderedAt.slice(0, 10), amountCents: draft.initialReceivedCents, paymentMethod: '线上收款', payeeName: draft.quickCost?.payeeName ?? '', note: '' }] }
@@ -641,6 +644,10 @@ export function getOrders(params: {
   dateTo?: string;
   /** 只看成本没核对完整的订单。 */
   costPending?: boolean;
+  /** 平台来源筛选：'1688' / 'manual'；不传不限。 */
+  platform?: string;
+  /** 标签筛选：命中任一标签。 */
+  tagIds?: readonly number[];
   page?: number;
   pageSize?: number;
 } = {}) {
@@ -652,6 +659,8 @@ export function getOrders(params: {
   if (params.dateFrom) query.set('dateFrom', params.dateFrom);
   if (params.dateTo) query.set('dateTo', params.dateTo);
   if (params.costPending) query.set('costPending', '1');
+  if (params.platform) query.set('platform', params.platform);
+  if (params.tagIds?.length) query.set('tagIds', params.tagIds.join(','));
   query.set('page', String(params.page ?? 1));
   query.set('pageSize', String(params.pageSize ?? 50));
   return request<OrderListResult>(`/api/orders?${query.toString()}`);
@@ -2010,6 +2019,125 @@ export function updateTunnelUrl(tunnelUrl: string) {
     method: 'PUT',
     body: JSON.stringify({ tunnelUrl }),
   });
+}
+
+/** 1688 卖家订单对接（只读同步）。密钥读取时为掩码，写回掩码表示不修改。 */
+export interface Platform1688SettingsView {
+  appKey: string;
+  appSecret: string;
+  accessToken: string;
+  enabled: boolean;
+  status?: {
+    enabled: boolean;
+    configured: boolean;
+    running: boolean;
+    lastSyncAt: string;
+    lastResult: { fetched: number; created: number; updated: number; skipped: number; failed: number } | null;
+    lastError: string;
+    openDeadLetters: number;
+  };
+}
+
+export function getPlatform1688Settings() {
+  return request<Platform1688SettingsView>('/api/platform/1688/settings');
+}
+
+export function updatePlatform1688Settings(input: { appKey?: string; appSecret?: string; accessToken?: string; enabled?: boolean }) {
+  return request<Platform1688SettingsView>('/api/platform/1688/settings', { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function syncPlatform1688(full = false) {
+  return request<{ fetched: number; created: number; updated: number; skipped: number; failed: number }>('/api/platform/1688/sync', { method: 'POST', body: JSON.stringify({ full }) });
+}
+
+export function listPlatform1688DeadLetters(includeResolved = false) {
+  return request<Array<Record<string, unknown>>>(`/api/platform/1688/dead-letters${includeResolved ? '?includeResolved=1' : ''}`);
+}
+
+export function resolvePlatform1688DeadLetter(id: number) {
+  return request<{ resolved: boolean }>(`/api/platform/1688/dead-letters/${id}/resolve`, { method: 'POST', body: '{}' });
+}
+
+/** 1688 商品管理：本店商品 SKU 行 + 商品级主机关联与固定值计价设置。 */
+export interface PlatformProductSkuRow {
+  id: number;
+  product_id: string;
+  spec_id: string;
+  sku_id: string;
+  cargo_number: string;
+  title: string;
+  specification: string;
+  image_url: string;
+  /** 商品首图（平台列表同款），卡片默认显示。 */
+  main_image_url: string;
+  image_relative_path: string | null;
+  price_cents: number | null;
+  status: string;
+  system_product_id: number | null;
+  system_product_name: string | null;
+  system_product_sku: string | null;
+  /** 商品级固定值计价：电池容量（mAh，0=未选）与充电器 id。 */
+  battery_capacity: number | null;
+  charger_id: string | null;
+}
+
+export function listPlatform1688Products() {
+  return request<PlatformProductSkuRow[]>('/api/platform/1688/products');
+}
+
+/** 改价弹窗顶部：商品当前起批量、阶梯数与各规格平台价（只读，读失败时 ok=false）。 */
+export interface PlatformProductPriceSummary {
+  ok: boolean;
+  error: string;
+  skus: Array<{ specId: string; priceCents: number }>;
+  minOrderQuantity: number;
+  tierCount: number;
+}
+
+export function getPlatform1688PriceSummary(productId: string) {
+  return request<PlatformProductPriceSummary>(`/api/platform/1688/products/${encodeURIComponent(productId)}/price-summary`);
+}
+
+/** 审计表里的一条改价记录（弹窗底部「最近改价」用）。 */
+export interface PlatformPriceChangeRow {
+  id: number;
+  batch_id: string;
+  sku_row_id: number;
+  product_id: string;
+  spec_id: string;
+  old_price_cents: number | null;
+  new_price_cents: number;
+  status: string;
+  error: string;
+  created_by: string;
+  note: string;
+  created_at: string;
+}
+
+export function listPlatform1688ProductPriceChanges(productId: string) {
+  return request<PlatformPriceChangeRow[]>(`/api/platform/1688/products/${encodeURIComponent(productId)}/price-changes`);
+}
+
+export function syncPlatform1688Products() {
+  return request<{ fetched: number; upserted: number }>('/api/platform/1688/products/sync', { method: 'POST', body: '{}' });
+}
+
+export function linkPlatform1688Product(id: number, systemProductId: number | null) {
+  return request<{ linked: boolean }>(`/api/platform/1688/products/${id}/link`, { method: 'PUT', body: JSON.stringify({ systemProductId }) });
+}
+
+/** 商品级设置：主机关联一次覆盖全部规格；电池容量/充电器用于固定值推算组合价。 */
+export function savePlatform1688ProductSettings(productId: string, patch: { systemProductId?: number | null; batteryCapacity?: number; chargerId?: string }) {
+  return request<{ saved: boolean }>(`/api/platform/1688/products/${encodeURIComponent(productId)}/settings`, { method: 'PUT', body: JSON.stringify(patch) });
+}
+
+/** 批量回写 1688 规格售价：必须 confirm=true；返回逐条结果与批次号（审计可查）。note 为调价原因（选填）。 */
+export function batchPlatform1688Price(items: Array<{ skuRowId: number; newPriceCents: number }>, confirm: boolean, note?: string) {
+  return request<{ batchId: string; dryRun: boolean; results: Array<{ skuRowId: number; success: boolean; error: string }> }>('/api/platform/1688/products/batch-price', { method: 'POST', body: JSON.stringify({ items, confirm, note: note ?? '' }) });
+}
+
+export function listPlatform1688PriceChanges(batchId?: string) {
+  return request<Array<Record<string, unknown>>>(`/api/platform/1688/price-changes${batchId ? `?batchId=${encodeURIComponent(batchId)}` : ''}`);
 }
 
 export function getCompanyProfile() {

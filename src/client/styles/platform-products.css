@@ -1,0 +1,516 @@
+/* ============================================================
+   1688 商品管理：列表只显示最低价，点价格开规格改价弹窗
+   ============================================================ */
+.platform-products-page {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 桌面端锁一屏：卡片区内部滚动，分页条常驻底部，不随卡片滚出视口。 */
+@media (min-width: 901px) {
+  .platform-products-page {
+    height: calc(100dvh - var(--env-banner-h));
+    padding: 12px 20px 16px;
+  }
+}
+
+.platform-products-page .platform-page-head {
+  display: grid;
+  flex: 0 0 auto;
+  align-content: end;
+  gap: 1px;
+  min-height: 38px;
+}
+
+.platform-products-page .platform-heading-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.platform-products-page .platform-toolbar {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  min-height: 40px;
+  gap: 8px;
+}
+
+.platform-products-page .platform-toolbar .search-control {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.platform-products-page .platform-toolbar .toolbar-count {
+  color: var(--erp-muted);
+  font-size: 12px;
+}
+
+.pp-filter-toggle {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-control);
+  background: var(--erp-surface);
+  color: var(--erp-text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color var(--ease-standard), background var(--ease-standard), color var(--ease-standard);
+}
+
+.pp-filter-toggle:hover { border-color: var(--color-accent-border); }
+
+.pp-filter-toggle.is-active {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.pp-sync-button { margin-left: auto; }
+
+.pp-empty {
+  display: grid;
+  place-items: center;
+  padding: 40px 16px;
+  color: var(--erp-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ---------- 商品卡片网格 ---------- */
+.pp-grid {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  align-content: start;
+  gap: 12px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.pp-card {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 5px;
+  padding: 8px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface);
+}
+
+.pp-card:hover { border-color: var(--color-accent-border); }
+
+.pp-card-image-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.pp-card-image {
+  display: block;
+  aspect-ratio: 1 / 1;
+  overflow: hidden;
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface-muted);
+}
+
+.pp-card-image img { width: 100%; height: 100%; object-fit: cover; }
+
+.pp-card-placeholder {
+  display: grid;
+  place-items: center;
+  color: var(--tone-text-faint);
+}
+
+.pp-card-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--erp-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pp-card-title-text {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-card-title-icon {
+  flex: 0 0 auto;
+  color: var(--erp-muted);
+}
+
+.pp-card-title:hover { color: var(--color-accent); }
+.pp-card-title:hover .pp-card-title-icon { color: var(--color-accent); }
+
+.pp-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--erp-muted);
+  font-size: 10.5px;
+}
+
+.pp-card-specs {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-card-meta .badge { flex: 0 0 auto; }
+
+.pp-price-button {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-top: 1px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-accent-border);
+  border-radius: var(--radius-control);
+  background: var(--color-accent-soft);
+  cursor: pointer;
+  transition: border-color var(--ease-standard), box-shadow var(--ease-standard);
+}
+
+.pp-price-button:hover { box-shadow: var(--shadow-card); }
+
+.pp-price-value {
+  color: var(--color-accent);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-price-hint {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 分页 ---------- */
+.pp-pagination {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px 0;
+  color: var(--erp-muted);
+  font-size: 12px;
+}
+
+.pp-pagination-total { margin-right: auto; }
+
+.pp-page-size { width: auto; height: 30px; }
+
+.pp-pagination-pages {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pp-page-button {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--erp-text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.pp-page-button:hover { background: var(--erp-surface-muted); }
+
+.pp-page-button.is-current {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  font-weight: 600;
+}
+
+.pp-pagination-gap { padding: 0 2px; }
+
+/* ---------- 改价弹窗 ---------- */
+.pp-modal-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.pp-footer-hint {
+  margin-right: auto;
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+}
+
+.pp-editor { display: grid; gap: 12px; }
+
+.pp-summary {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface-muted);
+}
+
+.pp-summary-item {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pp-summary-item span { color: var(--erp-muted); font-size: 10.5px; }
+
+.pp-summary-item strong {
+  overflow: hidden;
+  color: var(--erp-text);
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-warning {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-warning-border, var(--color-border));
+  border-radius: var(--radius-ui);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pp-hint { margin: 0; color: var(--color-text-muted); font-size: 11.5px; }
+
+/* 商品级设置：主机关联一次 + 固定值计价的电池容量/充电器 */
+.pp-settings-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface-muted);
+}
+
+.pp-settings-field { display: grid; gap: 3px; min-width: 0; }
+.pp-settings-field > span { color: var(--color-text-secondary); font-size: 10.5px; }
+.pp-settings-field .toolbar-select { width: 100%; height: 30px; font-size: 12px; }
+
+.pp-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-ui);
+}
+
+.pp-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--erp-text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pp-batch-bar .toolbar-select { width: auto; height: 30px; }
+.pp-batch-input { max-width: 130px; height: 30px; }
+
+.pp-spec-list { display: grid; gap: 4px; }
+
+.pp-spec-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.4fr) auto 108px;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border: 1px solid var(--erp-divider);
+  border-radius: var(--radius-ui);
+}
+
+.pp-spec-row.is-changed {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+}
+
+.pp-spec-row.is-locked { opacity: .72; }
+
+.pp-spec-check { flex: 0 0 auto; }
+
+.pp-spec-main { display: grid; gap: 1px; min-width: 0; }
+
+.pp-spec-name {
+  overflow: hidden;
+  color: var(--erp-text);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-spec-tag {
+  margin-left: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface-muted);
+  color: var(--erp-muted);
+  font-size: 9.5px;
+  font-style: normal;
+  line-height: 15px;
+}
+
+.pp-spec-tag.is-auto {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.pp-spec-code {
+  overflow: hidden;
+  color: var(--erp-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-spec-price {
+  display: grid;
+  gap: 1px;
+  justify-items: end;
+  white-space: nowrap;
+}
+
+.pp-spec-price strong { color: var(--erp-text); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+
+.pp-spec-price-label { color: var(--erp-muted); font-size: 10px; }
+
+.pp-spec-input { display: grid; gap: 1px; }
+
+.pp-spec-input .input { height: 30px; font-variant-numeric: tabular-nums; }
+
+.pp-spec-input.is-invalid .input { border-color: var(--color-danger); }
+
+.pp-note-field { display: grid; gap: 4px; }
+.pp-note-field > span { color: var(--color-text-secondary); font-size: 11.5px; }
+
+.pp-history {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--erp-divider);
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface-muted);
+}
+
+.pp-history-title { color: var(--erp-text-2); font-size: 11.5px; }
+
+.pp-history-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1.3fr) auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  color: var(--erp-muted);
+  font-size: 11px;
+}
+
+.pp-history-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pp-history-spec { overflow: hidden; color: var(--erp-text-2); text-overflow: ellipsis; white-space: nowrap; }
+.pp-history-prices { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pp-history-status { white-space: nowrap; }
+.pp-history-status.is-ok { color: var(--color-success); }
+.pp-history-status.is-failed { color: var(--color-danger); }
+.pp-history-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pp-preview { display: grid; gap: 10px; }
+.pp-preview-hint { margin: 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
+
+.pp-preview-list {
+  display: grid;
+  gap: 4px;
+  max-height: 360px;
+  overflow: auto;
+}
+
+.pp-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--erp-divider);
+  font-size: 12px;
+}
+
+.pp-preview-spec { overflow: hidden; color: var(--erp-text-2); text-overflow: ellipsis; white-space: nowrap; }
+.pp-preview-prices { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pp-preview-note { margin: 0; color: var(--color-text-secondary); font-size: 12px; }
+
+@media (max-width: 900px) {
+  .platform-products-page .platform-page-head { display: none; }
+
+  .platform-products-page .platform-toolbar { gap: 6px; }
+
+  .platform-products-page .platform-toolbar .search-control { flex: 1 1 160px; }
+
+  .pp-sync-button { margin-left: auto; }
+
+  .pp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+
+  .pp-card { gap: 4px; padding: 7px; }
+
+  .pp-card-title { font-size: 12px; }
+
+  .pp-price-value { font-size: 13px; }
+
+  .pp-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .pp-settings-bar { grid-template-columns: 1fr; }
+
+  .pp-spec-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check main price'
+      'check input input';
+    row-gap: 6px;
+  }
+
+  .pp-spec-check { grid-area: check; align-self: start; margin-top: 3px; }
+  .pp-spec-main { grid-area: main; }
+  .pp-spec-price { grid-area: price; }
+  .pp-spec-input { grid-area: input; }
+
+  .pp-history-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .pp-history-status,
+  .pp-history-note { display: none; }
+}

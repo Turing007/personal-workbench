@@ -70,6 +70,8 @@ import { VideoTranscodeQueue } from './videos/video-transcode-queue.js';
 import { CustomerService } from './services/customer-service.js';
 import { CustomerProductService } from './services/customer-product-service.js';
 import { QuotationCustomerProductSyncService } from './services/quotation-customer-product-sync-service.js';
+import { Platform1688SyncService } from './services/1688-sync-service.js';
+import { registerPlatform1688Routes } from './routes/1688.js';
 
 export interface AppOptions {
   database: DatabaseSync;
@@ -234,6 +236,18 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   const orderService = new OrderService(orderOptions);
   await registerOrderRoutes(app, { ...orderOptions, service: orderService });
   await registerPaymentProofDeleteRoute(app, orderOptions);
+  // 1688 卖家订单只读同步：配置存 settings 表，定时增量 + 手动全量；不回写平台。
+  const platform1688SyncService = new Platform1688SyncService({
+    database: options.database,
+    repositories,
+    settingsRepository,
+    fileStore: options.fileStore,
+    // 隔离预览演练改价：只记账不调平台写接口，避免点检时改掉真实店铺价格。
+    priceDryRun: process.env.WORKBENCH_1688_PRICE_DRY_RUN === '1',
+  });
+  platform1688SyncService.start();
+  app.addHook('onClose', async () => platform1688SyncService.stop());
+  await registerPlatform1688Routes(app, { service: platform1688SyncService, settingsRepository });
   await registerFinanceRoutes(app, {
     service: new FinanceService({ database: options.database, fileStore: options.fileStore }),
     fileStore: options.fileStore,

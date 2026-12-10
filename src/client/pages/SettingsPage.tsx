@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BatteryCharging, Building2, CalendarClock, Copy, Database, Download, Ellipsis, History, ImageOff, KeyRound, LayoutGrid, Minus, Monitor, Moon, Package, Palette, Pencil, Plus, RotateCcw, Save, ScrollText, Smartphone, Sun, SunMoon, Trash2, Upload, UserPlus, Users, Wifi } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, BatteryCharging, Building2, CalendarClock, Copy, Database, Download, Ellipsis, History, ImageOff, KeyRound, LayoutGrid, Minus, Monitor, Moon, Package, Palette, Pencil, Plus, RotateCcw, Save, ScrollText, Smartphone, Store, Sun, SunMoon, Trash2, Upload, UserPlus, Users, Wifi } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
@@ -29,6 +29,7 @@ import PackagingPresetsSection from '../components/settings/PackagingPresetsSect
 import AccessoryPricesSection from '../components/settings/AccessoryPricesSection';
 import ProductOptionsSection from '../components/settings/ProductOptionsSection';
 import AuditLogSection from '../components/settings/AuditLogSection';
+import Platform1688Section from '../components/settings/Platform1688Section';
 
 const EMPTY_PROFILE: CompanySnapshot = { name: '', logoRelativePath: null, phone: '', address: '', defaultIssuer: '', wechatQrRelativePath: null };
 
@@ -71,7 +72,7 @@ const defaultTemplateApi = {
   }),
 };
 
-type SettingsSectionKey = 'company' | 'contract' | 'packaging' | 'product-options' | 'accessory-prices' | 'storage' | 'backup' | 'account' | 'audit' | 'mobile' | 'mobile-nav' | 'appearance';
+type SettingsSectionKey = 'company' | 'contract' | 'packaging' | 'product-options' | 'accessory-prices' | 'platform' | 'storage' | 'backup' | 'account' | 'audit' | 'mobile' | 'mobile-nav' | 'appearance';
 export type { SettingsSectionKey };
 
 // 两级菜单：分组标题 → 菜单项，内容区一次只显示激活的板块。
@@ -79,6 +80,7 @@ const SETTINGS_MENU_GROUPS: Array<{ label: string; items: Array<{ key: SettingsS
   { label: '基础资料', items: [{ key: 'company', label: '公司资料', icon: Building2 }] },
   { label: '单据模板', items: [{ key: 'contract', label: '购销合同模板', icon: ScrollText }] },
   { label: '产品资料', items: [{ key: 'packaging', label: '包装管理', icon: Package }, { key: 'product-options', label: '颜色与插脚', icon: Palette }, { key: 'accessory-prices', label: '电池与充电器', icon: BatteryCharging }] },
+  { label: '平台对接', items: [{ key: 'platform', label: '1688 卖家订单', icon: Store }] },
   {
     label: '数据与备份',
     items: [
@@ -407,6 +409,7 @@ export default function SettingsPage({
       {activeSection === 'packaging' && <PackagingPresetsSection />}
       {activeSection === 'product-options' && <ProductOptionsSection />}
       {activeSection === 'accessory-prices' && <AccessoryPricesSection />}
+      {activeSection === 'platform' && <Platform1688Section />}
       {activeSection === 'account' && <AccountSection currentUser={currentUser ?? null} />}
       {activeSection === 'audit' && currentUser?.role === 'admin' && <AuditLogSection />}
       {activeSection === 'mobile' && <MobileConnectCard />}

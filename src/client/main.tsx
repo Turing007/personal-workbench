@@ -5,6 +5,7 @@ import { initTheme } from './theme';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/erp.css';
+import './styles/platform-products.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element not found');

@@ -1,0 +1,444 @@
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { migrateDatabase } from '../../src/server/db/migrate';
+import { createRepositories } from '../../src/server/db/repositories';
+import { SettingsRepository } from '../../src/server/db/settings-repository';
+import { StockRepository } from '../../src/server/db/stock-repository';
+import { Platform1688SyncService, type PlatformOrderSource } from '../../src/server/services/1688-sync-service';
+import { normalizeOrder, normalizeProductSkus, sign1688 } from '../../src/server/services/platform-1688-client';
+import { maskSecret, type PlatformOrder } from '../../src/shared/platform-orders';
+import { createApp } from '../../src/server/app';
+import { authInject, setupAdmin } from './helpers/auth';
+import type { FastifyInstance } from 'fastify';
+
+const databases: DatabaseSync[] = [];
+const apps: FastifyInstance[] = [];
+
+afterEach(async () => {
+  while (apps.length) await apps.pop()!.close();
+  while (databases.length) databases.pop()!.close();
+});
+
+function freshDatabase(): DatabaseSync {
+  const database = new DatabaseSync(':memory:');
+  migrateDatabase(database);
+  databases.push(database);
+  return database;
+}
+
+function shanghaiToday(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
+function sampleOrder(overrides: Partial<PlatformOrder> = {}): PlatformOrder {
+  return {
+    platform: '1688',
+    platformOrderNo: 'P1001',
+    orderedAt: shanghaiToday(),
+    buyerMemberId: 'UID_A',
+    buyerName: 'w*',
+    recipientName: '张三',
+    recipientPhone: '13800000000',
+    recipientAddress: '浙江省 金华市 义乌市 某路 1 号',
+    amountCents: 12345,
+    shippingCents: 500,
+    platformFeeCents: 300,
+    platformStatus: 'waitsellersend',
+    trackingNo: '',
+    remark: '一台，老板改价，谢谢',
+    items: [{ name: '电锤', sku: '', specification: '21V', quantity: 2, unitPriceCents: 6000, amountCents: 12000, productId: '9001', specId: 'SPEC-1', imageUrl: '' }],
+    ...overrides,
+  };
+}
+
+function mockSource(orders: PlatformOrder[]): PlatformOrderSource {
+  return {
+    async listOrders() {
+      return { orders, total: orders.length };
+    },
+    async getLogistics() {
+      return '';
+    },
+    async listProducts() {
+      return { skus: [], total: 0 };
+    },
+  };
+}
+
+function buildService(database: DatabaseSync, source: PlatformOrderSource) {
+  const settingsRepository = new SettingsRepository(database);
+  settingsRepository.savePlatform1688Settings({ appKey: 'key', appSecret: 'secret', enabled: true });
+  return new Platform1688SyncService({
+    database,
+    repositories: createRepositories(database),
+    settingsRepository,
+    sourceFactory: () => source,
+  });
+}
+
+describe('sign1688 / normalizeOrder', () => {
+  it('商品列表展开保留首图（mainImageUrl）与规格图', () => {
+    const skus = normalizeProductSkus({
+      productID: 9001,
+      subject: '电锤',
+      status: 'published',
+      image: { images: ['/img/ibank/main.jpg'] },
+      skuInfos: [
+        { specId: 'S1', skuId: '1', price: 9, attributes: [{ attributeValue: '裸机', skuImageUrl: '/img/ibank/sku1.jpg' }] },
+        { specId: 'S2', skuId: '2', price: 11, attributes: [{ attributeValue: '组合' }] },
+      ],
+    });
+    expect(skus[0].mainImageUrl).toBe('https://cbu01.alicdn.com/img/ibank/main.jpg');
+    expect(skus[0].imageUrl).toBe('https://cbu01.alicdn.com/img/ibank/sku1.jpg');
+    expect(skus[1].imageUrl).toBe('https://cbu01.alicdn.com/img/ibank/main.jpg');
+  });
+  it('签名符合官方 HMAC-SHA1 向量', () => {
+    expect(sign1688('param2/1/system/currentTime/1000000', { b: '2', a: '1' }, 'test123'))
+      .toBe('33E54F4F7B989E3E0E912D3FBD2F1A03CA7CCE88');
+    const a = sign1688('param2/1/x/y/1', { b: '2', a: '1' }, 's');
+    expect(a).toBe(sign1688('param2/1/x/y/1', { a: '1', b: '2' }, 's'));
+    expect(a).toBe(a.toUpperCase());
+    expect(a).not.toBe(sign1688('param2/1/x/y/1', { a: '1', b: '2' }, 'other'));
+  });
+
+  it('归一化真实报文（idOfStr/紧凑时间/buyerOpenUid/remark/specId/原图）', () => {
+    const order = normalizeOrder({
+      baseInfo: {
+        id: 5127910704094025000, idOfStr: '5127910704094024934',
+        createTime: '20261209174259000+0800', buyerOpenUid: 'UID1', buyerLoginId: 'w*',
+        totalAmount: 108, shippingFee: 10, status: 'waitsellersend', remark: '改价备注',
+        buyerContact: { phone: '' }, receiverInfo: { toFullName: '吕先生', toArea: '广东省 深圳市 宝安区' },
+      },
+      productItems: [{
+        name: '吸尘器', price: 98, itemAmount: 98, quantity: 1, productID: 9001, specId: 'SPEC-1',
+        skuInfos: [{ name: '型号', value: '裸机+配件' }],
+        productImgUrl: ['http://x/a.80x80.jpg', 'http://x/a.jpg'],
+      }],
+      nativeLogistics: { address: '广东省 深圳市 宝安区', contactPerson: '吕先生-NH-01' },
+    });
+    expect(order.platformOrderNo).toBe('5127910704094024934');
+    expect(order.orderedAt).toBe('2026-12-09');
+    expect(order.buyerMemberId).toBe('UID1');
+    expect(order.remark).toBe('改价备注');
+    expect(order.amountCents).toBe(10800);
+    expect(order.items[0].specId).toBe('SPEC-1');
+    expect(order.items[0].productId).toBe('9001');
+    expect(order.items[0].imageUrl).toBe('http://x/a.jpg');
+    expect(order.recipientName).toBe('吕先生-NH-01');
+  });
+});
+
+describe('Platform1688SyncService', () => {
+  it('订单号直接用平台单号；临时客户不建档；重复同步幂等', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([sampleOrder()]));
+    const first = await service.syncOnce();
+    expect(first.created).toBe(1);
+    const second = await service.syncOnce();
+    expect(second.created).toBe(0);
+    expect(second.updated).toBe(1);
+    const order = database.prepare("SELECT order_no, customer_id, customer_name, remark, status FROM orders WHERE platform = '1688'").get() as Record<string, unknown>;
+    expect(order.order_no).toBe('P1001');
+    expect(order.customer_id).toBeNull();
+    expect(order.customer_name).toBe('张三');
+    expect(order.remark).toBe('一台，老板改价，谢谢');
+    expect(order.status).toBe('draft');
+    expect(database.prepare("SELECT needs_stock FROM order_items LIMIT 1").get()).toEqual({ needs_stock: 1 });
+    expect(database.prepare("SELECT COUNT(*) n FROM customers WHERE platform_member_id <> ''").get()).toEqual({ n: 0 });
+    expect(database.prepare("SELECT COUNT(*) n FROM orders WHERE platform = '1688'").get()).toEqual({ n: 1 });
+  });
+
+  it('不覆盖人工修改的业务字段（含备注）', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([sampleOrder()]));
+    await service.syncOnce();
+    database.prepare("UPDATE orders SET remark = '人工备注', amount_cents = 999 WHERE platform_order_no = 'P1001'").run();
+    await service.syncOnce();
+    const row = database.prepare("SELECT remark, amount_cents FROM orders WHERE platform_order_no = 'P1001'").get() as { remark: string; amount_cents: number };
+    expect(row.remark).toBe('人工备注');
+    expect(row.amount_cents).toBe(999);
+  });
+
+  it('商品管理关联 specId 后订单行带系统产品；商家编码兜底', async () => {
+    const database = freshDatabase();
+    const productId = Number(database.prepare("INSERT INTO products (name, sku, status, created_at, updated_at) VALUES ('系统电锤', 'VT-1', 'active', 't', 't')").run().lastInsertRowid);
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, cargo_number, title, created_at, updated_at) VALUES ('9001', 'SPEC-1', '', '平台电锤', 't', 't')").run();
+    database.prepare('UPDATE platform_product_skus SET system_product_id = ? WHERE spec_id = ?').run(productId, 'SPEC-1');
+    const service = buildService(database, mockSource([sampleOrder()]));
+    await service.syncOnce();
+    const item = database.prepare('SELECT product_id, platform_spec_id FROM order_items LIMIT 1').get() as { product_id: number | null; platform_spec_id: string };
+    expect(item.product_id).toBe(productId);
+    expect(item.platform_spec_id).toBe('SPEC-1');
+  });
+
+  it('商品级关联一次覆盖全部规格；固定值设置随商品保存', async () => {
+    const database = freshDatabase();
+    const productId = Number(database.prepare("INSERT INTO products (name, sku, status, created_at, updated_at) VALUES ('系统电锤', 'VT-1', 'active', 't', 't')").run().lastInsertRowid);
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-1', '平台电锤', 9000, 't', 't')").run();
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-2', '平台电锤', 11000, 't', 't')").run();
+    const service = buildService(database, mockSource([sampleOrder({ items: [
+      { name: '电锤', sku: '', specification: '裸机', quantity: 1, unitPriceCents: 9000, amountCents: 9000, productId: '9001', specId: 'SPEC-1', imageUrl: '' },
+      { name: '电锤', sku: '', specification: '裸机+5节一电一充', quantity: 1, unitPriceCents: 11000, amountCents: 11000, productId: '9001', specId: 'SPEC-2', imageUrl: '' },
+    ] })]));
+    // 只关联一次（商品级），两条订单行都要带出主机
+    expect(service.saveProductSettings('9001', { systemProductId: productId, batteryCapacity: 1300, chargerId: 'charger-1' })).toBe(true);
+    await service.syncOnce();
+    const items = database.prepare('SELECT platform_spec_id, product_id FROM order_items ORDER BY platform_spec_id').all() as Array<{ platform_spec_id: string; product_id: number | null }>;
+    expect(items).toEqual([
+      { platform_spec_id: 'SPEC-1', product_id: productId },
+      { platform_spec_id: 'SPEC-2', product_id: productId },
+    ]);
+    const rows = service.listProductSkus() as Array<Record<string, unknown>>;
+    expect(rows.every((row) => row.system_product_id === productId)).toBe(true);
+    expect(rows[0].battery_capacity).toBe(1300);
+    expect(rows[0].charger_id).toBe('charger-1');
+    // 商品不存在时拒绝保存
+    expect(service.saveProductSettings('missing', { systemProductId: productId })).toBe(false);
+  });
+
+  it('草稿不进备货；发布+关联后进入；直发行与取消单排除', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([sampleOrder()]));
+    await service.syncOnce();
+    const stock = new StockRepository(database);
+    // 草稿阶段不进备货
+    expect(stock.listPendingStockItems().length).toBe(0);
+    const productId = Number(database.prepare("INSERT INTO products (name, sku, status, created_at, updated_at) VALUES ('系统电锤', 'VT-1', 'active', 't', 't')").run().lastInsertRowid);
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, system_product_id, created_at, updated_at) VALUES ('9001', 'SPEC-1', '平台电锤', ?, 't', 't')").run(productId);
+    service.linkProductSku(Number(database.prepare('SELECT id FROM platform_product_skus LIMIT 1').get()!.id), productId);
+    // 发布（模拟人工编辑后发布）+ 平台待发货 → 进备货
+    database.prepare("UPDATE orders SET status = 'pending_stock', platform_status = 'waitsellersend' WHERE platform_order_no = 'P1001'").run();
+    expect(stock.listPendingStockItems().length).toBe(1);
+    // 行切直发 → 排除
+    database.prepare('UPDATE order_items SET needs_stock = 0').run();
+    expect(stock.listPendingStockItems().length).toBe(0);
+    database.prepare('UPDATE order_items SET needs_stock = 1').run();
+    // 平台取消 → 排除
+    database.prepare("UPDATE orders SET platform_status = 'cancel' WHERE platform_order_no = 'P1001'").run();
+    expect(stock.listPendingStockItems().length).toBe(0);
+  });
+
+  it('人工编辑并发布后，重拉平台单不覆盖业务字段与状态', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([sampleOrder()]));
+    await service.syncOnce();
+    database.prepare("UPDATE orders SET status = 'pending_stock', remark = '人工改过', amount_cents = 8888 WHERE platform_order_no = 'P1001'").run();
+    database.prepare('UPDATE order_items SET needs_stock = 0, quantity = 7').run();
+    const second = await service.syncOnce();
+    expect(second.updated).toBe(1);
+    const order = database.prepare("SELECT status, remark, amount_cents FROM orders WHERE platform_order_no = 'P1001'").get() as Record<string, unknown>;
+    expect(order.status).toBe('pending_stock');
+    expect(order.remark).toBe('人工改过');
+    expect(order.amount_cents).toBe(8888);
+    expect(database.prepare('SELECT needs_stock, quantity FROM order_items LIMIT 1').get()).toEqual({ needs_stock: 0, quantity: 7 });
+  });
+
+  it('单条失败进死信，不影响其他单', async () => {
+    const database = freshDatabase();
+    const bad = sampleOrder({ platformOrderNo: 'BAD', items: [] });
+    const service = buildService(database, mockSource([bad, sampleOrder()]));
+    const result = await service.syncOnce();
+    expect(result.created).toBe(1);
+    expect(result.skipped).toBe(1);
+    expect(service.getStatus().openDeadLetters).toBe(1);
+  });
+
+  it('未配置密钥时拒绝同步', async () => {
+    const database = freshDatabase();
+    const settingsRepository = new SettingsRepository(database);
+    const service = new Platform1688SyncService({
+      database, repositories: createRepositories(database), settingsRepository, sourceFactory: () => mockSource([]),
+    });
+    await expect(service.syncOnce()).rejects.toThrow(/AppKey/);
+  });
+});
+
+describe('批量改价护栏与审计', () => {
+  function seedSku(database: DatabaseSync, priceCents: number): number {
+    return Number(database.prepare(
+      "INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-1', '平台电锤', ?, 't', 't')",
+    ).run(priceCents).lastInsertRowid);
+  }
+
+  it('未确认拒绝；确认后逐条回写、旧价落审计、失败不中断', async () => {
+    const database = freshDatabase();
+    const settingsRepository = new SettingsRepository(database);
+    settingsRepository.savePlatform1688Settings({ appKey: 'key', appSecret: 'secret', enabled: true });
+    const good = seedSku(database, 9800);
+    const bad = Number(database.prepare(
+      "INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9002', 'SPEC-2', '平台钻头', 500, 't', 't')",
+    ).run().lastInsertRowid);
+    const service = new Platform1688SyncService({
+      database,
+      repositories: createRepositories(database),
+      settingsRepository,
+      sourceFactory: () => ({
+        async listOrders() { return { orders: [], total: 0 }; },
+        async getLogistics() { return ''; },
+        async getProductPriceSummary(productId) {
+          return {
+            skus: productId === '9001' ? [{ specId: 'SPEC-1', priceCents: 9800 }] : [{ specId: 'SPEC-2', priceCents: 500 }],
+            minOrderQuantity: 2,
+            tierCount: 1,
+          };
+        },
+        async updateProductPriceRange(input) {
+          return input.productId === '9002' ? { success: false, error: '修改商品失败。' } : { success: true, error: '' };
+        },
+      }),
+    });
+    await expect(service.batchPriceChange({ items: [{ skuRowId: good, newPriceCents: 9900 }], confirm: false, createdBy: 'admin' }))
+      .rejects.toThrow(/二次确认/);
+    const result = await service.batchPriceChange({
+      items: [{ skuRowId: good, newPriceCents: 9900 }, { skuRowId: bad, newPriceCents: 600 }],
+      confirm: true,
+      createdBy: 'admin',
+    });
+    expect(result.results.map((r) => r.success)).toEqual([true, false]);
+    expect(database.prepare('SELECT price_cents FROM platform_product_skus WHERE id = ?').get(good)).toEqual({ price_cents: 9900 });
+    expect(database.prepare('SELECT price_cents FROM platform_product_skus WHERE id = ?').get(bad)).toEqual({ price_cents: 500 });
+    const audit = database.prepare('SELECT old_price_cents, new_price_cents, status FROM platform_price_changes ORDER BY id').all();
+    expect(audit).toEqual([
+      { old_price_cents: 9800, new_price_cents: 9900, status: 'success' },
+      { old_price_cents: 500, new_price_cents: 600, status: 'failed' },
+    ]);
+  });
+
+  it('整表替换语义：提交带上同商品其它规格当前价；多阶梯拒绝', async () => {
+    const database = freshDatabase();
+    const settingsRepository = new SettingsRepository(database);
+    settingsRepository.savePlatform1688Settings({ appKey: 'key', appSecret: 'secret', enabled: true });
+    const a = Number(database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-A', '甲', 1000, 't', 't')").run().lastInsertRowid);
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-B', '乙', 2000, 't', 't')").run();
+    let captured: Array<Array<{ specId: string; priceCents: number }>> = [];
+    const service = new Platform1688SyncService({
+      database,
+      repositories: createRepositories(database),
+      settingsRepository,
+      sourceFactory: () => ({
+        async listOrders() { return { orders: [], total: 0 }; },
+        async getLogistics() { return ''; },
+        async getProductPriceSummary() {
+          return { skus: [{ specId: 'SPEC-A', priceCents: 1000 }, { specId: 'SPEC-B', priceCents: 2000 }], minOrderQuantity: 2, tierCount: 1 };
+        },
+        async updateProductPriceRange(input) {
+          captured.push(input.entries);
+          return { success: true, error: '' };
+        },
+      }),
+    });
+    await service.batchPriceChange({ items: [{ skuRowId: a, newPriceCents: 1500 }], confirm: true, createdBy: 'admin' });
+    // 第一步改目标规格，第二步用原最低档（SPEC-A 1000）恢复起批价。
+    expect(captured).toEqual([
+      [{ specId: 'SPEC-A', startQuantity: 2, priceCents: 1500 }],
+      [{ specId: 'SPEC-A', startQuantity: 2, priceCents: 1000 }],
+    ]);
+    // 多阶梯商品拒绝
+    const multi = new Platform1688SyncService({
+      database,
+      repositories: createRepositories(database),
+      settingsRepository,
+      sourceFactory: () => ({
+        async listOrders() { return { orders: [], total: 0 }; },
+        async getLogistics() { return ''; },
+        async getProductPriceSummary() { return { skus: [{ specId: 'SPEC-A', priceCents: 1000 }], minOrderQuantity: 2, tierCount: 3 }; },
+        async updateProductPriceRange() { return { success: true, error: '' }; },
+      }),
+    });
+    const result = await multi.batchPriceChange({ items: [{ skuRowId: a, newPriceCents: 1600 }], confirm: true, createdBy: 'admin' });
+    expect(result.results[0].success).toBe(false);
+    expect(result.results[0].error).toMatch(/多阶梯/);
+  });
+
+  it('调价原因写入审计；演练模式不调平台写接口但更新本地价', async () => {
+    const database = freshDatabase();
+    const settingsRepository = new SettingsRepository(database);
+    settingsRepository.savePlatform1688Settings({ appKey: 'key', appSecret: 'secret', enabled: true });
+    const a = Number(database.prepare(
+      "INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-A', '甲', 1000, 't', 't')",
+    ).run().lastInsertRowid);
+    let writes = 0;
+    const service = new Platform1688SyncService({
+      database,
+      repositories: createRepositories(database),
+      settingsRepository,
+      priceDryRun: true,
+      sourceFactory: () => ({
+        async listOrders() { return { orders: [], total: 0 }; },
+        async getLogistics() { return ''; },
+        async getProductPriceSummary() { return { skus: [{ specId: 'SPEC-A', priceCents: 1000 }], minOrderQuantity: 2, tierCount: 1 }; },
+        async updateProductPriceRange() { writes += 1; return { success: true, error: '' }; },
+      }),
+    });
+    const result = await service.batchPriceChange({ items: [{ skuRowId: a, newPriceCents: 1200 }], confirm: true, createdBy: 'admin', note: '清库存' });
+    expect(result.dryRun).toBe(true);
+    expect(result.results).toEqual([{ skuRowId: a, success: true, error: '' }]);
+    expect(writes).toBe(0);
+    expect(database.prepare('SELECT price_cents FROM platform_product_skus WHERE id = ?').get(a)).toEqual({ price_cents: 1200 });
+    const audit = database.prepare('SELECT old_price_cents, new_price_cents, status, note FROM platform_price_changes WHERE sku_row_id = ?').get(a);
+    expect(audit).toEqual({ old_price_cents: 1000, new_price_cents: 1200, status: 'success', note: '清库存' });
+    // 按商品查最近改价（弹窗底部历史）
+    const history = service.listPriceChangesByProduct('9001');
+    expect(history.length).toBe(1);
+    expect(history[0]).toMatchObject({ new_price_cents: 1200, note: '清库存' });
+  });
+});
+
+describe('订单列表平台筛选与搜索', () => {
+  it('platform=1688 只看平台单，manual 只看手工单，搜索命中平台单号', async () => {
+    const database = freshDatabase();
+    const repositories = createRepositories(database);
+    const service = buildService(database, mockSource([sampleOrder()]));
+    await service.syncOnce();
+    repositories.createOrder({ orderNo: '', orderedAt: shanghaiToday(), customerName: '手工客户', amountCents: 100, channel: 'offline', items: [{ name: '手工品', quantity: 1, packCount: 1, unitPriceCents: 100, amountCents: 100 }] });
+    const platformOnly = repositories.listOrders({ platform: '1688' });
+    expect(platformOnly.rows.length).toBe(1);
+    expect(platformOnly.rows[0].order_no).toBe('P1001');
+    const manualOnly = repositories.listOrders({ platform: 'manual' });
+    expect(manualOnly.rows.length).toBe(1);
+    expect(manualOnly.rows[0].customer_name).toBe('手工客户');
+    expect(repositories.listOrders({ q: 'P1001' }).rows.length).toBe(1);
+  });
+});
+
+describe('1688 设置与路由', () => {
+  it('密钥掩码读取，掩码写回保留原值', () => {
+    const database = freshDatabase();
+    const repo = new SettingsRepository(database);
+    repo.savePlatform1688Settings({ appKey: 'k', appSecret: 'supersecret', enabled: true });
+    expect(repo.getPlatform1688Settings().appSecret).toBe('supersecret');
+    repo.savePlatform1688Settings({ appSecret: maskSecret('supersecret') });
+    expect(repo.getPlatform1688Settings().appSecret).toBe('supersecret');
+    expect(maskSecret('supersecret')).toBe('****cret');
+  });
+
+  it('GET 设置接口不回显明文密钥', async () => {
+    const database = freshDatabase();
+    const app = await createApp({ database });
+    apps.push(app);
+    await setupAdmin(app);
+    const repo = new SettingsRepository(database);
+    repo.savePlatform1688Settings({ appKey: 'k', appSecret: 'supersecret', enabled: false });
+    const response = await authInject(app, { method: 'GET', url: '/api/platform/1688/settings' });
+    expect(response.statusCode).toBe(200);
+    const data = response.json().data;
+    expect(data.appSecret).toBe('****cret');
+    expect(data.appSecret).not.toContain('supersecret');
+  });
+
+  it('商品管理路由：列表/关联可用', async () => {
+    const database = freshDatabase();
+    const app = await createApp({ database });
+    apps.push(app);
+    await setupAdmin(app);
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, created_at, updated_at) VALUES ('9001', 'SPEC-1', '平台电锤', 't', 't')").run();
+    const list = await authInject(app, { method: 'GET', url: '/api/platform/1688/products' });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().data.length).toBe(1);
+    const id = Number(list.json().data[0].id);
+    const productId = Number(database.prepare("INSERT INTO products (name, status, created_at, updated_at) VALUES ('系统电锤', 'active', 't', 't')").run().lastInsertRowid);
+    const link = await authInject(app, { method: 'PUT', url: `/api/platform/1688/products/${id}/link`, payload: { systemProductId: productId } });
+    expect(link.statusCode).toBe(200);
+    expect(database.prepare('SELECT system_product_id FROM platform_product_skus WHERE id = ?').get(id)).toEqual({ system_product_id: productId });
+  });
+});

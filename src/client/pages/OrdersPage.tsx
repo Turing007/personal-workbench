@@ -19,6 +19,7 @@ import PromoteCustomerModal from '../components/orders/PromoteCustomerModal';
 import PrintWorkspace from '../components/PrintWorkspace';
 import StatusCards from '../components/StatusCards';
 import { ORDER_CHANNELS, ORDER_CHANNEL_LABELS, ORDER_STATUS_LABELS_WITH_DRAFT, isArchivedOrderStatus, type OrderChannel } from '../../shared/domain';
+import { isPlatformTerminalStatus, platformStatusLabel } from '../../shared/platform-orders';
 import { getOrderNextAction, getOrderRollbackAction, isDraftOrder, isUnshippedOrder, type BatchAdvanceAction, type OrderNextAction } from '../order-workflow';
 import { FINANCE_PAYMENT_STATUS_LABELS, isOrderPaymentCleared, type FinancePaymentStatus } from '../../shared/finance';
 import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, type ApiFinanceDetail, type OrderListStats, type OrderListTotals } from '../api';
@@ -51,6 +52,8 @@ export interface OrdersListQuery {
   statusFilter?: OrderStatus[];
   /** 只看成本没核对完整的订单。 */
   costPending?: boolean;
+  /** 平台来源筛选：'1688' / 'manual'；未设置表示不限。 */
+  platform?: string;
   page: number;
   pageSize: number;
 }
@@ -121,6 +124,7 @@ function statusBadgeClass(status?: OrderStatus): string {
   if (status === 'ship_pending') return 'badge badge-warning';
   return 'badge badge-neutral';
 }
+
 
 function OrderRefreshButton({ className, refreshing, disabled, onClick }: { className: string; refreshing: boolean; disabled: boolean; onClick: () => void }) {
   return <button
@@ -835,12 +839,13 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     const progress = getOrderFulfillmentProgress(order.items);
     const label = order.status ? statusLabels[order.status] : '-';
     const progressText = order.status === 'shipping' ? `已发 ${progress.shippedQuantity}/${progress.totalQuantity} 件 · 剩余 ${progress.remainingQuantity} 件` : undefined;
+    // 工作台状态胶囊仍在「下一步」区；平台状态胶囊显示在订单号旁。
     if (!nextAction) return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><span className={statusBadgeClass(order.status)} title={progressText}>{label}</span>{order.quickOrder && <span className="badge badge-accent">快速</span>}</span>;
     const nextLabel = isCourierDirect(order) ? '确认发货' : nextAction.label;
     const gate = isCourierDirect(order)
       ? shipmentPaymentGateReason(order)
       : nextAction.kind === 'advance' ? paymentGateReason(order, nextAction.target) : nextAction.kind === 'shipping-view' ? '' : paymentGateReason(order, 'pending_stock');
-    return <button type="button" className={`status-action-pill tone-${(order.status ?? 'draft').replace(/_/g, '-')}`} aria-label={`${label}，一键${nextLabel}`} title={gate || `一键${nextLabel}${progressText ? ` · ${progressText}` : ''}`} disabled={Boolean(gate)} onClick={() => runCardStatusAction(order, nextAction)}><span className="status-action-pill-next">{nextLabel}</span></button>;
+    return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><button type="button" className={`status-action-pill tone-${(order.status ?? 'draft').replace(/_/g, '-')}`} aria-label={`${label}，一键${nextLabel}`} title={gate || `一键${nextLabel}${progressText ? ` · ${progressText}` : ''}`} disabled={Boolean(gate)} onClick={() => runCardStatusAction(order, nextAction)}><span className="status-action-pill-next">{nextLabel}</span></button></span>;
   };
 
   // 桌面表格行与手机卡片共用的操作按钮。草稿订单不显示箱唛/流程推进，改为发布入口。
@@ -918,6 +923,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             dateTo={ordersQuery.dateTo}
             statusFilter={ordersQuery.statusFilter}
             costPending={ordersQuery.costPending}
+            platform={ordersQuery.platform}
             counts={counts}
             onChange={(patch) => onOrdersQueryChange({ ...patch, statuses: [], page: 1 })}
           />
@@ -1031,12 +1037,13 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
                 <td className="strong-cell order-no-cell"><div className="order-no-stack">
                   <span className="order-no-value">
                     {splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}
-                    <span title={order.orderNo}>{order.orderNo}</span>
+                    <span className="order-no-text" title={order.orderNo}>{order.orderNo}</span>
+                    {order.platform && order.platformStatus && <span className={isPlatformTerminalStatus(order.platformStatus) ? 'badge badge-warning' : 'badge badge-neutral'} title={`1688 平台状态：${order.platformStatus}`} style={{ flexShrink: 0 }}>{platformStatusLabel(order.platformStatus)}</span>}
                   </span>
                   <span className="order-no-date" title={order.orderedAt ? `下单时间：${order.orderedAt}` : undefined}>{order.orderedAt.replace('T', ' ')}{childCount > 0 ? ` · ${childCount} 张子单` : ''}</span>
                 </div></td>
                 <td className="order-customer-cell"><div className="order-party"><strong className="order-party-customer" title={order.customerName || undefined}>{order.customerName || '未填客户'}{order.customerId == null && order.customerName?.trim() && <span className="badge badge-neutral" style={{ marginLeft: 5 }}>临时</span>}</strong>{order.status === 'shipped' || archived ? <span className="order-party-recipient" title={order.recipientName || undefined}>收件人：{order.recipientName || '—'}</span> : <button type="button" className="order-party-recipient order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>收件人：{order.recipientName || '未填'}</button>}</div></td>
-                <td className="order-product-cell">{order.items.length > 0 ? <OrderProductQuickList order={order} onOpen={() => setProductsOrder(order)} /> : splitChildCount > 0 ? <span className="order-split-products-note">产品已拆分到 {splitChildCount} 张子单</span> : null}</td>
+                                <td className="order-product-cell">{order.items.length > 0 ? <OrderProductQuickList order={order} onOpen={() => setProductsOrder(order)} /> : splitChildCount > 0 ? <span className="order-split-products-note">产品已拆分到 {splitChildCount} 张子单</span> : null}</td>
                 <td className="order-box-cell">{order.quickOrder ? <span title="快速单不走箱唛流程">—</span> : archived ? <span title="已归档订单的箱唛不再参与打印">{boxCount}</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount}</button>}</td>
                 {showAttachmentColumn && <td className="order-attachment-cell">{((order.contracts?.length ?? 0) > 0 || (order.stickerAttachments?.length ?? 0) > 0) && <OrderAttachmentLinks order={order} />}</td>}
                 <td className="order-remark-cell">{archived ? <span className="order-remark-full" title={order.remark?.trim() || undefined}>{order.remark?.trim() || '—'}</span> : <button type="button" className={`order-remark-full order-remark-edit${order.remark?.trim() ? '' : ' is-empty'}`} title={order.remark?.trim() ? order.remark : '点击添加备注'} aria-label={`编辑订单${orderRef(order)}备注`} onClick={() => openRemarkModal(order)}>{order.remark?.trim() || '点击添加'}</button>}</td>
@@ -1076,7 +1083,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         });
         return <article key={orderKey(order)} className={`order-card${depth > 0 ? ' is-split-child' : ''}${childCount > 0 ? ' is-split-master' : ''}`}>
           <div className="order-card-head">
-            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}{order.orderNo}</strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · <span className="order-card-date">{order.orderedAt.replace('T', ' ')}</span>{childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
+            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}{order.orderNo}{order.platform && order.platformStatus && <span className={isPlatformTerminalStatus(order.platformStatus) ? 'badge badge-warning' : 'badge badge-neutral'} style={{ marginLeft: 5, flexShrink: 0 }}>{platformStatusLabel(order.platformStatus)}</span>}</strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · <span className="order-card-date">{order.orderedAt.replace('T', ' ')}</span>{childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
             {order.quickOrder ? <span className="order-box-link" title="快速单不走箱唛流程">—</span> : archived ? <span className="order-box-link" title="已归档订单的箱唛不再参与打印">{boxCount} 箱</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount} 箱</button>}
             {renderCardStatus(order)}
           </div>
