@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, Eye, EyeOff, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Tag, Trash2, Truck, Zap } from 'lucide-react';
+import { Ban, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, Eye, EyeOff, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Tag, Trash2, Truck, Zap } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { autoPack } from '../../shared/packing';
 import LabelEditorModal, { type CartonLabel } from '../components/LabelEditorModal';
@@ -106,6 +106,8 @@ export interface OrdersPageProps {
   onRollbackStatus?: (order: OrderDraft, status: OrderStatus) => void;
   onBatchAdvance?: (orders: OrderDraft[], action: BatchAdvanceAction) => void;
   onPublishOrder?: (order: OrderDraft) => void;
+  /** 客户取消订单：归档保留记录，财务清零，不再计入应收。 */
+  onCancelOrder?: (order: OrderDraft, reason: string) => Promise<void> | void;
   /** 发货中：暂存物流单号，不推进状态。 */
   onSaveTracking?: (orderId: string, trackingNo: string) => Promise<boolean>;
   /** 发货中：确认本批/合并发货，返回批次 ID 用于下载清单。 */
@@ -330,7 +332,7 @@ export function fallbackLabels(order: OrderDraft): CartonLabel[] {
 
 const ORDERS_CHANNEL_STORAGE_KEY = 'workbench:orders-channel';
 
-export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, ordersTotals, ordersLoading = false, orderStats, onOrdersQueryChange, fetchOrderById, customers, companies = [], systemProducts = [], labelsByOrderId, initialOrderId, initialStatus, onInitialStatusConsumed, initialChannel, onInitialChannelConsumed, startCreate, onStartCreateConsumed, onSaveOrder, onSaveOrderCosts, onSaveQuickOrder, onSaveDraft, onDeleteOrder, onSaveCustomerProduct, onCreateCustomer, onGetNextOrderNumber, onDeleteContract, onGenerateContract, onAdvanceStatus, onRollbackStatus, onBatchAdvance, onPublishOrder, onSaveTracking, onConfirmShipping, onOpenFinance, onSaveLabels, onMergeLabels, onRestoreAutoLabels, onPrintHistory, onRefreshOrders, onNotify }: OrdersPageProps) {
+export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, ordersTotals, ordersLoading = false, orderStats, onOrdersQueryChange, fetchOrderById, customers, companies = [], systemProducts = [], labelsByOrderId, initialOrderId, initialStatus, onInitialStatusConsumed, initialChannel, onInitialChannelConsumed, startCreate, onStartCreateConsumed, onSaveOrder, onSaveOrderCosts, onSaveQuickOrder, onSaveDraft, onDeleteOrder, onSaveCustomerProduct, onCreateCustomer, onGetNextOrderNumber, onDeleteContract, onGenerateContract, onAdvanceStatus, onRollbackStatus, onBatchAdvance, onPublishOrder, onCancelOrder, onSaveTracking, onConfirmShipping, onOpenFinance, onSaveLabels, onMergeLabels, onRestoreAutoLabels, onPrintHistory, onRefreshOrders, onNotify }: OrdersPageProps) {
   const activeChannel = ordersQuery.channel;
   const statusFilters = ordersQuery.statuses;
   const selectChannel = (channel: OrderChannel) => {
@@ -409,6 +411,10 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   };
   const [remarkOrder, setRemarkOrder] = useState<OrderDraft>();
   const [remarkDraft, setRemarkDraft] = useState('');
+  /** 客户取消：可选填原因，确认后归档并清零应收。 */
+  const [cancelTarget, setCancelTarget] = useState<OrderDraft>();
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
   const [recipientOrder, setRecipientOrder] = useState<OrderDraft>();
   const [recipientNameDraft, setRecipientNameDraft] = useState('');
   const [recipientInfoDraft, setRecipientInfoDraft] = useState('');
@@ -824,6 +830,24 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     if (!window.confirm(`确定删除订单“${order.orderNo}”吗？订单及其附件、箱唛数据将一并删除。`)) return;
     deleteOrder(order);
   };
+  const openCancelModal = (order: OrderDraft) => {
+    setDetailOrder(undefined);
+    setCancelTarget(order);
+    setCancelReason('');
+  };
+  const confirmCancelOrder = async () => {
+    if (!cancelTarget || !onCancelOrder) return;
+    setCancelBusy(true);
+    try {
+      await onCancelOrder(cancelTarget, cancelReason.trim());
+      setCancelTarget(undefined);
+      setCancelReason('');
+    } catch {
+      // 失败提示由上层弹出；保留弹窗便于修改原因后重试。
+    } finally {
+      setCancelBusy(false);
+    }
+  };
 
   // 草稿发布是不可逆的正式流程入口：桌面行内链接与手机胶囊共用同一确认文案。
   const publishOrder = (order: OrderDraft) => {
@@ -934,6 +958,10 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     const deleteButton = onDeleteOrder && !hasShipments && !archived && !splitChild
       ? <button type="button" className="icon-button danger" title="删除订单" onClick={() => confirmDeleteOrder(order)}><Trash2 size={14} /></button>
       : null;
+    // 客户取消：低频率、破坏性操作，桌面收在详情里，手机卡片留一个图标入口。
+    const cancelButton = onCancelOrder && !archived && !splitChild && order.status !== 'shipped' && !hasShipments
+      ? <button type="button" className="icon-button danger" title="客户取消订单：归档保留记录，不再计入应收" aria-label={`取消订单${orderRef(order)}`} onClick={() => openCancelModal(order)}><Ban size={14} /></button>
+      : null;
     if (options?.twoLine) {
       return <div className="row-actions is-two-line">
         <div className="row-actions-row is-top">
@@ -948,7 +976,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         </div>
       </div>;
     }
-    return <div className="row-actions">{detailButton}{editButton}{copyButton}{order.status === 'draft' ? publishButton : <>{advanceButton}{rollbackButton}</>}{deleteButton}</div>;
+    return <div className="row-actions">{detailButton}{editButton}{copyButton}{order.status === 'draft' ? publishButton : <>{advanceButton}{rollbackButton}</>}{cancelButton}{deleteButton}</div>;
   };
 
   // 详情内编辑标签 / 标记留言已阅。
@@ -1081,6 +1109,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
           <tbody>{displayRows.map(({ order, depth, childCount, canExpand, expanded }, rowIndex) => {
             const id = orderKey(order); const boxCount = orderBoxCount(order);
             const archived = isArchivedOrderStatus(order.status);
+            const cancelled = order.status === 'cancelled';
             const splitChild = isSplitChildOrder(order);
             const splitChildCount = order.splitChildCount ?? childCount;
             const financeOnMaster = financeFollowsMaster(order);
@@ -1117,15 +1146,19 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
                 <td className="order-box-cell">{order.quickOrder ? <span title="快速单不走箱唛流程">—</span> : archived ? <span title="已归档订单的箱唛不再参与打印">{boxCount}</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount}</button>}</td>
                 {showAttachmentColumn && <td className="order-attachment-cell">{((order.contracts?.length ?? 0) > 0 || (order.stickerAttachments?.length ?? 0) > 0) && <OrderAttachmentLinks order={order} />}</td>}
                 <td className="order-remark-cell">{archived ? <span className="order-remark-full" title={order.remark?.trim() || undefined}>{order.remark?.trim() || '—'}</span> : <button type="button" className={`order-remark-full order-remark-edit${order.remark?.trim() ? '' : ' is-empty'}`} title={order.remark?.trim() ? order.remark : '点击添加备注'} aria-label={`编辑订单${orderRef(order)}备注`} onClick={() => openRemarkModal(order)}>{order.remark?.trim() || '点击添加'}</button>}</td>
-                <td className="amount order-amount-cell"><button type="button" className="order-amount-link" title={financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${orderRef(order)}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>{financeOnMaster
-                  ? <div className="payment-sub" style={{ color: 'var(--tone-text-soft)' }} title={`财务挂主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}`}>财务挂主单</div>
-                  : <div className="payment-sub" style={{ color: paymentCleared ? 'var(--color-success)' : 'var(--color-danger)' }}>已收 {money(receivedCents)}</div>}{profitVisible && (splitChildCount > 0
-                  ? <span className="order-profit-sub is-pending" title="拆分主单不录成本：产品行已分到子单，请在子订单里补录成本；毛利按子订单汇总">成本按子单核算</span>
-                  : archived
-                  ? <span className={`order-profit-sub ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'is-loss' : 'is-profit' : 'is-pending'}`} title="已归档订单的成本只读">{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</span>
-                  : <button type="button" className={`order-profit-sub ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'is-loss' : 'is-profit' : 'is-pending'}`} title={profit.costComplete ? `毛利 ${(profit.profitCents ?? 0) / 100} · 毛利率 ${profit.marginPercent ?? '—'}%（点击调整成本）` : `成本待补：${profit.missingItemCount} 行产品未确认（点击补录成本）`} aria-label={`补录或调整订单${orderRef(order)}成本`} onClick={() => openCostModal(order)}>{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</button>)}</td>
+                <td className="amount order-amount-cell"><button type="button" className="order-amount-link" title={cancelled ? '订单已取消，财务已清零' : financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${orderRef(order)}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>{cancelled
+                  ? <div className="payment-sub" style={{ color: 'var(--tone-text-soft)' }}>已取消 · 不计入应收</div>
+                  : <>{financeOnMaster
+                    ? <div className="payment-sub" style={{ color: 'var(--tone-text-soft)' }} title={`财务挂主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}`}>财务挂主单</div>
+                    : <div className="payment-sub" style={{ color: paymentCleared ? 'var(--color-success)' : 'var(--color-danger)' }}>已收 {money(receivedCents)}</div>}{profitVisible && (splitChildCount > 0
+                    ? <span className="order-profit-sub is-pending" title="拆分主单不录成本：产品行已分到子单，请在子订单里补录成本；毛利按子订单汇总">成本按子单核算</span>
+                    : archived
+                    ? <span className={`order-profit-sub ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'is-loss' : 'is-profit' : 'is-pending'}`} title="已归档订单的成本只读">{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</span>
+                    : <button type="button" className={`order-profit-sub ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'is-loss' : 'is-profit' : 'is-pending'}`} title={profit.costComplete ? `毛利 ${(profit.profitCents ?? 0) / 100} · 毛利率 ${profit.marginPercent ?? '—'}%（点击调整成本）` : `成本待补：${profit.missingItemCount} 行产品未确认（点击补录成本）`} aria-label={`补录或调整订单${orderRef(order)}成本`} onClick={() => openCostModal(order)}>{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</button>)}</>}</td>
                 <td className="order-status-cell"><span className={statusBadgeClass(order.status)}>{order.status ? statusLabels[order.status] : '-'}</span>{order.quickOrder && <span className="badge badge-accent" style={{ marginLeft: 5 }}>快速</span>}<span style={{ marginLeft: 5 }}>{renderTagChips(order.tags, 2)}</span>{order.status !== 'shipped' && (isArchivedOrderStatus(order.status)
-                  ? <div className="status-sub is-printed" title={order.financeMasterOrderId != null ? `财务挂主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : '拆合归档订单'}>{order.status === 'split' ? ((order.splitChildCount ?? 0) > 0 ? `拆分主单 · ${order.splitChildCount} 张子单` : '财务主单') : '已并入主单'}{order.status !== 'split' && order.financeMasterOrderId != null && order.financeMasterOrderId !== Number(order.id) ? ` ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : ''}</div>
+                  ? (cancelled
+                    ? <div className="status-sub is-printed" title="客户取消/交易关闭后归档，金额不再计入应收">已取消 · 不计入应收</div>
+                    : <div className="status-sub is-printed" title={order.financeMasterOrderId != null ? `财务挂主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : '拆合归档订单'}>{order.status === 'split' ? ((order.splitChildCount ?? 0) > 0 ? `拆分主单 · ${order.splitChildCount} 张子单` : '财务主单') : '已并入主单'}{order.status !== 'split' && order.financeMasterOrderId != null && order.financeMasterOrderId !== Number(order.id) ? ` ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : ''}</div>)
                   : <div className={`status-sub ${order.labelPrintedAt ? 'is-printed' : 'is-pending'}`} title={order.labelPrintedAt ? `箱唛打印时间：${formatDateTime(order.labelPrintedAt)}` : undefined}>{order.status === 'draft' ? '草稿订单，发布后进入流程' : order.labelPrintedAt ? '已打印箱唛' : '箱唛待打印'}</div>)}</td>
                 <td className="order-ops-cell">{renderOrderActions(order, { twoLine: true })}</td>
               </tr>
@@ -1137,6 +1170,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       <div className="orders-card-list" aria-label="订单卡片列表">{displayRows.map(({ order, depth, childCount, canExpand, expanded }) => {
         const boxCount = orderBoxCount(order);
         const archived = isArchivedOrderStatus(order.status);
+        const cancelled = order.status === 'cancelled';
         const splitChild = isSplitChildOrder(order);
         const splitChildCount = order.splitChildCount ?? childCount;
         const financeOnMaster = financeFollowsMaster(order);
@@ -1160,9 +1194,9 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
           <div className="order-card-mid">
             {order.items.length > 0 ? <OrderProductQuickList order={order} className="order-card-products" onOpen={() => setProductsOrder(order)} /> : splitChildCount > 0 ? <span className="order-split-products-note">产品已拆分到 {splitChildCount} 张子单</span> : null}
             <div className="order-card-money">
-              <button type="button" className="order-card-amount" title={financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${orderRef(order)}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>
-              <span className="order-card-payment" style={{ color: financeOnMaster ? 'var(--tone-text-soft)' : paymentCleared ? 'var(--color-success)' : 'var(--color-danger)' }}>{financeOnMaster ? '财务挂主单' : `已收 ${money(receivedCents)}`}</span>
-              {profitVisible && (splitChildCount > 0
+              <button type="button" className="order-card-amount" title={cancelled ? '订单已取消，财务已清零' : financeOnMaster ? `查看主单 ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`} 财务与水单` : '查看/编辑财务与水单'} aria-label={`查看订单${orderRef(order)}财务与水单`} onClick={() => void openFinanceModal(order)}>¥ {order.amount || '0.00'}</button>
+              <span className="order-card-payment" style={{ color: cancelled || financeOnMaster ? 'var(--tone-text-soft)' : paymentCleared ? 'var(--color-success)' : 'var(--color-danger)' }}>{cancelled ? '已取消 · 不计入应收' : financeOnMaster ? '财务挂主单' : `已收 ${money(receivedCents)}`}</span>
+              {!cancelled && profitVisible && (splitChildCount > 0
                 ? <span className="order-card-profit-link finance-warning" title="拆分主单不录成本：产品行已分到子单，请在子订单里补录成本；毛利按子订单汇总">成本按子单核算</span>
                 : archived
                 ? <span className={`order-card-profit-link ${profit.costComplete ? (profit.profitCents ?? 0) < 0 ? 'finance-warning' : 'finance-positive' : 'finance-warning'}`} title="已归档订单的成本只读">{profit.costComplete ? `毛利 ¥${((profit.profitCents ?? 0) / 100).toFixed(2)}` : '成本待补'}</span>
@@ -1170,7 +1204,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             </div>
           </div>
           {order.status !== 'shipped' && <div className="order-card-meta">
-            <span>{archived ? (order.status === 'split' ? `已归档 · ${childCount > 0 ? `拆分主单（${childCount} 张子单）` : '财务主单'}` : `已归档 · 财务挂主单${order.financeMasterOrderId != null ? ` ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : ''}`) : order.status === 'draft' ? '草稿未发布' : order.labelPrintedAt ? '箱唛已打印' : '箱唛待打印'}</span>
+            <span>{cancelled ? '已取消 · 不计入应收' : archived ? (order.status === 'split' ? `已归档 · ${childCount > 0 ? `拆分主单（${childCount} 张子单）` : '财务主单'}` : `已归档 · 财务挂主单${order.financeMasterOrderId != null ? ` ${order.financeMasterOrderNo ?? `#${order.financeMasterOrderId}`}` : ''}`) : order.status === 'draft' ? '草稿未发布' : order.labelPrintedAt ? '箱唛已打印' : '箱唛待打印'}</span>
             {canExpand && <button type="button" className="split-child-toggle" onClick={() => toggleSplitMaster(Number(order.id))}>{expanded ? '收起' : '展开'} {childCount} 张子单</button>}
           </div>}
           <div className="order-card-extra">
@@ -1227,6 +1261,19 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         <div className="order-form-actions">
           <button type="button" className="button button-secondary" onClick={() => setRemarkOrder(undefined)}>取消</button>
           <button type="button" className="button button-primary" onClick={saveRemark}>保存备注</button>
+        </div>
+      </div>
+    </Modal>
+    <Modal open={Boolean(cancelTarget)} title={cancelTarget ? `取消订单 · ${cancelTarget.orderNo}` : '取消订单'} onClose={() => { if (!cancelBusy) setCancelTarget(undefined); }} width={460} compact>
+      <div style={{ display: 'grid', gap: 12 }}>
+        <div className="notice notice-warning">取消后订单归档保留记录，财务清零，不再计入应收、已收、未收与毛利；已取消不可撤销。</div>
+        <label style={{ display: 'grid', gap: 6 }}>
+          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>取消原因（选填）</span>
+          <textarea aria-label="取消原因" rows={3} value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} placeholder="例如：客户在 1688 取消订单" style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
+        </label>
+        <div className="order-form-actions">
+          <button type="button" className="button button-secondary" disabled={cancelBusy} onClick={() => setCancelTarget(undefined)}>再想想</button>
+          <button type="button" className="button button-danger" disabled={cancelBusy} onClick={() => { void confirmCancelOrder(); }}>{cancelBusy ? '正在取消…' : '确认取消订单'}</button>
         </div>
       </div>
     </Modal>
@@ -1324,7 +1371,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         </div>
       </div>
     </Modal>
-    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} allTags={allTags} onChangeTags={changeOrderTags} onMarkRemarkRead={markRemarkRead} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onEditItemPrices={(order) => setPricesOrder(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onEditCosts={openCostModal} onCopyOrder={openCopy} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onNotify={onNotify} />
+    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} allTags={allTags} onChangeTags={changeOrderTags} onMarkRemarkRead={markRemarkRead} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onEditItemPrices={(order) => setPricesOrder(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onEditCosts={openCostModal} onCopyOrder={openCopy} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onCancelOrder={onCancelOrder ? openCancelModal : undefined} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onNotify={onNotify} />
     <OrderSplitModal open={Boolean(splitTarget)} order={splitTarget} onClose={() => setSplitTarget(undefined)} onConfirm={confirmSplit} />
     <OrderMergeModal open={Boolean(mergeTarget)} order={mergeTarget} onClose={() => setMergeTarget(undefined)} onConfirm={confirmMerge} />
     <OrderMergeModal open={Boolean(bulkMergeOrders)} order={bulkMergeOrders?.[0]} presetOrders={bulkMergeOrders} onClose={() => setBulkMergeOrders(undefined)} onConfirm={confirmMerge} />

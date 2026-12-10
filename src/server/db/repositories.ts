@@ -1963,6 +1963,8 @@ export class DatabaseRepositories {
     const values: SqlValue[] = [];
     // 合并回主单的原子单只保留审计记录，不再出现在订单列表和统计里。
     const conditions: string[] = ["o.status NOT IN ('merged', 'merged_back')"];
+    // 客户取消的订单默认隐藏；只在明确筛选「已取消」时列出。
+    if (!statuses.includes('cancelled')) conditions.push("o.status <> 'cancelled'");
     if (statuses.length) {
       conditions.push(`o.status IN (${statuses.map(() => '?').join(', ')})`);
       values.push(...statuses);
@@ -2212,7 +2214,7 @@ export class DatabaseRepositories {
 
     const counts: Record<string, number> = { all: 0 };
     const statusRows = this.database
-      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back')${channelCondition}${dateCondition} GROUP BY o.status`)
+      .prepare(`SELECT o.status AS status, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back', 'cancelled')${channelCondition}${dateCondition} GROUP BY o.status`)
       .all(...channelValues, ...dateValues);
     for (const row of statusRows) {
       const status = String(row.status ?? '');
@@ -2221,10 +2223,15 @@ export class DatabaseRepositories {
       counts[status] = (counts[status] ?? 0) + count;
       counts.all += count;
     }
+    // 已取消默认不进「全部」计数，只在筛选面板的「已取消」选项上展示数量。
+    const cancelledRow = this.database
+      .prepare(`SELECT COUNT(*) AS count FROM orders o WHERE o.status = 'cancelled'${channelCondition}${dateCondition}`)
+      .get(...channelValues, ...dateValues);
+    counts.cancelled = Number(cancelledRow?.count ?? 0);
 
     const channelCounts: Record<string, number> = { online: 0, offline: 0 };
     const channelRows = this.database
-      .prepare(`SELECT o.channel AS channel, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back')${dateCondition} GROUP BY o.channel`)
+      .prepare(`SELECT o.channel AS channel, COUNT(*) AS count FROM orders o WHERE o.status NOT IN ('merged', 'merged_back', 'cancelled')${dateCondition} GROUP BY o.channel`)
       .all(...dateValues);
     for (const row of channelRows) {
       const value = String(row.channel ?? '');
@@ -2237,14 +2244,14 @@ export class DatabaseRepositories {
         `SELECT COUNT(*) AS count,
           COALESCE(SUM(COALESCE(o.amount_cents, CAST(ROUND(o.amount * 100) AS INTEGER))), 0) AS cents
          FROM orders o
-         WHERE o.status NOT IN ('draft', 'merged', 'merged_back') AND date(o.ordered_at, '+8 hours') = date('now', '+8 hours')${channelCondition}`,
+         WHERE o.status NOT IN ('draft', 'merged', 'merged_back', 'cancelled') AND date(o.ordered_at, '+8 hours') = date('now', '+8 hours')${channelCondition}`,
       )
       .get(...channelValues);
 
     const unassignedRow = this.database
       .prepare(
         `SELECT COUNT(*) AS count FROM orders o
-         WHERE o.status NOT IN ('draft', 'merged', 'merged_back') AND COALESCE(o.settlement_type, 'corporate') <> 'personal'
+         WHERE o.status NOT IN ('draft', 'merged', 'merged_back', 'cancelled') AND COALESCE(o.settlement_type, 'corporate') <> 'personal'
            AND o.company_id IS NULL${channelCondition}`,
       )
       .get(...channelValues);

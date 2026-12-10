@@ -309,10 +309,19 @@ export class FinanceRepository {
   }
 
   recalculateOrderFinance(database: DatabaseSync, orderId: number): OrderFinanceSummary {
-    const order = database.prepare('SELECT amount_cents FROM orders WHERE id = ?').get(orderId) as SqlRow | undefined;
+    const order = database.prepare('SELECT amount_cents, status FROM orders WHERE id = ?').get(orderId) as SqlRow | undefined;
     if (!order) throw new Error('订单不存在');
     const existing = database.prepare('SELECT * FROM order_finance WHERE order_id = ?').get(orderId) as SqlRow | undefined;
     if (!existing) this.ensureOrderFinance(orderId, numberValue(order, 'amount_cents'), database);
+    // 已取消订单财务保持清零：之后任何重算（收款/退款/水单）都不能把应收、已收带回来。
+    if (String(order.status ?? '') === 'cancelled') {
+      database.prepare(`
+        UPDATE order_finance SET receivable_cents = 0, received_cents = 0, outstanding_cents = 0, refunded_cents = 0,
+          payment_status = 'unpaid', proof_status = 'none', invoice_status = 'not_requested', updated_at = ?
+        WHERE order_id = ?
+      `).run(new Date().toISOString(), orderId);
+      return mapFinance(database.prepare('SELECT * FROM order_finance WHERE order_id = ?').get(orderId) as SqlRow)!;
+    }
     const receipts = database.prepare('SELECT amount_cents FROM finance_receipts WHERE order_id = ?').all(orderId) as SqlRow[];
     const refunds = database.prepare('SELECT amount_cents FROM finance_refunds WHERE order_id = ?').all(orderId) as SqlRow[];
     const proofs = database.prepare('SELECT status FROM payment_proofs WHERE order_id = ?').all(orderId) as Array<{ status?: unknown }>;
@@ -354,6 +363,8 @@ export class FinanceRepository {
     const conditions: string[] = [];
     // 财务列表只列财务主单：拆分单/被合并单的财务挂在主单上，不能重复出现。
     conditions.push('o.finance_master_order_id IS NULL');
+    // 客户取消的订单财务已清零，不再出现在订单应收里。
+    conditions.push("o.status <> 'cancelled'");
     if (filters.paymentStatus) { conditions.push('f.payment_status = ?'); values.push(filters.paymentStatus); }
     if (filters.proofStatus) { conditions.push('f.proof_status = ?'); values.push(filters.proofStatus); }
     if (filters.invoiceStatus) { conditions.push('f.invoice_status = ?'); values.push(filters.invoiceStatus); }

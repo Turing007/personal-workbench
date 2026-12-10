@@ -787,6 +787,11 @@ export function publishOrder(id: number | string) {
   return request<ApiOrderDetail>(`/api/orders/${id}/publish`, { method: 'POST' });
 }
 
+/** 客户取消订单：归档保留记录，财务清零，不再计入应收。 */
+export function cancelOrder(id: number | string, reason?: string) {
+  return request<ApiOrderDetail>(`/api/orders/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: reason?.trim() || undefined }) });
+}
+
 /** 只改产品行单价：任意流程状态可用；拆分子单改价由服务端回写主单应收。 */
 export function updateOrderItemPrices(orderId: number | string, items: Array<{ id: number; unitPriceCents: number }>) {
   return request<ApiOrderDetail>(`/api/orders/${orderId}/prices`, {

@@ -28,8 +28,8 @@ export type OrderStatus = (typeof ORDER_STATUS_SEQUENCE)[number];
  */
 export const ORDER_DRAFT_STATUS = 'draft' as const;
 
-/** 全量订单状态（含草稿和拆合归档状态），供类型与展示标签使用。 */
-export type AnyOrderStatus = OrderStatus | typeof ORDER_DRAFT_STATUS | 'merged' | 'merged_back' | 'split';
+/** 全量订单状态（含草稿、拆合归档与客户取消），供类型与展示标签使用。 */
+export type AnyOrderStatus = OrderStatus | typeof ORDER_DRAFT_STATUS | 'merged' | 'merged_back' | 'split' | 'cancelled';
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   label_pending: '待打印箱唛',
@@ -47,13 +47,14 @@ export const ORDER_STATUS_LABELS_WITH_DRAFT: Record<AnyOrderStatus, string> = {
   merged: '已合并',
   merged_back: '已并入主单',
   split: '已拆分',
+  cancelled: '已取消',
 };
 
-export type ArchivedOrderStatus = 'merged' | 'merged_back' | 'split';
+export type ArchivedOrderStatus = 'merged' | 'merged_back' | 'split' | 'cancelled';
 
-/** 拆合归档状态：保留历史与财务关联，但不再参与备货/发货流程。 */
+/** 归档状态（拆合归档 / 客户取消）：保留历史记录，但不再参与备货/发货流程与金额统计。 */
 export function isArchivedOrderStatus(status: unknown): status is ArchivedOrderStatus {
-  return status === 'merged' || status === 'merged_back' || status === 'split';
+  return status === 'merged' || status === 'merged_back' || status === 'split' || status === 'cancelled';
 }
 
 /**

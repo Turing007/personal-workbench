@@ -769,6 +769,18 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     }, reply),
   );
 
+  // 客户取消订单：归档保留记录，财务清零，不再计入应收与金额统计。
+  app.post('/api/orders/:id/cancel', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const body = asRecord(request.body);
+      const order = service.cancel(parseId(request.params.id), {
+        reason: body.reason == null ? '' : optionalText(body.reason, 'reason', '取消原因'),
+      });
+      if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, order);
+    }, reply),
+  );
+
   app.delete('/api/orders/:id', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
     safeRoute(async () => {
       if (!await service.delete(parseId(request.params.id))) throw new ApiError(404, 'NOT_FOUND', '订单不存在');

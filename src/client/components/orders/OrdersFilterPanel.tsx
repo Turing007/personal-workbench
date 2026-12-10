@@ -28,19 +28,23 @@ const PLATFORM_OPTIONS: Array<{ key: string; label: string }> = [
 
 const TOTAL_STATUSES = STATUS_FILTER_OPTIONS.length;
 
+/** 「已取消」默认隐藏，单独作为筛选选项提供；不参与“全选=不限状态”的判定。 */
+const CANCELLED_OPTION = { key: 'cancelled' as OrderStatus, label: '已取消' };
+const ALL_STATUS_KEYS = STATUS_FILTER_OPTIONS.map((option) => option.key);
+
 /** 订单筛选：时间（日历两下选区间）和状态多选放在同一个面板，工具条只留一个「筛选」入口。 */
 export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, costPending, platform, tags = [], tagIds, counts = {}, onChange }: OrdersFilterPanelProps) {
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState('');
   const [draftTo, setDraftTo] = useState('');
-  const [draftStatuses, setDraftStatuses] = useState<OrderStatus[]>(STATUS_FILTER_OPTIONS.map((option) => option.key));
+  const [draftStatuses, setDraftStatuses] = useState<OrderStatus[]>(ALL_STATUS_KEYS);
   const [draftCostPending, setDraftCostPending] = useState(false);
   const [draftPlatform, setDraftPlatform] = useState('');
   const [draftTagIds, setDraftTagIds] = useState<number[]>([]);
 
   const timeActive = Boolean(dateFrom || dateTo);
-  const statusActive = Boolean(statusFilter && statusFilter.length > 0 && statusFilter.length < TOTAL_STATUSES);
+  const statusActive = Boolean(statusFilter && statusFilter.length > 0 && (statusFilter.includes('cancelled') || statusFilter.length < TOTAL_STATUSES));
   const costActive = Boolean(costPending);
   const platformActive = Boolean(platform);
   const tagActive = Boolean(tagIds && tagIds.length > 0);
@@ -49,7 +53,7 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, cost
   const openPanel = () => {
     setDraftFrom(dateFrom ?? '');
     setDraftTo(dateTo ?? '');
-    setDraftStatuses(statusFilter ?? STATUS_FILTER_OPTIONS.map((option) => option.key));
+    setDraftStatuses(statusFilter ?? ALL_STATUS_KEYS);
     setDraftCostPending(Boolean(costPending));
     setDraftPlatform(platform ?? '');
     setDraftTagIds(tagIds ?? []);
@@ -57,9 +61,11 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, cost
   };
   const apply = () => {
     const range = draftFrom && draftTo && draftFrom > draftTo ? { dateFrom: draftTo, dateTo: draftFrom } : { dateFrom: draftFrom || undefined, dateTo: draftTo || undefined };
+    // 全部流程状态勾满且没勾「已取消」= 默认视图（不限状态，已取消仍隐藏）。
+    const defaultSelection = draftStatuses.length === TOTAL_STATUSES && !draftStatuses.includes('cancelled');
     onChange({
       ...range,
-      statusFilter: draftStatuses.length === 0 || draftStatuses.length === TOTAL_STATUSES ? undefined : draftStatuses,
+      statusFilter: draftStatuses.length === 0 || defaultSelection ? undefined : draftStatuses,
       costPending: draftCostPending || undefined,
       platform: draftPlatform || undefined,
       tagIds: draftTagIds.length ? draftTagIds : undefined,
@@ -92,9 +98,9 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, cost
           <RangeCalendar inline value={{ from: draftFrom, to: draftTo }} presets={ORDER_RANGE_PRESETS} ariaLabel="下单时间区间" onChange={(range) => { setDraftFrom(range.from); setDraftTo(range.to); }} />
         </section>
         <section className="orders-filter-section">
-          <div className="orders-status-panel-head"><strong>订单状态</strong><button type="button" onClick={() => setDraftStatuses(STATUS_FILTER_OPTIONS.map((option) => option.key))}>全选</button></div>
+          <div className="orders-status-panel-head"><strong>订单状态</strong><button type="button" onClick={() => setDraftStatuses(ALL_STATUS_KEYS)}>全选</button></div>
           <div className="orders-filter-statuses">
-            {STATUS_FILTER_OPTIONS.map((option) => <label key={option.key} className="orders-status-option">
+            {[...STATUS_FILTER_OPTIONS, CANCELLED_OPTION].map((option) => <label key={option.key} className="orders-status-option">
               <input
                 type="checkbox"
                 checked={draftStatuses.includes(option.key)}
@@ -104,7 +110,7 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, cost
               <small>{counts[option.key] ?? 0}</small>
             </label>)}
           </div>
-          <p className="orders-status-panel-hint">状态筛选在「全部」页签生效；全部取消视为不限状态。</p>
+          <p className="orders-status-panel-hint">状态筛选在「全部」页签生效；全部取消视为不限状态。「已取消」默认隐藏，勾选后可查看。</p>
         </section>
         <section className="orders-filter-section">
           <strong>成本</strong>

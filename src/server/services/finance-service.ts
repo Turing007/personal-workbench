@@ -186,6 +186,7 @@ export class FinanceService {
     const masterOrderId = this.repository.resolveFinanceMasterOrderId(orderId);
     const order = this.repository.getOrder(masterOrderId);
     if (!order) throw new FinanceServiceError('FINANCE_ORDER_NOT_FOUND', '订单不存在');
+    this.assertOrderNotCancelled(order);
     if (String(order.channel) !== 'online') throw new FinanceServiceError('VALIDATION_ERROR', '只有线上订单可以直接记录收款');
     const amountCents = positiveCents(input.amountCents, '收款金额');
     const finance = this.repository.getOrderFinance(masterOrderId);
@@ -239,7 +240,8 @@ export class FinanceService {
 
   async uploadProof(orderId: number, stream: Readable, originalName: string, mimeType: string, input: FinanceProofInput): Promise<PaymentProofRecord> {
     // 拆分单不新增财务记录：新水单一律挂到财务主单。
-    const masterOrderId = this.assertFinanceOrder(orderId).masterOrderId;
+    const { order, masterOrderId } = this.assertFinanceOrder(orderId);
+    this.assertOrderNotCancelled(order);
     if (!this.fileStore) throw new FinanceServiceError('FILE_STORE_REQUIRED', '附件存储尚未配置');
     const stored = await this.fileStore.saveImage(stream, 'payment', originalName, mimeType);
     try {
@@ -288,6 +290,7 @@ export class FinanceService {
   approveProof(proofId: number, payeeName = ''): FinanceDetail {
     const proof = this.repository.getProof(proofId);
     if (!proof) throw new FinanceServiceError('PROOF_NOT_FOUND', '水单不存在');
+    this.assertOrderNotCancelled(this.repository.getOrder(this.repository.resolveFinanceMasterOrderId(proof.orderId)));
     if (proof.status === 'approved') return this.get(proof.orderId)!;
     if (proof.status === 'void') throw new FinanceServiceError('PROOF_ALREADY_VOID', '已作废水单不能审核');
     if (!proof.amountCents || proof.amountCents <= 0 || !proof.paymentDate) throw new FinanceServiceError('PROOF_AMOUNT_REQUIRED', '审核前请补充付款日期和付款金额');
@@ -359,7 +362,8 @@ export class FinanceService {
 
   createRefund(orderId: number, input: FinanceRefundInput, createdBy = ''): FinanceRefund {
     // 新退款挂财务主单，拆分单/被合并单原有退款记录仍留在各自原订单。
-    const { masterOrderId } = this.assertFinanceOrder(orderId);
+    const { order, masterOrderId } = this.assertFinanceOrder(orderId);
+    this.assertOrderNotCancelled(order);
     const amountCents = positiveCents(input.amountCents, '退款金额');
     if (input.refundedAt == null || input.refundedAt === '') throw new FinanceServiceError('VALIDATION_ERROR', '退款日期不能为空');
     const refundedAt = validDate(input.refundedAt);
@@ -439,6 +443,7 @@ export class FinanceService {
 
   createInvoice(orderId: number, input: FinanceInvoiceInput): FinanceInvoice {
     const { order, masterOrderId } = this.assertFinanceOrder(orderId);
+    this.assertOrderNotCancelled(order);
     if (Number(order.personal_invoice ?? 0) === 1) {
       throw new FinanceServiceError('VALIDATION_ERROR', '对私开普票仅做标记，不生成发票记录');
     }
@@ -543,6 +548,13 @@ export class FinanceService {
       this.repository.ensureOrderFinance(masterOrderId, Number(order.amount_cents ?? 0));
     }
     return { order, masterOrderId };
+  }
+
+  /** 已取消订单只保留记录：不再允许新增收款、退款、水单或发票。 */
+  private assertOrderNotCancelled(order: Record<string, unknown> | undefined): void {
+    if (String(order?.status ?? '') === 'cancelled') {
+      throw new FinanceServiceError('VALIDATION_ERROR', '订单已取消，不能再新增收款、退款、水单或发票');
+    }
   }
 
   private requireInvoice(invoiceId: number): FinanceInvoice {

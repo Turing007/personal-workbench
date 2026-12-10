@@ -26,9 +26,11 @@ import {
 
 export const DB_ORDER_STATUS_LABELS = ORDER_STATUS_LABELS;
 
-const STATUS_ALIASES: Record<string, OrderStatus | 'draft'> = {
+const STATUS_ALIASES: Record<string, OrderStatus | 'draft' | 'cancelled'> = {
   draft: 'draft',
   草稿: 'draft',
+  cancelled: 'cancelled',
+  已取消: 'cancelled',
   label_pending: 'label_pending',
   pending_stock: 'pending_stock',
   stock_reported: 'stock_reported',
@@ -181,14 +183,14 @@ function mapOrderDetailImage(row: Record<string, unknown> | undefined): OrderDet
 
 export function normalizeOrderStatus(value: unknown): OrderStatus {
   const normalized = typeof value === 'string' ? STATUS_ALIASES[value.trim()] : undefined;
-  if (!normalized || normalized === 'draft') throw new Error(`订单状态无效，可选值：${ORDER_STATUS_SEQUENCE.join('、')}`);
+  if (!normalized || normalized === 'draft' || normalized === 'cancelled') throw new Error(`订单状态无效，可选值：${ORDER_STATUS_SEQUENCE.join('、')}`);
   return normalized;
 }
 
-/** 接受包括 draft 在内的全部订单状态（列表筛选用）。 */
-export function normalizeAnyOrderStatus(value: unknown): OrderStatus | 'draft' {
+/** 接受包括 draft 与 cancelled 在内的全部订单状态（列表筛选用）。 */
+export function normalizeAnyOrderStatus(value: unknown): OrderStatus | 'draft' | 'cancelled' {
   const normalized = typeof value === 'string' ? STATUS_ALIASES[value.trim()] : undefined;
-  if (!normalized) throw new Error(`订单状态无效，可选值：draft、${ORDER_STATUS_SEQUENCE.join('、')}`);
+  if (!normalized) throw new Error(`订单状态无效，可选值：draft、cancelled、${ORDER_STATUS_SEQUENCE.join('、')}`);
   return normalized;
 }
 
@@ -318,7 +320,7 @@ export class OrderService {
     if (!this.repositories.getOrderDetail(orderId)) return undefined;
     const previous = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
     if (isArchivedOrderStatus(previous?.status)) {
-      throw new Error('已合并或已拆分的订单已归档，不能修改；如需调整请以财务主单为准');
+      throw new Error('已归档的订单（合并/拆分/取消）不能修改；如需调整请以财务主单为准');
     }
     if (previous?.finance_master_order_id != null) {
       throw new Error('拆分子单不能修改订单内容；产品与金额以主单拆分为准');
@@ -488,7 +490,7 @@ export class OrderService {
     const order = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
     if (!order) return false;
     const isQuick = Number(order.quick_order ?? 0) === 1;
-    if (isArchivedOrderStatus(order.status)) throw new Error('已合并或已拆分的订单已归档，不能删除');
+    if (isArchivedOrderStatus(order.status)) throw new Error('已归档的订单（合并/拆分/取消）不能删除');
     if (order.finance_master_order_id != null) throw new Error('拆分子单不能删除；如需调整请以主单为准');
     if (this.repositories.hasFinanceChildren(orderId)) throw new Error('订单存在拆分/合并关联，不能删除；请先处理关联订单');
     if (order.status === 'shipped' && !isQuick) throw new Error('已发货订单不能删除；请先撤销发货');
@@ -506,6 +508,41 @@ export class OrderService {
       await Promise.all(result.filePaths.map((path) => this.fileStore!.deleteFile(path).catch(() => undefined)));
     }
     return true;
+  }
+
+  /**
+   * 取消订单（客户取消 / 交易关闭）：归档保留记录，财务清零，不再计入应收与金额统计。
+   * 已发货、已有发货记录、已有收款/有效发票/待审核水单的订单不能取消，需先处理相关记录。
+   */
+  cancel(orderId: number, input: { reason?: string } = {}) {
+    const order = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
+    if (!order) return undefined;
+    if (order.status === 'cancelled') throw new Error('订单已取消');
+    if (isArchivedOrderStatus(order.status)) throw new Error('已归档的订单（合并/拆分）不能取消');
+    if (order.finance_master_order_id != null) throw new Error('拆分子单不能取消；如需调整请以主单为准');
+    if (this.repositories.hasFinanceChildren(orderId)) throw new Error('订单存在拆分/合并关联，不能取消；请先处理关联订单');
+    if (order.status === 'shipped') throw new Error('已发货订单不能取消；请先撤销发货');
+    const items = Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [];
+    if (items.some((item) => Number(item.shipped_quantity ?? 0) > 0) || this.repositories.hasOrderShipments(orderId)) {
+      throw new Error('订单已有发货记录，不能取消；请先撤销发货记录');
+    }
+    const locks = this.repositories.getOrderFinanceLocks(orderId);
+    if (locks.hasReceipt || locks.hasValidInvoice) {
+      throw new Error('订单已有收款或有效发票，不能取消；请先作废相关记录');
+    }
+    if (locks.hasPendingProof) {
+      throw new Error('订单有待审核水单，不能取消；请先处理水单');
+    }
+    const reason = (input.reason ?? '').trim().slice(0, 200);
+    this.repositories.runInTransaction(() => {
+      this.repositories.zeroOrderFinance(orderId);
+      this.repositories.updateOrderStatus(orderId, 'cancelled');
+      if (reason) {
+        const previous = String(order.remark ?? '').trim();
+        this.repositories.updateOrderRemark(orderId, previous ? `${previous}\n[取消] ${reason}` : `[取消] ${reason}`);
+      }
+    });
+    return this.repositories.getOrderDetail(orderId);
   }
 
   /** 快速单固定为线上快递、对私免票，不参与公司/账期。 */
@@ -630,7 +667,7 @@ export class OrderService {
       throw new Error('快速单已直接记为已发货，不支持状态流转或回退');
     }
     if (isArchivedOrderStatus(order.status)) {
-      throw new Error('已合并或已拆分的订单已归档，不能再推进状态');
+      throw new Error('已归档的订单（合并/拆分/取消）不能再推进状态');
     }
 
     const from = normalizeOrderStatus(order.status);
