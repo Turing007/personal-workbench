@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, ChevronsUpDown, RefreshCw, Truck, X } from '
 import { useEffect, useMemo, useState } from 'react';
 import Modal from '../Modal';
 import SearchInput from '../SearchInput';
-import OrdersDateFilter from '../orders/OrdersDateFilter';
+import DateRangePicker, { LOGISTICS_RANGE_PRESETS } from '../DateRangePicker';
 import { formatDateTime } from '../../../shared/formatters';
 import { deleteLogisticsFee, listLogisticsFees, saveLogisticsFee, type LogisticsFeeGroup } from '../../api';
 import { money } from './finance-format';
@@ -136,7 +136,7 @@ export default function LogisticsFeeTab({ onNotify }: LogisticsFeeTabProps) {
   return <div className="logistics-fee-view">
     <div className="page-toolbar finance-toolbar logistics-fee-toolbar">
       <SearchInput value={queryInput} onChange={setQueryInput} placeholder="搜索订单号 / 物流单号 / 收件人" />
-      <OrdersDateFilter dateFrom={dateFrom} dateTo={dateTo} onChange={(range) => { setDateFrom(range.dateFrom); setDateTo(range.dateTo); setPage(1); }} />
+      <DateRangePicker value={{ from: dateFrom ?? '', to: dateTo ?? '' }} presets={LOGISTICS_RANGE_PRESETS} onChange={(range) => { setDateFrom(range.from || undefined); setDateTo(range.to || undefined); setPage(1); }} ariaLabel="按发货日期区间筛选" />
       <span className="toolbar-count">{loading ? '加载中…' : `${total} 个包裹`}</span>
       <button className="icon-button" type="button" title="刷新物流费用" disabled={loading} onClick={() => void load()}><RefreshCw size={15} /></button>
     </div>

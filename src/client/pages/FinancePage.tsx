@@ -1,8 +1,9 @@
-import { ArrowLeft, Building2, CalendarDays, ChevronLeft, ChevronRight, Columns3, Copy, Download, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { ArrowLeft, Building2, Columns3, Copy, Download, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Modal from '../components/Modal';
 import AnchoredPopover from '../components/AnchoredPopover';
 import SearchInput from '../components/SearchInput';
+import FinanceDateRange, { type DateRange } from '../components/finance/FinanceDateRange';
 import PaymentProofEditor from '../components/finance/PaymentProofEditor';
 import RefundEditor from '../components/finance/RefundEditor';
 import InvoiceEditor from '../components/finance/InvoiceEditor';
@@ -23,6 +24,7 @@ import {
   type ReconciliationSummary,
 } from '../api';
 import { saveFileOrDownload } from '../file-save';
+import { dateInputValue } from '../../shared/date-input';
 import {
   FINANCE_PAYMENT_STATUS_LABELS,
   INVOICE_STATUS_LABELS,
@@ -40,11 +42,12 @@ import { useHideOnScroll } from '../use-hide-on-scroll';
 import { copyText } from '../copy-text';
 import { ORDER_STATUS_LABELS_WITH_DRAFT, type OrderChannel } from '../../shared/domain';
 
-/** 按月偏移量平移 YYYY-MM，offset 为负表示往前翻 */
-function shiftMonth(month: string, offset: number): string {
-  const [year, mon] = month.split('-').map(Number);
-  const date = new Date(year, (mon ?? 1) - 1 + offset, 1);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+/** 财务筛选区间的完整文案，用于「按收款人」弹层标题与空状态。 */
+function dateRangeText(range: DateRange): string {
+  if (!range.from && !range.to) return '';
+  if (!range.from) return `截至 ${range.to}`;
+  if (!range.to) return `${range.from} 起`;
+  return `${range.from} ~ ${range.to}`;
 }
 
 interface FinancePageProps {
@@ -113,8 +116,11 @@ function loadHiddenFinanceColumns(): FinanceColumnKey[] {
 export default function FinancePage({ onNotify, initialOrderId, initialChannel, returnOrderId, onReturnToOrder, customers = [], companies = [], onCompaniesChanged }: FinancePageProps) {
   const [result, setResult] = useState<FinanceListResult>();
   const [query, setQuery] = useState('');
-  const [month, setMonth] = useState(() => currentMonth());
-  const [date, setDate] = useState('');
+  // 时间区间：默认「本月 1 号 ~ 今天」，与原来的默认月份口径一致。
+  const [dateFrom, setDateFrom] = useState(() => `${currentMonth()}-01`);
+  const [dateTo, setDateTo] = useState(() => dateInputValue());
+  const dateRange = useMemo<DateRange>(() => ({ from: dateFrom, to: dateTo }), [dateFrom, dateTo]);
+  const changeDateRange = (next: DateRange) => { setDateFrom(next.from); setDateTo(next.to); };
   const [channel, setChannel] = useState<'all' | OrderChannel>(initialChannel ?? 'all');
   const [selectedOrderId, setSelectedOrderId] = useState<number>();
   const [detail, setDetail] = useState<ApiFinanceDetail>();
@@ -206,15 +212,15 @@ export default function FinancePage({ onNotify, initialOrderId, initialChannel, 
     try {
       setResult(await listFinanceOrders({
         q: query,
-        month: month || undefined,
-        date: date || undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
         channel: channel === 'all' ? undefined : channel,
         page: 1,
         pageSize: 100,
       }));
     } catch (error) { onNotify?.(errorText(error, '财务列表加载失败'), 'error'); }
     finally { setLoading(false); }
-  }, [channel, date, month, onNotify, query]);
+  }, [channel, dateFrom, dateTo, onNotify, query]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { if (initialOrderId) setSelectedOrderId(initialOrderId); }, [initialOrderId]);
   const openDetail = async (orderId: number) => { setSelectedOrderId(orderId); try { setDetail(await getOrderFinance(orderId)); } catch (error) { onNotify?.(errorText(error, '财务详情加载失败'), 'error'); } };
@@ -223,11 +229,12 @@ export default function FinancePage({ onNotify, initialOrderId, initialChannel, 
   const openPayeeBreakdown = async () => {
     setPayeeOpen(true);
     setPayeeLoading(true);
-    try { setPayeeRows((await listReceivedByPayee(month || undefined, channel === 'all' ? undefined : channel)).items); }
+    try { setPayeeRows((await listReceivedByPayee({ dateFrom: dateFrom || undefined, dateTo: dateTo || undefined, channel: channel === 'all' ? undefined : channel })).items); }
     catch (error) { onNotify?.(errorText(error, '收款明细加载失败'), 'error'); setPayeeOpen(false); }
     finally { setPayeeLoading(false); }
   };
   const stats = result?.stats;
+  const rangeText = dateRangeText(dateRange);
   const rows = useMemo(() => result?.rows ?? [], [result]);
   const payeeSummary = useMemo(() => ({
     amountCents: (payeeRows ?? []).reduce((sum, row) => sum + row.amountCents, 0),
@@ -291,7 +298,7 @@ export default function FinancePage({ onNotify, initialOrderId, initialChannel, 
         <button type="button" role="tab" aria-selected={financeView === 'other-costs'} className={financeView === 'other-costs' ? 'is-active' : undefined} onClick={() => setFinanceView('other-costs')}>其他成本</button>
       </div>
       <div className="finance-stat-grid" style={financeView !== 'orders' ? { display: 'none' } : undefined}><div><span>本期应收</span><strong>{money(stats?.receivableCents ?? 0)}</strong></div><button type="button" className="finance-stat-clickable" title="点击查看按收款人收款明细" onClick={() => void openPayeeBreakdown()}><span>已收金额</span><strong className="finance-positive">{money(stats?.receivedCents ?? 0)}</strong>{stats && stats.refundedCents > 0 && <small>已退 {money(stats.refundedCents)}</small>}</button><div><span>未收金额</span><strong className="finance-warning">{money(Math.max(0, stats?.outstandingCents ?? 0))}</strong>{stats && stats.overpaidCents > 0 && <small>超收 {money(stats.overpaidCents)}</small>}</div><div><span>本期毛利</span><strong className={!stats || stats.profitOrderCount === 0 ? '' : stats.profitCents < 0 ? 'finance-warning' : 'finance-positive'}>{stats && stats.profitOrderCount > 0 ? money(stats.profitCents) : '—'}</strong><small>{stats ? `已核算 ${stats.profitOrderCount} 单 · 待补 ${stats.costPendingOrderCount} 单` : '成本待补'}</small></div><div><span>待审核水单</span><strong>{stats?.pendingProofCount ?? 0}<small> 张</small></strong></div><div><span>待处理发票</span><strong>{stats?.pendingInvoiceCount ?? 0}<small> 笔</small></strong></div></div>
-      <div className="page-toolbar finance-toolbar" style={financeView !== 'orders' ? { display: 'none' } : undefined}><SearchInput value={query} onChange={setQuery} className={searchHidden ? 'is-scroll-hidden' : undefined} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} placeholder="搜索订单号或客户" /><div className="month-control" role="group" aria-label="按下单月份筛选">{month ? <button className="icon-button" type="button" title="上一月" onClick={() => { setMonth(shiftMonth(month, -1)); setDate(''); }}><ChevronLeft size={15} /></button> : null}<input type="month" className="toolbar-select month-input" aria-label="按下单月份筛选" value={month} onChange={(event) => { setMonth(event.target.value); setDate(''); }} />{month ? <button className="icon-button" type="button" title="下一月" onClick={() => { setMonth(shiftMonth(month, 1)); setDate(''); }}><ChevronRight size={15} /></button> : null}<button className="button button-secondary month-scope-button" type="button" title={month ? '显示全部月份' : '回到当前月'} onClick={() => { setMonth((value) => (value ? '' : currentMonth())); setDate(''); }}>{month ? <X size={14} /> : <CalendarDays size={14} />}{month ? '全部' : '本月'}</button></div><div className={`date-control${date ? ' has-value' : ''}`}><CalendarDays className="date-control-icon" size={14} /><span className="date-control-label">{date || '按下单日期'}</span><input type="date" className="toolbar-select date-input" aria-label="按下单日期筛选" title="按订单日期筛选（有日期时忽略月份）" value={date} onChange={(event) => { setDate(event.target.value); if (event.target.value) setMonth(''); }} />{date && <button className="icon-button date-control-clear" type="button" title="清除日期筛选" onClick={() => setDate('')}><X size={15} /></button>}</div><span className="finance-month-hint" style={{ color: 'var(--tone-text-faint)', fontSize: 11, whiteSpace: 'nowrap' }}>按下单日期/月份</span><select className="toolbar-select" aria-label="订单渠道筛选" value={channel} onChange={(event) => setChannel(event.target.value as 'all' | OrderChannel)}><option value="all">全部渠道</option><option value="online">线上订单</option><option value="offline">线下订单</option></select><button className="button button-secondary finance-company-mobile-button" type="button" onClick={() => setCompanyManagerOpen(true)}><Building2 size={14} />公司档案</button><button ref={columnsButtonRef} className="button button-secondary finance-columns-button" type="button" title="显示列设置" aria-haspopup="dialog" aria-expanded={columnsOpen} onClick={() => setColumnsOpen((open) => !open)}><Columns3 size={14} />列设置</button>{columnsOpen && columnsButtonRef.current && <AnchoredPopover anchor={columnsButtonRef.current} width={250} maxHeight={420} onClose={() => setColumnsOpen(false)}><div className="finance-column-panel" role="dialog" aria-label="列设置"><div className="finance-column-panel-head"><strong>显示列</strong><button type="button" onClick={() => setHiddenColumns([])}><RotateCcw size={12} />恢复默认</button></div>{FINANCE_COLUMN_OPTIONS.map(([key, label]) => <label key={key} className="finance-column-option"><input type="checkbox" checked={!hiddenColumns.includes(key)} onChange={(event) => toggleFinanceColumn(key, event.target.checked)} /><span>{label}</span></label>)}<p>订单号和操作列固定显示，不能隐藏。</p></div></AnchoredPopover>}<button className="icon-button" type="button" title="刷新财务列表" disabled={loading} onClick={() => void load()}><RefreshCw size={15} /></button></div>
+      <div className="page-toolbar finance-toolbar" style={financeView !== 'orders' ? { display: 'none' } : undefined}><SearchInput value={query} onChange={setQuery} className={searchHidden ? 'is-scroll-hidden' : undefined} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} placeholder="搜索订单号或客户" /><FinanceDateRange value={dateRange} onChange={changeDateRange} /><select className="toolbar-select" aria-label="订单渠道筛选" value={channel} onChange={(event) => setChannel(event.target.value as 'all' | OrderChannel)}><option value="all">全部渠道</option><option value="online">线上订单</option><option value="offline">线下订单</option></select><button className="button button-secondary finance-company-mobile-button" type="button" onClick={() => setCompanyManagerOpen(true)}><Building2 size={14} />公司档案</button><button ref={columnsButtonRef} className="button button-secondary finance-columns-button" type="button" title="显示列设置" aria-haspopup="dialog" aria-expanded={columnsOpen} onClick={() => setColumnsOpen((open) => !open)}><Columns3 size={14} />列设置</button>{columnsOpen && columnsButtonRef.current && <AnchoredPopover anchor={columnsButtonRef.current} width={250} maxHeight={420} onClose={() => setColumnsOpen(false)}><div className="finance-column-panel" role="dialog" aria-label="列设置"><div className="finance-column-panel-head"><strong>显示列</strong><button type="button" onClick={() => setHiddenColumns([])}><RotateCcw size={12} />恢复默认</button></div>{FINANCE_COLUMN_OPTIONS.map(([key, label]) => <label key={key} className="finance-column-option"><input type="checkbox" checked={!hiddenColumns.includes(key)} onChange={(event) => toggleFinanceColumn(key, event.target.checked)} /><span>{label}</span></label>)}<p>订单号和操作列固定显示，不能隐藏。</p></div></AnchoredPopover>}<button className="icon-button" type="button" title="刷新财务列表" disabled={loading} onClick={() => void load()}><RefreshCw size={15} /></button></div>
       <div className="table-scroll finance-table-desktop" style={financeView !== 'orders' ? { display: 'none' } : undefined}><table className={financeTableClass}><thead><tr className="finance-table-groups">{FINANCE_GROUPS.map((group) => { const count = group.indexes.filter((index) => !hiddenColumnIndexes.has(index)).length; return count ? <th key={group.key} colSpan={count} className={`finance-group-th finance-group-${group.key}`}>{group.label}</th> : null; })}</tr><tr className="finance-column-head">{['订单号', '客户', '收款方', '日期', '应收', '已收', '未收', '付款', '水单', '发票', '物流', '操作'].map((title) => <th key={title} className={['应收', '已收', '未收'].includes(title) ? 'is-right' : undefined}>{title}</th>)}</tr></thead><tbody>{rows.map((row) => <tr key={row.orderId}><td className="strong-cell finance-order-number">{row.orderNo}</td><td>{row.customerName || '—'}</td><td className={row.channel !== 'online' && !isPersonalSettlement(row.settlementType) && !row.companyName ? 'finance-warning' : undefined}>{financePayeeLabel(row)}</td><td>{row.orderDate}</td><td className="is-right">{money(row.receivableCents)}</td><td className="is-right">{money(row.receivedCents)}</td><td className={`is-right ${row.outstandingCents > 0 || row.overpaidCents > 0 ? 'finance-warning' : 'finance-positive'}`} title={row.overpaidCents > 0 ? `客户多付 ${money(row.overpaidCents)}，可在财务详情中退款` : undefined}>{row.overpaidCents > 0 ? `超收 ${money(row.overpaidCents)}` : money(row.outstandingCents)}</td><td><span className={badgeClass(row.paymentStatus)}>{FINANCE_PAYMENT_STATUS_LABELS[row.paymentStatus]}</span></td><td><span className={badgeClass(row.proofStatus)}>{PAYMENT_PROOF_STATUS_LABELS[row.proofStatus]}</span></td><td><span className={row.personalInvoice ? 'badge badge-warning' : isPersonalSettlement(row.settlementType) ? 'badge badge-neutral' : badgeClass(row.invoiceStatus)}>{invoiceDisplayLabel(row.settlementType, row.invoiceStatus, row.personalInvoice)}</span></td><td>{orderStatusLabels[row.orderStatus] ?? row.orderStatus}</td><td className="finance-ops-cell"><button className="button button-ghost" type="button" onClick={() => void openDetail(row.orderId)}>查看财务</button></td></tr>)}</tbody></table></div><div className="finance-card-list" style={financeView !== 'orders' ? { display: 'none' } : undefined} aria-label="财务卡片列表">{rows.map((row) => <article key={row.orderId} className="finance-card"><div className="order-card-head"><div className="order-card-title"><strong className="finance-order-number">{row.orderNo}</strong><span>{row.customerName || '未填客户'} · {row.orderDate}</span></div><span className={badgeClass(row.paymentStatus)}>{FINANCE_PAYMENT_STATUS_LABELS[row.paymentStatus]}</span></div><div className="finance-card-amounts"><div><span>应收</span><strong>{money(row.receivableCents)}</strong></div><div><span>{row.overpaidCents > 0 ? '超收' : '未收'}</span><strong className={row.outstandingCents > 0 || row.overpaidCents > 0 ? 'finance-warning' : 'finance-positive'}>{row.overpaidCents > 0 ? money(row.overpaidCents) : money(row.outstandingCents)}</strong></div><div><span>状态</span><strong>{orderStatusLabels[row.orderStatus] ?? row.orderStatus}</strong></div></div><div className="order-card-meta finance-card-meta"><span>收款方 <b>{financePayeeLabel(row)}</b></span><span>水单 <b>{PAYMENT_PROOF_STATUS_LABELS[row.proofStatus]}</b></span><span>发票 <b>{invoiceDisplayLabel(row.settlementType, row.invoiceStatus, row.personalInvoice)}</b></span></div><div className="row-actions">{row.companyId != null && <button className="button button-ghost" type="button" onClick={() => void copyCompanyInvoiceInfo(row.companyId)}><Copy size={13} />复制开票</button>}<button className="button button-ghost" type="button" onClick={() => void openDetail(row.orderId)}>查看财务</button></div></article>)}</div>{financeView === 'orders' && loading && <div className="table-state">正在加载财务数据...</div>}{financeView === 'orders' && !loading && !rows.length && <div className="table-state">暂无符合条件的财务记录。订单创建后会自动生成应收记录。</div>}
       {financeView === 'logistics' && <LogisticsFeeTab onNotify={onNotify} />}
       {financeView === 'other-costs' && <OtherCostTab onNotify={onNotify} />}
@@ -386,10 +393,10 @@ export default function FinancePage({ onNotify, initialOrderId, initialChannel, 
         </>}
       </div>
     </Modal>
-    <Modal open={payeeOpen} title={month ? `已收金额 · 按收款人（${month}，按下单月份）` : '已收金额 · 按收款人（全部月份）'} onClose={() => setPayeeOpen(false)} width={560}>
+    <Modal open={payeeOpen} title={rangeText ? `已收金额 · 按收款人（${rangeText}，按下单日期）` : '已收金额 · 按收款人（全部日期）'} onClose={() => setPayeeOpen(false)} width={560}>
       {payeeLoading ? <div className="table-state">正在加载收款明细...</div> : payeeRows && payeeRows.length > 0 ? <div className="finance-payee-breakdown">
         <div className="finance-payee-summary">
-          <div><span>{month ? '本期收款合计' : '收款合计'}</span><strong className="finance-positive">{money(payeeSummary.amountCents)}</strong></div>
+          <div><span>{rangeText ? '本期收款合计' : '收款合计'}</span><strong className="finance-positive">{money(payeeSummary.amountCents)}</strong></div>
           <div><span>收款笔数</span><strong>{payeeSummary.receiptCount}<small> 笔</small></strong></div>
           <div><span>收款人数</span><strong>{payeeSummary.payeeCount}<small> 个</small></strong></div>
         </div>
@@ -397,7 +404,7 @@ export default function FinancePage({ onNotify, initialOrderId, initialChannel, 
           <div className="finance-receipt-main"><strong>{row.payeeName}</strong><span>{row.receiptCount} 笔收款</span></div>
           <strong className="finance-positive">{money(row.amountCents)}</strong>
         </div>)}
-      </div> : <div className="table-state">{month ? `${month} 暂无收款记录。水单审核入账后可在此查看按收款人的分布。` : '暂无收款记录。水单审核入账后可在此查看按收款人的分布。'}</div>}
+      </div> : <div className="table-state">{rangeText ? `${rangeText} 暂无收款记录。水单审核入账后可在此查看按收款人的分布。` : '暂无收款记录。水单审核入账后可在此查看按收款人的分布。'}</div>}
     </Modal>
     <CompanyManager open={companyManagerOpen} companies={companies} onClose={() => setCompanyManagerOpen(false)} onChanged={async () => { await onCompaniesChanged?.(); await load(); }} onNotify={onNotify} />
   </div>;

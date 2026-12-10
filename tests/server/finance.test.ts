@@ -407,6 +407,13 @@ describe('财务模块', () => {
     const otherMonth = await authInject(app, { method: 'GET', url: '/api/finance/receipts/by-payee?month=2026-09' });
     expect(otherMonth.statusCode).toBe(200);
     expect(otherMonth.json().data.items).toEqual([]);
+    // 时间区间与月份口径一致：按订单下单日期落在区间内。
+    const rangeBreakdown = await authInject(app, { method: 'GET', url: '/api/finance/receipts/by-payee?dateFrom=2026-08-01&dateTo=2026-08-31' });
+    expect(rangeBreakdown.statusCode).toBe(200);
+    expect(rangeBreakdown.json().data.items).toEqual(breakdown.json().data.items);
+    const outsideRange = await authInject(app, { method: 'GET', url: '/api/finance/receipts/by-payee?dateFrom=2026-09-01&dateTo=2026-09-30' });
+    expect(outsideRange.statusCode).toBe(200);
+    expect(outsideRange.json().data.items).toEqual([]);
 
     const overview = await authInject(app, { method: 'GET', url: '/api/finance/orders' });
     expect(overview.json().data.stats).toMatchObject({ receivedCents: 14000 });
@@ -582,6 +589,11 @@ describe('财务列表按日期筛选', () => {
     expect(await orderIds('date=2026-08-21')).toEqual([day21]);
     expect(await orderIds('date=2026-09-01')).toEqual([]);
     expect(await orderIds('month=2026-08')).toEqual([day20, day21].sort((a, b) => a - b));
+    // 财务工作台已合并为时间区间：起止日期都包含在内。
+    expect(await orderIds('dateFrom=2026-08-21&dateTo=2026-08-31')).toEqual([day21]);
+    expect(await orderIds('dateFrom=2026-08-01&dateTo=2026-08-20')).toEqual([day20]);
+    expect(await orderIds('dateFrom=2026-08-20&dateTo=2026-08-21')).toEqual([day20, day21].sort((a, b) => a - b));
+    expect(await orderIds('dateFrom=2026-08-22&dateTo=2026-08-31')).toEqual([]);
     database.close();
   });
 

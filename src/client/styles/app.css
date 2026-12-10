@@ -5696,10 +5696,75 @@ select {
 .finance-toolbar .search-control { flex: 1 1 240px; min-width: 180px; }
 .finance-status-row { display: flex; align-items: center; gap: var(--space-3); }
 .month-control { display: inline-flex; align-items: center; gap: 4px; }
-.date-control { position: relative; display: inline-flex; align-items: center; gap: 4px; }
-.date-control-icon,
-.date-control-label { display: none; }
-.date-control .date-input { min-width: 132px; }
+/* 财务工作台的时间区间：工具条一个按钮，点开是同一本日历，点两下选起止日。 */
+.date-range-trigger {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 6px;
+  max-width: 260px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.date-range-trigger:hover { border-color: var(--color-accent-border); color: var(--color-accent); }
+.date-range-trigger.has-value { color: var(--color-text-strong); }
+.date-range-trigger > svg { flex: none; color: var(--color-accent); }
+.date-range-trigger-label { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.date-range-trigger-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.08);
+}
+.date-range-panel { display: grid; gap: 10px; }
+.date-range-presets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.date-range-preset {
+  padding: 7px 8px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.date-range-preset:hover { border-color: var(--color-accent-border); color: var(--color-accent); }
+.date-range-preset.is-active { border-color: var(--color-accent-border); background: var(--color-accent-soft); color: var(--color-accent); font-weight: 600; }
+.date-range-month { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.date-range-month strong { color: var(--color-text-strong); font-size: 13px; font-weight: 600; }
+.date-range-weekdays,
+.date-range-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.date-range-weekdays span { padding: 4px 0; color: var(--color-text-muted); font-size: 11px; text-align: center; }
+.date-range-day {
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.date-range-day:hover { background: var(--color-surface-subtle); }
+.date-range-day.is-today { box-shadow: inset 0 0 0 1px var(--color-accent-border); }
+.date-range-day.is-in-range { border-radius: 4px; background: var(--color-accent-soft); color: var(--color-accent); }
+.date-range-day.is-edge { background: var(--color-accent); color: #fff; font-weight: 600; }
+.date-range-day.is-edge:hover { background: var(--color-accent); }
+.date-range-hint { margin: 0; color: var(--color-text-muted); font-size: 11px; line-height: 1.4; }
+.date-range-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .month-control .month-input { width: auto; min-width: 118px; }
 /* 「全部 / 本月」「全部 / 按日期」这类时间范围切换按钮。
    原来是 28×28 的方块图标按钮：没有边框、两个字挤在一起，看不出是个可点的按钮。
@@ -7212,27 +7277,20 @@ select {
   .page-shell.finance-page { animation: none; }
   .finance-page { padding-top: calc(56px + env(safe-area-inset-top, 0px)); }
 
-  /* 两行排布：第一行「月份筛选 + 刷新」，第二行三个状态筛选三等分铺满。
+  /* 两行排布：第一行「时间区间 + 渠道 + 刷新」，第二行「公司档案」。
      搜索框已 fixed 脱离文档流，不占用网格单元。
-     这里必须显式指定行列：靠自动排布的话，占满整行的状态筛选会把刷新按钮挤到第三行。 */
+     这里必须显式指定行列：靠自动排布的话，整行元素会把刷新按钮挤到第三行。 */
   .finance-toolbar {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     align-items: center;
     gap: 6px 8px;
   }
-  /* 第一行：月份 + 渠道筛选 + 刷新，三者同高；第二行只放「公司档案」，铺满一行。 */
-  .finance-toolbar .month-control { grid-row: 1; grid-column: 1; min-width: 0; }
-  .finance-toolbar > select.toolbar-select { grid-row: 1; grid-column: 2; height: 32px; min-height: 32px; padding: 0 6px; font-size: 11.5px; }
-  .finance-toolbar > .icon-button { grid-row: 1; grid-column: 3; }
-  .finance-toolbar > .finance-month-hint { display: none; }
-  /* 日期筛选空着时也是一整行空白框，看起来像坏掉的控件。手机端把它压成
-     「日历图标 + 按下单日期」的紧凑胶囊，和公司档案并排占一行；实际日期值仍由
-     透明覆盖的原生 date input 负责选择，点任意位置都会拉起系统日期选择器。 */
-  .finance-toolbar > .date-control {
-    grid-row: 2;
+  /* 第一行：时间区间按钮 + 渠道筛选 + 刷新，三者同高。 */
+  .finance-toolbar > .date-range-trigger {
+    grid-row: 1;
     grid-column: 1;
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
@@ -7244,44 +7302,29 @@ select {
     border-radius: var(--radius-ui);
     background: var(--erp-surface);
     color: var(--erp-text-2);
+    font: inherit;
     font-size: 11.5px;
-  }
-  .finance-toolbar > .date-control:focus-within {
-    border-color: var(--color-focus);
-    box-shadow: 0 0 0 3px var(--color-focus-ring);
-  }
-  .finance-toolbar > .date-control.has-value { color: var(--erp-text); }
-  .finance-toolbar > .date-control .date-control-icon {
-    display: block;
-    flex: none;
-    color: var(--color-accent);
-  }
-  .finance-toolbar > .date-control .date-control-label {
-    display: block;
-    overflow: hidden;
-    min-width: 0;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .finance-toolbar > .date-control .date-input {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    min-width: 0;
-    opacity: 0;
     cursor: pointer;
   }
-  .finance-toolbar > .date-control .date-control-clear {
-    position: relative;
-    z-index: 1;
+  .finance-toolbar > .date-range-trigger.has-value { color: var(--erp-text); }
+  .finance-toolbar > .date-range-trigger > svg { flex: none; color: var(--color-accent); }
+  .finance-toolbar > .date-range-trigger .date-range-trigger-label { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .finance-toolbar > .date-range-trigger .date-range-trigger-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex: none;
-    width: 24px;
-    height: 24px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.08);
   }
+  .finance-toolbar > select.toolbar-select { grid-row: 1; grid-column: 2; height: 32px; min-height: 32px; padding: 0 6px; font-size: 11.5px; }
+  .finance-toolbar > .icon-button { grid-row: 1; grid-column: 3; }
   .finance-toolbar > .finance-company-mobile-button {
     grid-row: 2;
-    grid-column: 2 / -1;
+    grid-column: 1 / -1;
+    justify-self: start;
     display: inline-flex;
     width: auto;
     height: 32px;
@@ -7312,9 +7355,6 @@ select {
     opacity: 0;
     pointer-events: none;
   }
-
-  /* 月份输入框吃掉第一行的剩余宽度（要显示「2026-09」才够看） */
-  .finance-toolbar .month-control .month-input { flex: 1 1 auto; width: auto; min-width: 0; }
 
   /* 付款 / 水单 / 发票三个状态筛选平铺成一行。
      原来是 2 列栅格，三个 select 会被折成「2 + 1」两行，多占一行高度；这里三等分铺满，

@@ -1737,10 +1737,12 @@ export async function uploadFinanceProof(orderId: number | string, file: File, i
 
 export function updateFinanceProof(id: number, input: Record<string, unknown>) { return request<PaymentProofRecord & { url: string }>(`/api/finance/proofs/${id}`, { method: 'PUT', body: JSON.stringify(input) }); }
 export function approveFinanceProof(id: number, payeeName = '') { return request<ApiFinanceDetail>(`/api/finance/proofs/${id}/approve`, { method: 'POST', body: JSON.stringify({ payeeName }) }); }
-export function listReceivedByPayee(month?: string, channel?: OrderChannel) {
+export function listReceivedByPayee(params: { month?: string; dateFrom?: string; dateTo?: string; channel?: OrderChannel } = {}) {
   const query = new URLSearchParams();
-  if (month) query.set('month', month);
-  if (channel) query.set('channel', channel);
+  if (params.month) query.set('month', params.month);
+  if (params.dateFrom) query.set('dateFrom', params.dateFrom);
+  if (params.dateTo) query.set('dateTo', params.dateTo);
+  if (params.channel) query.set('channel', params.channel);
   const suffix = query.toString();
   return request<{ items: PayeeBreakdownRow[] }>(`/api/finance/receipts/by-payee${suffix ? `?${suffix}` : ''}`);
 }

@@ -35,7 +35,7 @@ test.describe('财务管理工作台', () => {
     await expect(page.getByRole('button', { name: '财务', exact: true })).toBeVisible();
     await page.getByRole('button', { name: '财务', exact: true }).click();
 
-    // 财务页已移除左侧筛选器，只保留搜索、月份导航和列设置。
+    // 财务页已移除左侧筛选器，只保留搜索、时间区间（起止日期）和列设置。
     await expect(page.getByText('本期应收')).toBeVisible();
     await expect(page.getByText('待审核水单')).toBeVisible();
     await expect(page.getByRole('textbox', { name: '搜索订单号或客户' })).toBeVisible();
@@ -49,6 +49,94 @@ test.describe('财务管理工作台', () => {
       await expect(page.getByRole('dialog', { name: /财务详情/ })).toBeVisible();
       await expect(page.getByText('线上收款', { exact: true })).toBeVisible();
       await expect(page.getByText('发票跟踪', { exact: true })).toBeVisible();
+    }
+  });
+
+  test('时间区间筛选：起止日期合并原来的月份和单日筛选', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const stamp = Date.now();
+    const today = dateInputValue();
+    const now = new Date();
+    const previousMonthFirst = dateInputValue(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+    const todayName = `E2E-RANGE-T-${stamp}`;
+    const previousName = `E2E-RANGE-O-${stamp}`;
+    const orderIds: number[] = [];
+    const customerIds: number[] = [];
+    const createOrder = async (name: string, orderedAt: string) => {
+      const customerResponse = await page.request.post('/api/customers', {
+        data: { name, contactName: 'E2E 区间', contactPhone: '13800000000', shippingInfo: '北京市朝阳区' },
+      });
+      expect(customerResponse.ok()).toBeTruthy();
+      const customer = (await customerResponse.json()).data;
+      customerIds.push(Number(customer.id));
+      const orderResponse = await page.request.post('/api/orders', {
+        data: {
+          orderNo: '',
+          orderedAt,
+          customerId: customer.id,
+          recipientName: name,
+          recipientInfo: '北京市朝阳区',
+          items: [{ name: 'E2E 区间产品', quantity: 1, packCount: 1, unitPriceCents: 1000 }],
+        },
+      });
+      expect(orderResponse.ok()).toBeTruthy();
+      const order = (await orderResponse.json()).data;
+      orderIds.push(Number(order.id ?? order.order_id));
+      return String(order.order_no);
+    };
+
+    try {
+      const todayOrderNo = await createOrder(todayName, today);
+      const previousOrderNo = await createOrder(previousName, previousMonthFirst);
+
+      await page.goto('/');
+      await page.getByRole('button', { name: '财务', exact: true }).click();
+      const todayRow = page.locator('.finance-table-desktop tbody tr', { hasText: todayOrderNo });
+      const previousRow = page.locator('.finance-table-desktop tbody tr', { hasText: previousOrderNo });
+
+      // 默认「本月 1 号 ~ 今天」：只出现本月订单。
+      await expect(todayRow).toHaveCount(1);
+      await expect(previousRow).toHaveCount(0);
+
+      const trigger = page.getByRole('button', { name: '按下单日期区间筛选' });
+      const panel = page.getByRole('dialog', { name: '按下单日期区间筛选' });
+
+      // 快捷项「上月」：只剩上月订单。
+      await trigger.click();
+      await panel.getByRole('button', { name: '上月', exact: true }).click();
+      await expect(panel).toBeHidden();
+      await expect(previousRow).toHaveCount(1);
+      await expect(todayRow).toHaveCount(0);
+
+      // 「全部」：两笔都在。
+      await trigger.click();
+      await panel.getByRole('button', { name: '全部', exact: true }).click();
+      await expect(panel).toBeHidden();
+      await expect(todayRow).toHaveCount(1);
+      await expect(previousRow).toHaveCount(1);
+
+      // 同一个日历里点两下（同一天）= 原来的单日筛选。
+      await trigger.click();
+      await panel.getByRole('button', { name: today, exact: true }).click();
+      await expect(panel).toBeVisible();
+      await panel.getByRole('button', { name: today, exact: true }).click();
+      await expect(panel).toBeHidden();
+      await expect(todayRow).toHaveCount(1);
+      await expect(previousRow).toHaveCount(0);
+
+      // 手机端同样是「按钮 → 日历」，点快捷项后收起。
+      await page.setViewportSize({ width: 390, height: 844 });
+      const mobileTrigger = page.getByRole('button', { name: '按下单日期区间筛选' });
+      await expect(mobileTrigger).toBeVisible();
+      await mobileTrigger.click();
+      const mobilePanel = page.getByRole('dialog', { name: '按下单日期区间筛选' });
+      await expect(mobilePanel).toBeVisible();
+      await mobilePanel.getByRole('button', { name: '上月', exact: true }).click();
+      await expect(mobilePanel).toBeHidden();
+      await expect(mobileTrigger).toContainText('上月');
+    } finally {
+      for (const orderId of orderIds) await page.request.delete(`/api/orders/${orderId}`);
+      for (const customerId of customerIds) await page.request.delete(`/api/customers/${customerId}`);
     }
   });
 

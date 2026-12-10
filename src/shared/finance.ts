@@ -159,6 +159,9 @@ export interface FinanceListFilters {
   month?: string;
   /** 按订单日期筛选，格式 YYYY-MM-DD；有值时优先于月份 */
   date?: string;
+  /** 按下单日期区间筛选（含首尾），格式 YYYY-MM-DD；财务工作台使用区间，不再单独传 month/date */
+  dateFrom?: string;
+  dateTo?: string;
   /** 订单渠道；为空表示不限 */
   channel?: OrderChannel;
   paymentStatus?: FinancePaymentStatus;

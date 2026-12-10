@@ -1,9 +1,9 @@
 import { ListFilter, X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { dateInputValue } from '../../../shared/date-input';
 import type { OrderStatus } from '../OrderForm';
 import { STATUS_FILTER_OPTIONS } from '../StatusCards';
 import AnchoredPopover from '../AnchoredPopover';
+import { RangeCalendar, ORDER_RANGE_PRESETS } from '../DateRangePicker';
 
 export interface OrdersFilterPanelProps {
   dateFrom?: string;
@@ -11,63 +11,49 @@ export interface OrdersFilterPanelProps {
   statusFilter?: OrderStatus[];
   /** 只看成本没核对完整的订单。 */
   costPending?: boolean;
+  /** 平台来源筛选：'1688' / 'manual'；未设置表示不限。 */
+  platform?: string;
+  /** 标签筛选候选与已选。 */
+  tags?: Array<{ id: number; name: string; color: string }>;
+  tagIds?: number[];
   counts?: Partial<Record<'all' | OrderStatus, number>>;
-  onChange: (patch: { dateFrom?: string; dateTo?: string; statusFilter?: OrderStatus[]; costPending?: boolean }) => void;
+  onChange: (patch: { dateFrom?: string; dateTo?: string; statusFilter?: OrderStatus[]; costPending?: boolean; platform?: string; tagIds?: number[] }) => void;
 }
+
+const PLATFORM_OPTIONS: Array<{ key: string; label: string }> = [
+  { key: '', label: '全部来源' },
+  { key: '1688', label: '1688' },
+  { key: 'manual', label: '手工单' },
+];
 
 const TOTAL_STATUSES = STATUS_FILTER_OPTIONS.length;
 
-function dayOffset(days: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  return dateInputValue(date);
-}
-
-function monthStart(): string {
-  return `${dateInputValue().slice(0, 8)}01`;
-}
-
-const TIME_PRESETS: Array<{ key: string; label: string; range: () => { dateFrom?: string; dateTo?: string } }> = [
-  { key: 'all', label: '全部时间', range: () => ({}) },
-  { key: 'today', label: '今天', range: () => ({ dateFrom: dateInputValue(), dateTo: dateInputValue() }) },
-  { key: 'week', label: '近 7 天', range: () => ({ dateFrom: dayOffset(-6), dateTo: dateInputValue() }) },
-  { key: 'month', label: '本月', range: () => ({ dateFrom: monthStart(), dateTo: dateInputValue() }) },
-];
-
-function detectTimePreset(dateFrom?: string, dateTo?: string): string {
-  if (!dateFrom && !dateTo) return 'all';
-  return TIME_PRESETS.find((preset) => {
-    const range = preset.range();
-    return range.dateFrom === dateFrom && range.dateTo === dateTo;
-  })?.key ?? 'custom';
-}
-
-/** 订单筛选：时间（快捷 + 自定义）和状态多选放在同一个面板，工具条只留一个「筛选」入口。 */
-export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, costPending, counts = {}, onChange }: OrdersFilterPanelProps) {
+/** 订单筛选：时间（日历两下选区间）和状态多选放在同一个面板，工具条只留一个「筛选」入口。 */
+export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, costPending, platform, tags = [], tagIds, counts = {}, onChange }: OrdersFilterPanelProps) {
   const anchorRef = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState('');
   const [draftTo, setDraftTo] = useState('');
   const [draftStatuses, setDraftStatuses] = useState<OrderStatus[]>(STATUS_FILTER_OPTIONS.map((option) => option.key));
   const [draftCostPending, setDraftCostPending] = useState(false);
+  const [draftPlatform, setDraftPlatform] = useState('');
+  const [draftTagIds, setDraftTagIds] = useState<number[]>([]);
 
   const timeActive = Boolean(dateFrom || dateTo);
   const statusActive = Boolean(statusFilter && statusFilter.length > 0 && statusFilter.length < TOTAL_STATUSES);
   const costActive = Boolean(costPending);
-  const activeCount = (timeActive ? 1 : 0) + (statusActive ? 1 : 0) + (costActive ? 1 : 0);
-  const activePreset = detectTimePreset(dateFrom, dateTo);
+  const platformActive = Boolean(platform);
+  const tagActive = Boolean(tagIds && tagIds.length > 0);
+  const activeCount = (timeActive ? 1 : 0) + (statusActive ? 1 : 0) + (costActive ? 1 : 0) + (platformActive ? 1 : 0) + (tagActive ? 1 : 0);
 
   const openPanel = () => {
     setDraftFrom(dateFrom ?? '');
     setDraftTo(dateTo ?? '');
     setDraftStatuses(statusFilter ?? STATUS_FILTER_OPTIONS.map((option) => option.key));
     setDraftCostPending(Boolean(costPending));
+    setDraftPlatform(platform ?? '');
+    setDraftTagIds(tagIds ?? []);
     setOpen(true);
-  };
-  const choosePreset = (key: string) => {
-    const range = TIME_PRESETS.find((preset) => preset.key === key)?.range() ?? {};
-    setDraftFrom(range.dateFrom ?? '');
-    setDraftTo(range.dateTo ?? '');
   };
   const apply = () => {
     const range = draftFrom && draftTo && draftFrom > draftTo ? { dateFrom: draftTo, dateTo: draftFrom } : { dateFrom: draftFrom || undefined, dateTo: draftTo || undefined };
@@ -75,11 +61,13 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, cost
       ...range,
       statusFilter: draftStatuses.length === 0 || draftStatuses.length === TOTAL_STATUSES ? undefined : draftStatuses,
       costPending: draftCostPending || undefined,
+      platform: draftPlatform || undefined,
+      tagIds: draftTagIds.length ? draftTagIds : undefined,
     });
     setOpen(false);
   };
   const reset = () => {
-    onChange({ dateFrom: undefined, dateTo: undefined, statusFilter: undefined, costPending: undefined });
+    onChange({ dateFrom: undefined, dateTo: undefined, statusFilter: undefined, costPending: undefined, platform: undefined, tagIds: undefined });
     setOpen(false);
   };
 
@@ -97,15 +85,11 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, cost
       <span>{activeCount ? `筛选 ${activeCount}` : '筛选'}</span>
       {activeCount > 0 && <span className="orders-date-filter-clear" role="button" aria-label="清除筛选" title="清除筛选" onClick={(event) => { event.stopPropagation(); reset(); }}><X size={12} /></span>}
     </button>
-    {open && anchorRef.current && <AnchoredPopover anchor={anchorRef.current} width={286} maxHeight={520} onClose={() => setOpen(false)}>
+    {open && anchorRef.current && <AnchoredPopover anchor={anchorRef.current} width={286} maxHeight={620} onClose={() => setOpen(false)}>
       <div className="orders-filter-panel" role="dialog" aria-label="筛选订单">
         <section className="orders-filter-section">
           <strong>下单时间</strong>
-          <div className="orders-date-presets">{TIME_PRESETS.map((preset) => <button key={preset.key} type="button" className={activePreset === preset.key ? 'is-active' : undefined} onClick={() => choosePreset(preset.key)}>{preset.label}</button>)}</div>
-          <div className="orders-filter-range">
-            <label>开始<input type="date" value={draftFrom} max={draftTo || undefined} onChange={(event) => setDraftFrom(event.target.value)} /></label>
-            <label>结束<input type="date" value={draftTo} min={draftFrom || undefined} onChange={(event) => setDraftTo(event.target.value)} /></label>
-          </div>
+          <RangeCalendar inline value={{ from: draftFrom, to: draftTo }} presets={ORDER_RANGE_PRESETS} ariaLabel="下单时间区间" onChange={(range) => { setDraftFrom(range.from); setDraftTo(range.to); }} />
         </section>
         <section className="orders-filter-section">
           <div className="orders-status-panel-head"><strong>订单状态</strong><button type="button" onClick={() => setDraftStatuses(STATUS_FILTER_OPTIONS.map((option) => option.key))}>全选</button></div>
@@ -130,6 +114,21 @@ export default function OrdersFilterPanel({ dateFrom, dateTo, statusFilter, cost
           </label>
           <p className="orders-status-panel-hint">列出产品行或整单还没勾「已核对」的订单；拆分子单按各自成本判断。</p>
         </section>
+        <section className="orders-filter-section">
+          <strong>来源</strong>
+          <div className="orders-date-presets">{PLATFORM_OPTIONS.map((option) => <button key={option.key || 'all'} type="button" className={draftPlatform === option.key ? 'is-active' : undefined} onClick={() => setDraftPlatform(option.key)}>{option.label}</button>)}</div>
+          <p className="orders-status-panel-hint">1688 为平台同步单，手工单为工作台自建；「全部来源」不限。</p>
+        </section>
+        {tags.length > 0 && <section className="orders-filter-section">
+          <div className="orders-status-panel-head"><strong>标签</strong><button type="button" onClick={() => setDraftTagIds([])}>全部</button></div>
+          <div className="orders-filter-statuses">
+            {tags.map((tag) => <label key={tag.id} className="orders-status-option">
+              <input type="checkbox" checked={draftTagIds.includes(tag.id)} onChange={(event) => setDraftTagIds((current) => event.target.checked ? [...current, tag.id] : current.filter((id) => id !== tag.id))} />
+              <span style={{ color: tag.color || undefined }}>{tag.name}</span>
+            </label>)}
+          </div>
+          <p className="orders-status-panel-hint">命中任一已选标签即入选。</p>
+        </section>}
         <div className="orders-date-actions">
           <button type="button" className="button button-secondary" onClick={reset}>清除</button>
           <button type="button" className="button button-primary" onClick={apply}>应用</button>

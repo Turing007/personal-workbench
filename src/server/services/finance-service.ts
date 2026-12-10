@@ -138,8 +138,8 @@ export class FinanceService {
     return this.repository.list(filters);
   }
 
-  listPayeeBreakdown(month?: string, channel?: string): PayeeBreakdownRow[] {
-    return this.repository.listPayeeBreakdown(month, channel);
+  listPayeeBreakdown(filters: { month?: string; channel?: string; dateFrom?: string; dateTo?: string } = {}): PayeeBreakdownRow[] {
+    return this.repository.listPayeeBreakdown(filters);
   }
 
   listProofs(filters: import('../../shared/finance.js').FinanceProofListFilters = {}) {

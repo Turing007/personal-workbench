@@ -2012,8 +2012,7 @@
   }
 
   .finance-page .finance-toolbar .search-control input,
-  .finance-page .finance-toolbar .toolbar-select,
-  .finance-page .finance-toolbar .month-input {
+  .finance-page .finance-toolbar .toolbar-select {
     height: 30px;
     border-color: var(--erp-border);
     box-shadow: none;
@@ -5158,8 +5157,7 @@
   }
 }
 
-/* ===== 订单列表时间筛选 ===== */
-.orders-date-filter,
+/* ===== 订单列表筛选入口 ===== */
 .orders-status-filter {
   display: inline-flex;
   align-items: center;
@@ -5174,10 +5172,8 @@
   cursor: pointer;
 }
 
-.orders-date-filter:hover,
 .orders-status-filter:hover { border-color: var(--color-accent-border); color: var(--color-accent); }
 
-.orders-date-filter.is-active,
 .orders-status-filter.is-active {
   border-color: var(--color-accent-border);
   background: var(--color-accent-soft);
@@ -5195,8 +5191,6 @@
   background: rgba(0, 0, 0, 0.08);
   color: inherit;
 }
-
-.orders-date-panel { display: grid; gap: 8px; }
 
 .orders-date-presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 
@@ -5218,20 +5212,17 @@
   font-weight: 600;
 }
 
-.orders-date-custom-field { display: grid; gap: 4px; color: var(--color-text-secondary); font-size: 11px; }
-
-.orders-date-custom-field input {
-  width: 100%;
-  padding: 6px 8px;
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-control);
-  background: var(--control-bg);
-  color: var(--color-text);
-  font: inherit;
-  font-size: 12px;
-}
-
 .orders-date-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* 筛选面板加了日历后更高：把「清除/应用」钉在面板底部，滚到状态也随时能点。 */
+.orders-filter-panel .orders-date-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding-top: 8px;
+  background: var(--color-surface);
+  box-shadow: 0 -1px 0 var(--color-border);
+}
 
 /* 线上渠道同时保留「快速建单 / 新建订单」两个入口，窄屏也并排显示不收起。 */
 .orders-create-actions { display: flex; align-items: center; gap: 8px; }
@@ -5278,8 +5269,5 @@
 .orders-filter-panel { display: grid; gap: 10px; }
 .orders-filter-section { display: grid; gap: 7px; }
 .orders-filter-section > strong { color: var(--color-text); font-size: 12px; }
-.orders-filter-range { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.orders-filter-range label { display: grid; gap: 4px; color: var(--color-text-secondary); font-size: 11px; }
-.orders-filter-range input { width: 100%; padding: 6px 8px; border: 1px solid var(--color-border-control); border-radius: var(--radius-control); background: var(--control-bg); color: var(--color-text); font: inherit; font-size: 12px; }
 .orders-filter-statuses { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
 .orders-filter-statuses .orders-status-option { padding: 4px; }

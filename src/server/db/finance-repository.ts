@@ -394,6 +394,17 @@ export class FinanceRepository {
       conditions.push("substr(o.ordered_at, 1, 10) = ?");
       values.push(date);
     }
+    // 时间区间（含首尾）：财务工作台把原来的月份/单日筛选合并成起止区间。
+    const dateFrom = filters.dateFrom?.trim();
+    if (dateFrom) {
+      conditions.push("substr(o.ordered_at, 1, 10) >= ?");
+      values.push(dateFrom);
+    }
+    const dateTo = filters.dateTo?.trim();
+    if (dateTo) {
+      conditions.push("substr(o.ordered_at, 1, 10) <= ?");
+      values.push(dateTo);
+    }
     if (filters.channel) {
       conditions.push('o.channel = ?');
       values.push(filters.channel);
@@ -644,18 +655,28 @@ export class FinanceRepository {
    * 按收款人汇总收款额。退款记录不填收款人，无法归属到人，
    * 因此这里保持“收款合计”口径（净额请看公司汇总/订单财务）。
    */
-  listPayeeBreakdown(month?: string, channel?: string): PayeeBreakdownRow[] {
+  listPayeeBreakdown(filters: { month?: string; channel?: string; dateFrom?: string; dateTo?: string } = {}): PayeeBreakdownRow[] {
     const values: Array<string | number> = [ONLINE_RECEIPT_PAYEE];
-    // 与统计卡片的“已收金额”口径一致：按订单下单月份过滤，而不是实际收款月份。
+    // 与统计卡片的“已收金额”口径一致：按订单下单日期过滤，而不是实际收款日期。
     const conditions: string[] = [];
-    const trimmed = month?.trim();
-    if (trimmed) {
+    const month = filters.month?.trim();
+    if (month) {
       conditions.push('substr(o.ordered_at, 1, 7) = ?');
-      values.push(trimmed);
+      values.push(month);
     }
-    if (channel) {
+    const dateFrom = filters.dateFrom?.trim();
+    if (dateFrom) {
+      conditions.push('substr(o.ordered_at, 1, 10) >= ?');
+      values.push(dateFrom);
+    }
+    const dateTo = filters.dateTo?.trim();
+    if (dateTo) {
+      conditions.push('substr(o.ordered_at, 1, 10) <= ?');
+      values.push(dateTo);
+    }
+    if (filters.channel) {
       conditions.push('o.channel = ?');
-      values.push(channel);
+      values.push(filters.channel);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     // 收款人口径与列表一致：线上固定公司；对私取水单收款人；对公取公司。
