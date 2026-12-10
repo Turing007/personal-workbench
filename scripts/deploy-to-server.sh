@@ -172,6 +172,7 @@ tar -czf "$ARCHIVE" -C "$ROOT" \
   --exclude=node_modules \
   --exclude=dist \
   --exclude=data \
+  --exclude=data-preview \
   --exclude=test-results \
   --exclude=playwright-report \
   --exclude=.git \
@@ -197,6 +198,14 @@ tar -czf "$ARCHIVE" -C "$ROOT" \
 PACKAGE_SIZE="$(du -h "$ARCHIVE" | cut -f1)"
 PACKAGE_FILES="$(tar -tzf "$ARCHIVE" | wc -l | tr -d ' ')"
 echo "    包大小 ${PACKAGE_SIZE}，${PACKAGE_FILES} 个文件"
+# 2026-12-11 事故：预览沙箱 data-preview 没被排除，部署包涨到 1.4G，配合构建缓存把磁盘写满。
+# 正常源码包是 1MB 级别，超过 100MB 必是误含数据目录，直接拦下。
+PACKAGE_KB="$(du -k "$ARCHIVE" | cut -f1)"
+if [ "$PACKAGE_KB" -gt 102400 ]; then
+  echo "!! 部署包异常偏大（${PACKAGE_SIZE}，正常约 1MB），多半是误含了数据/预览目录。" >&2
+  echo "   检查 tar --exclude 清单（如 data-preview、vibe_images），修正后重跑。" >&2
+  exit 1
+fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
   echo "==> dry-run：预检与打包均通过，未连接服务器。"
@@ -219,10 +228,10 @@ case "$AVAIL_KB" in
   *)
     AVAIL_GB=$((AVAIL_KB / 1024 / 1024))
     if [ "$AVAIL_KB" -lt 1048576 ]; then
-      echo "!! 服务器根分区只剩 ${AVAIL_GB}GB，构建镜像和快照可能失败。先清理: docker image prune -af" >&2
+      echo "!! 服务器根分区只剩 ${AVAIL_GB}GB，构建镜像和快照可能失败。先清理: docker builder prune -af && docker image prune -af" >&2
       exit 1
     elif [ "$AVAIL_KB" -lt 3145728 ]; then
-      echo "    ! 服务器根分区只剩 ${AVAIL_GB}GB，建议先清理悬空镜像: docker image prune -f"
+      echo "    ! 服务器根分区只剩 ${AVAIL_GB}GB，建议先清理构建缓存: docker builder prune -af"
     else
       echo "    服务器磁盘余量 ${AVAIL_GB}GB"
     fi

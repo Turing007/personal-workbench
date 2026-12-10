@@ -81,6 +81,9 @@ for _ in $(seq 1 40); do
     # 每次构建都会留下悬空层，不在发布路径清理的话磁盘会慢慢被吃满。
     # 只删无标签镜像，不影响正在运行的服务与其他项目的镜像。
     docker image prune -f >/dev/null 2>&1 || true
+    # 2026-12-11 事故：BuildKit 构建缓存长期堆在 overlay2（约 20G），把 40G 盘吃满导致停机。
+    # image prune 清不掉这部分，必须 builder prune；保留最近 7 天缓存，兼顾构建速度与磁盘余量。
+    docker builder prune --filter until=168h -f >/dev/null 2>&1 || true
     exit 0
   fi
   sleep 3
