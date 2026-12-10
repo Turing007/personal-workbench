@@ -138,9 +138,10 @@ export class OrderSplitMergeService {
         }
         const status = text(detail.status);
         if (!SPLIT_SOURCE_STATUSES.has(status)) {
-          throw new Error('当前订单状态不能拆分；已合并、已拆分、发货中或已发货的订单不能拆分');
+          throw new Error('当前订单状态不能拆分；已拆分、发货中或已发货的订单不能拆分');
         }
-        if (this.repositories.hasFinanceChildren(orderId)) throw new Error('该订单已有拆分子单，不能再次拆分');
+        // 合并过的订单可以再次拆分：merged / merged_back 的归档子单不算“已有拆分子单”。
+        if (this.repositories.hasActiveFinanceChildren(orderId)) throw new Error('该订单已有拆分子单，不能再次拆分');
         const rows = itemsOf(detail);
         this.assertNoShipment(orderId, rows, '拆分');
 

@@ -851,3 +851,41 @@ describe('标贴流水冲销', () => {
     database.close();
   });
 });
+
+describe('合并过的订单可以再次拆分', () => {
+  it('归档的合并子单不再阻挡拆分；拆分后应收仍留在主单', async () => {
+    const { app, database } = await makeContext();
+    const a = await createOrder(app, { orderNo: 'SO-MRG-SPLIT-A' });
+    const b = await createOrder(app, {
+      orderNo: 'SO-MRG-SPLIT-B',
+      items: [{ name: '产品B', sku: 'B-001', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 1, unitPriceCents: 1000 }],
+    });
+    const merged = await app.inject({ method: 'POST', url: '/api/orders/merge', payload: { orderIds: [a.id, b.id], masterOrderId: a.id } });
+    expect(merged.statusCode).toBe(200);
+    const masterDetail = (await app.inject({ method: 'GET', url: `/api/orders/${a.id}` })).json().data;
+    const items = masterDetail.items as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(2);
+
+    const split = await app.inject({ method: 'POST', url: `/api/orders/${a.id}/split`, payload: { groups: [
+      { items: [{ orderItemId: items[0].id, quantity: 1 }] },
+      { items: [{ orderItemId: items[0].id, quantity: 1 }, { orderItemId: items[1].id, quantity: 1 }] },
+    ] } });
+    expect(split.statusCode).toBe(201);
+    const data = split.json().data;
+    expect(data.order.status).toBe('split');
+    expect(data.order.amount_cents).toBe(3000);
+    expect(data.splitOrderIds).toHaveLength(2);
+    const fin = database.prepare('SELECT receivable_cents, outstanding_cents FROM order_finance WHERE order_id = ?').get(a.id);
+    expect(fin).toMatchObject({ receivable_cents: 3000, outstanding_cents: 3000 });
+    // 归档的合并子单保持原状，不影响新子单。
+    expect(database.prepare("SELECT COUNT(*) AS count FROM orders WHERE merged_into_order_id = ? AND status = 'merged'").get(a.id)).toMatchObject({ count: 1 });
+
+    // 已拆分的订单仍不能再次拆分。
+    const again = await app.inject({ method: 'POST', url: `/api/orders/${a.id}/split`, payload: { groups: [
+      { items: [{ orderItemId: items[0].id, quantity: 1 }] },
+      { items: [{ orderItemId: items[0].id, quantity: 1 }] },
+    ] } });
+    expect(again.statusCode).toBe(400);
+    database.close();
+  });
+});

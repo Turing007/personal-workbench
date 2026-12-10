@@ -1,12 +1,13 @@
 /**
  * 订单成本/毛利口径（财务列表、财务详情、订单列表汇总共用）。
  * 拆分把产品行移到了子单，主单只保留财务；成本核算必须按「主单 + 有效子单」汇总。
- * 有效子单：还挂在主单下的拆分子单；合并回主单（merged_back）的行已经并回主单，不能重复计算。
+ * 有效子单：还挂在主单下的拆分子单。merged / merged_back 是合并归档的订单，
+ * 产品行已经并回主单（原行仅留审计），不能再参与成本汇总，否则会重复计算。
  * 使用方需保证查询里 orders 的别名为 o。
  */
 export const GROUP_CHILD_ORDER_SQL = `(
   SELECT child.id FROM orders child
-  WHERE child.split_from_order_id = o.id AND child.status <> 'merged_back'
+  WHERE child.split_from_order_id = o.id AND child.status NOT IN ('merged', 'merged_back')
 )`;
 export const GROUP_ITEM_SCOPE_SQL = `(oi.order_id = o.id OR oi.order_id IN ${GROUP_CHILD_ORDER_SQL})`;
 export const ORDER_ITEM_COST_SQL = `(
@@ -49,3 +50,4 @@ export const ORDER_COST_PENDING_SQL = `(
     OR EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.cost_confirmed, 0) = 0)
   )
 )`;
+

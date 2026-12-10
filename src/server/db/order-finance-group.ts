@@ -66,8 +66,8 @@ export function resolveFinanceMasterOrderId(database: DatabaseSync, orderId: num
 export function getFinanceGroupContext(database: DatabaseSync, orderId: number): FinanceGroupContext {
   const masterOrderId = resolveFinanceMasterOrderId(database, orderId);
   const children = database
-    // merged / merged_back 是已合并归档的记录，不再参与财务组（金额已并入主单）。
-    .prepare("SELECT id FROM orders WHERE finance_master_order_id = ? AND status NOT IN ('merged', 'merged_back') ORDER BY id")
+    // 财务组包含所有挂靠订单：合并归档单的收款/水单记录留在原单上，汇总时必须算进来。
+    .prepare('SELECT id FROM orders WHERE finance_master_order_id = ? ORDER BY id')
     .all(masterOrderId) as Array<{ id?: unknown }>;
   const orderIds = [masterOrderId];
   for (const row of children) {

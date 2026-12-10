@@ -1653,6 +1653,11 @@ export class DatabaseRepositories {
     return this.database.prepare('SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? LIMIT 1').get(orderId) !== undefined;
   }
 
+  /** 有效财务子单：排除 merged / merged_back 的归档记录（金额已并入主单，不阻挡再次拆分）。 */
+  hasActiveFinanceChildren(orderId: number): boolean {
+    return this.database.prepare("SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? AND status NOT IN ('merged', 'merged_back') LIMIT 1").get(orderId) !== undefined;
+  }
+
   /** 设置拆分来源、合并去向和财务主单；null 明确清空，undefined 保持原值。 */
   setOrderArchiveLinks(
     orderId: number,
