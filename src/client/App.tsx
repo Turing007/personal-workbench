@@ -16,6 +16,7 @@ import type { OrderContractDraft, OrderDraft, OrderItemDraft, OrderStatus } from
 import type { ProductRecord } from './components/ProductEditor';
 import type { Customer } from '../shared/customers';
 import { normalizePaymentPolicy } from '../shared/payment-policy';
+import { dateInputValue } from '../shared/date-input';
 import type { Company } from '../shared/companies';
 import OrdersPage, { fallbackLabels, type OrdersListQuery } from './pages/OrdersPage';
 import { getBatchAdvancePlan, getOrderRollbackAction, type BatchAdvanceAction } from './order-workflow';
@@ -198,7 +199,14 @@ function initialOrdersQuery(): OrdersListQuery {
     const saved = window.localStorage.getItem(ORDERS_CHANNEL_STORAGE_KEY);
     if (saved === 'online' || saved === 'offline') channel = saved;
   } catch { /* localStorage 不可用时默认线上 */ }
-  return { channel, statuses: [], q: '', page: 1, pageSize: ORDERS_PAGE_SIZE };
+  // 默认只看近 30 天滚动窗口：拉多了列表慢；用户可在筛选面板改时间或选「全部时间」。
+  const end = new Date();
+  const start = new Date(end.getTime() - 29 * 24 * 60 * 60 * 1000);
+  return {
+    channel, statuses: [], q: '',
+    dateFrom: dateInputValue(start), dateTo: dateInputValue(end),
+    page: 1, pageSize: ORDERS_PAGE_SIZE,
+  };
 }
 
 interface WorkbenchProps {
