@@ -174,11 +174,8 @@ export class Platform1688SyncService {
     return true;
   }
 
-  /**
-   * 保存商品级设置：主机关联一次覆盖该商品全部规格（镜像到所有 SKU 行）；
-   * 电池容量/充电器用于弹窗里按固定值推算组合规格价。
-   */
-  saveProductSettings(productId: string, patch: { systemProductId?: number | null; batteryCapacity?: number; chargerId?: string }): boolean {
+  /** 保存商品级设置：主机关联一次覆盖该商品全部规格（镜像到所有 SKU 行）。 */
+  saveProductSettings(productId: string, patch: { systemProductId?: number | null }): boolean {
     if (!productId || !this.repo.productExists(productId)) return false;
     this.repo.saveProductSettings(productId, patch);
     if (patch.systemProductId !== undefined) this.repo.applySkuLinksToOrderItems();

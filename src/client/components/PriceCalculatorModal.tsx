@@ -41,6 +41,7 @@ import {
 } from '../../shared/price-calculator';
 
 import { rememberedMarkup, rememberMarkup, rememberedShippingUnitPrice, rememberShippingUnitPrice } from '../price-calc-memory';
+import type { PriceCalcFillValues } from '../../shared/platform-spec-fill';
 
 /** 价格显示口径：四舍五入到 0.5，最多一位小数（100 / 126.5 / 130）。 */
 function roundHalf(value: number): number {
@@ -115,6 +116,11 @@ export interface PriceCalculatorModalProps {
   open: boolean;
   product?: ProductRecord;
   onClose: () => void;
+  /**
+   * 从 1688 改价弹窗打开时传入：把选中容量行的售价填回 1688 规格行（裸机 / N节一电一充 /
+   * N节两电一充），返回结果提示文案。不传则不显示填充入口。
+   */
+  onFillSpecs?: (values: PriceCalcFillValues) => string;
 }
 
 /**
@@ -125,7 +131,7 @@ export interface PriceCalculatorModalProps {
  * 留在屏幕上的是干净的价格表，方便直接截图发客户。默认每次打开都显示成本。
  * 下方保存方案（记下参数快照，可载入回显）；保存即新增一条历史，不覆盖。
  */
-export default function PriceCalculatorModal({ open, product, onClose }: PriceCalculatorModalProps) {
+export default function PriceCalculatorModal({ open, product, onClose, onFillSpecs }: PriceCalculatorModalProps) {
   const { bind, previewElement } = useProductPreview();
   const [baseCost, setBaseCost] = useState('');
   /** 其他费用：包材费按所选包装自动取采购价，这里只填额外摊进去的费用。 */
@@ -166,6 +172,8 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
   const [volumeMessage, setVolumeMessage] = useState('');
   /** 本次计算用的是哪条采购报价；空串 = 采购价手填（与所选报价无关）。 */
   const [quoteId, setQuoteId] = useState('');
+  /** 一键填充用哪一容量行（1688 改价弹窗打开时显示；默认 1300，没有就取第一行）。 */
+  const [fillCapacity, setFillCapacity] = useState(0);
 
   useEffect(() => {
     if (!open || !product) return;
@@ -197,6 +205,7 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
     setBatteryMatrix(null);
     setChargerPrices([]);
     setChargerId('');
+    setFillCapacity(0);
     setAccessoryPickerOpen(false);
     setSelectedAccessoryNames([]);
     setCategoryAccessories([]);
@@ -213,7 +222,12 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
         .catch(() => { if (!cancelled) setMessage('方案加载失败'); });
     }
     getBatteryPriceMatrix()
-      .then((matrix) => { if (!cancelled) setBatteryMatrix(matrix); })
+      .then((matrix) => {
+        if (cancelled) return;
+        setBatteryMatrix(matrix);
+        // 1688 一键填充默认取 1300mAh 那一行，没有就取第一行。
+        setFillCapacity(matrix.capacities.includes(1300) ? 1300 : (matrix.capacities[0] ?? 0));
+      })
       .catch(() => {});
     getChargerPrices()
       .then((items) => {
@@ -354,6 +368,21 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
       batteryUnitPrice: unit, batteryCount, chargerPrice,
     });
     return { cost, sale: planSalePrice(cost, markupValue), shipping };
+  };
+
+  /** 把选中容量行的售价（与表格显示同口径）回填到 1688 规格行。 */
+  const fillToSpecs = () => {
+    if (!onFillSpecs || !batteryMatrix || !fillCapacity) return;
+    const values: PriceCalcFillValues = {
+      bareSale: roundHalf(bareSale),
+      combos: combos
+        .map((combo) => {
+          const cell = comboValues(fillCapacity, combo.packCount, combo.batteryCount);
+          return cell ? { packCount: combo.packCount, batteryCount: combo.batteryCount, sale: roundHalf(cell.sale) } : null;
+        })
+        .filter((item): item is { packCount: number; batteryCount: number; sale: number } => item != null),
+    };
+    setMessage(onFillSpecs(values));
   };
 
   /** 切到手动：先把当前自动值填进去，避免切过去变 0 让人以为算错。 */
@@ -803,6 +832,21 @@ export default function PriceCalculatorModal({ open, product, onClose }: PriceCa
         </div>}
       </div>
     </div>
+
+    {onFillSpecs && <div className="price-calc2-fill">
+      <span className="price-calc2-fill-label">填充到 1688 规格</span>
+      <select
+        className="toolbar-select"
+        aria-label="填充容量行"
+        value={fillCapacity || ''}
+        disabled={!capacities.length}
+        onChange={(event) => setFillCapacity(Number(event.target.value))}
+      >
+        {capacities.map((capacity) => <option key={capacity} value={capacity}>{capacity}mAh 行</option>)}
+      </select>
+      <button className="button button-secondary button-sm" type="button" disabled={!batteryMatrix || !fillCapacity} onClick={fillToSpecs}>一键填充</button>
+      <em className="price-calc2-fill-hint">只填 裸机 / N节一电一充 / N节两电一充；带配件的规格保持手填</em>
+    </div>}
 
     {costsVisible && <div className="price-calc2-save">
       <input className="input" aria-label="方案名" value={planName} placeholder="方案名（如：10 节两电一充）" onChange={(event) => setPlanName(event.target.value)} />

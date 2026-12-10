@@ -2068,7 +2068,7 @@ export function resolvePlatform1688DeadLetter(id: number) {
   return request<{ resolved: boolean }>(`/api/platform/1688/dead-letters/${id}/resolve`, { method: 'POST', body: '{}' });
 }
 
-/** 1688 商品管理：本店商品 SKU 行 + 商品级主机关联与固定值计价设置。 */
+/** 1688 商品管理：本店商品 SKU 行 + 商品级主机关联。 */
 export interface PlatformProductSkuRow {
   id: number;
   product_id: string;
@@ -2086,9 +2086,6 @@ export interface PlatformProductSkuRow {
   system_product_id: number | null;
   system_product_name: string | null;
   system_product_sku: string | null;
-  /** 商品级固定值计价：电池容量（mAh，0=未选）与充电器 id。 */
-  battery_capacity: number | null;
-  charger_id: string | null;
 }
 
 export function listPlatform1688Products() {
@@ -2136,8 +2133,8 @@ export function linkPlatform1688Product(id: number, systemProductId: number | nu
   return request<{ linked: boolean }>(`/api/platform/1688/products/${id}/link`, { method: 'PUT', body: JSON.stringify({ systemProductId }) });
 }
 
-/** 商品级设置：主机关联一次覆盖全部规格；电池容量/充电器用于固定值推算组合价。 */
-export function savePlatform1688ProductSettings(productId: string, patch: { systemProductId?: number | null; batteryCapacity?: number; chargerId?: string }) {
+/** 商品级设置：主机关联一次覆盖全部规格。 */
+export function savePlatform1688ProductSettings(productId: string, patch: { systemProductId?: number | null }) {
   return request<{ saved: boolean }>(`/api/platform/1688/products/${encodeURIComponent(productId)}/settings`, { method: 'PUT', body: JSON.stringify(patch) });
 }
 

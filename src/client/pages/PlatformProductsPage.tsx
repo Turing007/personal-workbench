@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, RefreshCw, Store } from 'lucide-react';
+import { Calculator, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, Store } from 'lucide-react';
 import {
   batchPlatform1688Price,
-  getBatteryPriceMatrix,
-  getChargerPrices,
   getPlatform1688PriceSummary,
   listPlatform1688ProductPriceChanges,
   listPlatform1688Products,
@@ -13,8 +11,9 @@ import {
   type PlatformProductPriceSummary,
   type PlatformProductSkuRow,
 } from '../api';
-import { batteryUnitPriceOf, type BatteryPriceMatrix } from '../../shared/battery-prices';
-import type { AccessoryPrice } from '../../shared/accessory-prices';
+import type { ProductRecord } from '../components/ProductEditor';
+import PriceCalculatorModal from '../components/PriceCalculatorModal';
+import { planSpecFill, type PriceCalcFillValues } from '../../shared/platform-spec-fill';
 import { thumbUrl } from '../image-urls';
 import { listCacheKey, readListCache, writeListCache } from '../list-cache';
 import { pageWindow, totalPages } from '../pagination';
@@ -23,7 +22,7 @@ import Modal from '../components/Modal';
 import SearchInput from '../components/SearchInput';
 
 export interface PlatformProductsPageProps {
-  systemProducts: Array<{ id: number; name: string; sku?: string }>;
+  systemProducts: ProductRecord[];
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
 }
 
@@ -46,6 +45,15 @@ function parseYuan(text: string): number | null {
   return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
 }
 
+/**
+ * 从粘贴内容里提取价格（元）：支持售价计算器复制的「… 138.12元（不含税运）」，
+ * 也支持纯数字；提取不到返回 null，走浏览器默认粘贴。
+ */
+function pastePrice(text: string): string | null {
+  const matched = text.match(/(\d+(?:\.\d{1,2})?)\s*元/) ?? text.trim().match(/^(\d+(?:\.\d{1,2})?)$/);
+  return matched ? matched[1] : null;
+}
+
 function minPrice(skus: PlatformProductSkuRow[]): number | null {
   let min: number | null = null;
   for (const row of skus) {
@@ -59,61 +67,6 @@ function statusLabel(status: string): string {
   if (status === 'published') return '在售';
   if (status === 'member expired') return '会员过期';
   return status || '—';
-}
-
-const CN_NUM: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
-
-/** 节数解析：阿拉伯数字或「五 / 十 / 十五 / 二十 / 二十五」。 */
-function parseChineseNumber(text: string): number | null {
-  if (/^\d+$/.test(text)) return Number(text);
-  const matched = text.match(/^([一二两三四五六七八九])?十([一二三四五六七八九])?$/);
-  if (matched) {
-    const tens = matched[1] ? CN_NUM[matched[1]] : 1;
-    const ones = matched[2] ? CN_NUM[matched[2]] : 0;
-    return tens * 10 + ones;
-  }
-  if (text.length === 1 && CN_NUM[text]) return CN_NUM[text];
-  return null;
-}
-
-interface ComboSpec {
-  packCount: number;
-  batteryCount: number;
-  chargerCount: number;
-}
-
-/** 组合规格识别：如「裸机+5节两电一充」→ 5 节电池 ×2 + 1 个充电器。解析不出返回 null。 */
-function parseComboSpec(spec: string): ComboSpec | null {
-  const packMatch = spec.match(/(\d+|[一二两三四五六七八九十]+)\s*节/);
-  const packCount = packMatch ? parseChineseNumber(packMatch[1]) : null;
-  const batteryCount = /两电|2电|双电/.test(spec) ? 2 : /一电|1电|单电/.test(spec) ? 1 : 0;
-  if (!packCount || !batteryCount) return null;
-  const chargerCount = /两充|2充|双充/.test(spec) ? 2 : /一充|1充|单充/.test(spec) ? 1 : 0;
-  return { packCount, batteryCount, chargerCount };
-}
-
-/** 规格的头部（第一个空格前的部分），用于把组合规格对到它的裸机基准行。 */
-function specHead(spec: string): string {
-  return spec.trim().split(/\s+/)[0] ?? '';
-}
-
-/** 组合规格的基准行：非组合行里头部是它前缀、且最长的那个（如「裸机+配件」优先于「裸机」）。 */
-function findBaseRow(combo: PlatformProductSkuRow, rows: PlatformProductSkuRow[]): PlatformProductSkuRow | null {
-  const comboHead = specHead(combo.specification);
-  let best: PlatformProductSkuRow | null = null;
-  let bestLength = -1;
-  for (const row of rows) {
-    if (row.id === combo.id) continue;
-    if (parseComboSpec(row.specification)) continue;
-    const head = specHead(row.specification);
-    if (!head || !comboHead.startsWith(head)) continue;
-    if (head.length > bestLength) {
-      best = row;
-      bestLength = head.length;
-    }
-  }
-  if (best) return best;
-  return rows.find((row) => /裸机/.test(row.specification) && !parseComboSpec(row.specification)) ?? null;
 }
 
 /** 1688 商品管理：列表每个商品只显示最低价，点价格弹出该商品的规格改价弹窗。 */
@@ -196,7 +149,7 @@ export default function PlatformProductsPage({ systemProducts, onNotify }: Platf
       <div className="platform-heading-copy">
         <span className="page-breadcrumb">产品 / 1688 商品</span>
         <strong className="page-title">1688 商品管理</strong>
-        <span className="page-subtitle">每个商品只显示最低价，点价格打开规格改价弹窗；关联主机后组合规格价按电池/充电器固定值推算</span>
+        <span className="page-subtitle">每个商品只显示最低价，点价格打开规格改价弹窗；关联系统产品后可直接打开它的售价计算器算价</span>
       </div>
     </div>
     <div className="page-toolbar platform-toolbar">
@@ -282,7 +235,7 @@ interface PriceEditorModalProps {
   open: boolean;
   productId: string;
   group: PlatformProductSkuRow[];
-  systemProducts: Array<{ id: number; name: string; sku?: string }>;
+  systemProducts: ProductRecord[];
   onClose: () => void;
   onNotify?: (message: string, tone?: 'success' | 'error') => void;
   onReload: () => Promise<void>;
@@ -291,8 +244,9 @@ interface PriceEditorModalProps {
 type PriceMode = 'fixed' | 'percent' | 'share';
 
 /**
- * 单商品规格改价弹窗：主机只关联一次（商品级），组合规格价按「裸机价 + 电池价×电数 + 充电器价」固定值推算；
- * 推算不出的规格保留手动填价。提交仍是「预览旧→新 → 确认」，只提交有变化的规格。
+ * 单商品规格改价弹窗：主机关联一次（商品级）；关联后可直接打开该产品的售价计算器，
+ * 算好的价格复制后粘贴到对应规格的新价（粘贴时自动取「xx元」里的数字）。
+ * 提交仍是「预览旧→新 → 确认」，只提交有变化的规格。
  */
 function PriceEditorModal({ open, productId, group, systemProducts, onClose, onNotify, onReload }: PriceEditorModalProps) {
   const [inputs, setInputs] = useState<Record<number, string>>({});
@@ -304,18 +258,22 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
   const [submitting, setSubmitting] = useState(false);
   const [summary, setSummary] = useState<PlatformProductPriceSummary | null>(null);
   const [history, setHistory] = useState<PlatformPriceChangeRow[]>([]);
-  const [matrix, setMatrix] = useState<BatteryPriceMatrix | null>(null);
-  const [chargers, setChargers] = useState<AccessoryPrice[]>([]);
-  const [settings, setSettings] = useState<{ systemProductId: number | null; batteryCapacity: number; chargerId: string }>({ systemProductId: null, batteryCapacity: 0, chargerId: '' });
+  const [settings, setSettings] = useState<{ systemProductId: number | null }>({ systemProductId: null });
   const [savingSettings, setSavingSettings] = useState(false);
+  const [calculatorOpen, setCalculatorOpen] = useState(false);
 
   const head = group[0];
   const tierLocked = (summary?.tierCount ?? 0) > 1;
-  const charger = chargers.find((item) => item.id === settings.chargerId) ?? null;
+  const linkedProduct = settings.systemProductId == null
+    ? undefined
+    : systemProducts.find((product) => Number(product.id) === settings.systemProductId);
 
   // 打开（或切换商品）时重置编辑状态，并按本地价初始化输入；商品级设置从行上带回。
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCalculatorOpen(false);
+      return;
+    }
     setInputs(Object.fromEntries(group.map((row) => [row.id, priceInputValue(row.price_cents)])));
     setSelected(new Set());
     setMode('fixed');
@@ -323,11 +281,8 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
     setNote('');
     setStage('edit');
     setSubmitting(false);
-    setSettings({
-      systemProductId: group[0]?.system_product_id ?? null,
-      batteryCapacity: group[0]?.battery_capacity ?? 0,
-      chargerId: group[0]?.charger_id ?? '',
-    });
+    setSettings({ systemProductId: group[0]?.system_product_id ?? null });
+    setCalculatorOpen(false);
     // 只在换商品时初始化，避免列表刷新把正在编辑的输入冲掉。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, productId]);
@@ -341,15 +296,6 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
       .catch(() => { if (!cancelled) setSummary({ ok: false, error: '读取报价失败', skus: [], minOrderQuantity: 1, tierCount: 0 }); });
     return () => { cancelled = true; };
   }, [open, productId]);
-
-  // 电池矩阵与充电器价格：设置里维护的「固定值」，读缓存，打开弹窗时补拉。
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    getBatteryPriceMatrix().then((data) => { if (!cancelled) setMatrix(data); }).catch(() => { if (!cancelled) setMatrix(null); });
-    getChargerPrices().then((data) => { if (!cancelled) setChargers(data); }).catch(() => { if (!cancelled) setChargers([]); });
-    return () => { cancelled = true; };
-  }, [open]);
 
   const refreshHistory = useCallback(() => {
     if (!productId) return;
@@ -365,64 +311,19 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
 
   const specName = useMemo(() => new Map(group.map((row) => [row.spec_id, row.specification || '无规格'])), [group]);
 
-  /** 每个组合规格的基准行（主机价来源）。 */
-  const baseRowOf = useMemo(() => {
-    const map = new Map<number, PlatformProductSkuRow | null>();
-    for (const row of group) {
-      map.set(row.id, parseComboSpec(row.specification) ? findBaseRow(row, group) : null);
-    }
-    return map;
-  }, [group]);
-
-  const baseIds = useMemo(() => {
-    const ids = new Set<number>();
-    for (const base of baseRowOf.values()) {
-      if (base) ids.add(base.id);
-    }
-    return ids;
-  }, [baseRowOf]);
-
-  /** 组合规格按固定值推算出的价格；推算不出的行不在表里（保留手动输入）。 */
-  const comboComputed = useMemo(() => {
-    const map = new Map<number, { cents: number; label: string }>();
-    if (!matrix || !settings.batteryCapacity) return map;
-    for (const row of group) {
-      const combo = parseComboSpec(row.specification);
-      if (!combo) continue;
-      const base = baseRowOf.get(row.id);
-      if (!base) continue;
-      const baseCents = parseYuan(inputs[base.id] ?? '') ?? base.price_cents;
-      if (baseCents == null) continue;
-      const unit = batteryUnitPriceOf(matrix, settings.batteryCapacity, combo.packCount);
-      if (unit == null) continue;
-      if (combo.chargerCount > 0 && !charger) continue;
-      const unitCents = Math.round(unit * 100);
-      const chargerCents = charger ? Math.round(charger.price * 100) : 0;
-      const cents = baseCents + unitCents * combo.batteryCount + chargerCents * combo.chargerCount;
-      if (cents <= 0) continue;
-      const parts = [`主机 ${yuan(baseCents)}`, `${combo.packCount}节${settings.batteryCapacity}电池 ${yuan(unitCents)}×${combo.batteryCount}`];
-      if (combo.chargerCount > 0) parts.push(`充电器 ${yuan(chargerCents)}×${combo.chargerCount}`);
-      map.set(row.id, { cents, label: parts.join(' + ') });
-    }
-    return map;
-  }, [group, inputs, matrix, charger, settings.batteryCapacity, baseRowOf]);
-
-  /** 已填且与当前价不同的行（提交与预览只认这些；组合行按推算值）。 */
+  /** 已填且与当前价不同的行（提交与预览只认这些）。 */
   const changed = useMemo(() => group
     .map((row) => {
-      const auto = comboComputed.get(row.id);
-      if (auto) return auto.cents !== row.price_cents ? { row, newPriceCents: auto.cents } : null;
       const cents = parseYuan(inputs[row.id] ?? '');
       return cents != null && cents !== row.price_cents ? { row, newPriceCents: cents } : null;
     })
-    .filter((item): item is { row: PlatformProductSkuRow; newPriceCents: number } => item != null), [group, inputs, comboComputed]);
+    .filter((item): item is { row: PlatformProductSkuRow; newPriceCents: number } => item != null), [group, inputs]);
 
   const invalidRows = useMemo(() => group.filter((row) => {
-    if (comboComputed.has(row.id)) return false;
     const text = (inputs[row.id] ?? '').trim();
     if (!text) return false;
     return parseYuan(text) == null;
-  }), [group, inputs, comboComputed]);
+  }), [group, inputs]);
 
   const priceRange = useMemo(() => {
     const prices = group.map((row) => row.price_cents).filter((value): value is number => value != null);
@@ -439,18 +340,17 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
     });
   };
 
-  const manualRows = group.filter((row) => row.spec_id && !comboComputed.has(row.id));
-  const allSelectable = manualRows;
-  const allSelected = allSelectable.length > 0 && allSelectable.every((row) => selected.has(row.id));
+  const selectableRows = useMemo(() => group.filter((row) => row.spec_id), [group]);
+  const allSelected = selectableRows.length > 0 && selectableRows.every((row) => selected.has(row.id));
 
   const toggleAll = () => {
-    setSelected(allSelected ? new Set() : new Set(allSelectable.map((row) => row.id)));
+    setSelected(allSelected ? new Set() : new Set(selectableRows.map((row) => row.id)));
   };
 
   const applyBatch = () => {
-    const targets = group.filter((row) => selected.has(row.id) && row.spec_id && !comboComputed.has(row.id));
+    const targets = group.filter((row) => selected.has(row.id) && row.spec_id);
     if (!targets.length) {
-      onNotify?.('请先勾选要改价的规格（组合规格按固定值自动推算，不参与批量套用）', 'error');
+      onNotify?.('请先勾选要改价的规格', 'error');
       return;
     }
     const raw = batchValue.trim();
@@ -506,7 +406,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
     setInputs((current) => ({ ...current, ...next }));
   };
 
-  const saveSettings = async (patch: { systemProductId?: number | null; batteryCapacity?: number; chargerId?: string }) => {
+  const saveSettings = async (patch: { systemProductId?: number | null }) => {
     if (savingSettings) return;
     setSavingSettings(true);
     try {
@@ -530,7 +430,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
       return;
     }
     if (!changed.length) {
-      onNotify?.('还没有任何价格变化，先填写主机价或套用新价', 'error');
+      onNotify?.('还没有任何价格变化，先填写新价', 'error');
       return;
     }
     setStage('preview');
@@ -571,178 +471,177 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
   };
 
   const linked = settings.systemProductId != null;
-  const capacityOptions = matrix?.capacities ?? [];
-  const formulaReady = Boolean(matrix) && settings.batteryCapacity > 0 && (charger != null || !group.some((row) => (parseComboSpec(row.specification)?.chargerCount ?? 0) > 0));
-  /** 商品里有没有可识别的裸机基准行：没有的话组合规格只能手填。 */
-  const hasBareBase = group.some((row) => !parseComboSpec(row.specification) && /裸机/.test(specHead(row.specification)));
 
-  return <Modal
-    open={open}
-    title={head ? `规格价格 · ${head.title || productId}` : '规格价格'}
-    onClose={() => { if (!submitting) onClose(); }}
-    width={760}
-    headerExtra={group.length ? <span className={`badge ${linked ? 'badge-success' : 'badge-neutral'}`} title={head?.system_product_name ?? ''}>{linked ? `已关联 ${head?.system_product_name ?? ''}` : '未关联主机'}</span> : null}
-    footer={<div className="pp-modal-footer">
-      {stage === 'edit'
-        ? <>
-          <span className="pp-footer-hint">{changed.length ? `将改 ${changed.length} 个规格` : '填写或套用新价后可预览'}</span>
-          <button className="button button-secondary" type="button" onClick={onClose} disabled={submitting}>关闭</button>
-          <button className="button button-primary" type="button" onClick={toPreview} disabled={submitting}>预览改价</button>
-        </>
-        : <>
-          <span className="pp-footer-hint">{changed.length} 个规格 · 旧价会存入审计表</span>
-          <button className="button button-secondary" type="button" onClick={() => setStage('edit')} disabled={submitting}>返回修改</button>
-          <button className="button button-primary" type="button" onClick={() => void submit()} disabled={submitting}>{submitting ? '提交中…' : '确认改价'}</button>
-        </>}
-    </div>}
-  >
-    {stage === 'edit' && <div className="pp-editor">
-      <div className="pp-summary">
-        <div className="pp-summary-item"><span>最低价</span><strong>{yuan(priceRange.min)}</strong></div>
-        <div className="pp-summary-item"><span>最高价</span><strong>{yuan(priceRange.max)}</strong></div>
-        <div className="pp-summary-item"><span>起批量</span><strong>{summary?.ok ? summary.minOrderQuantity : '—'}</strong></div>
-        <div className="pp-summary-item"><span>阶梯</span><strong>{summary ? `${summary.tierCount} 档` : '—'}</strong></div>
-        <div className="pp-summary-item"><span>状态</span><strong>{statusLabel(head?.status ?? '')}</strong></div>
-      </div>
+  /** 售价计算器「一键填充」：识别出的规格（裸机 / N节一电一充 / N节两电一充）按所选容量行填价，其余保持手填。 */
+  const fillSpecsFromCalculator = (values: PriceCalcFillValues): string => {
+    const targets = group.filter((row) => row.spec_id);
+    const { fills, skipped } = planSpecFill(targets.map((row) => ({ id: row.id, specification: row.specification })), values);
+    if (!fills.length) return '没有可填充的规格：只有 裸机 / N节一电一充 / N节两电一充 能自动填，带配件的请手填';
+    setInputs((current) => {
+      const next = { ...current };
+      for (const item of fills) next[item.id] = item.price;
+      return next;
+    });
+    return `已填充 ${fills.length} 个规格${skipped ? `；${skipped} 个识别不出或有配件，保持手填` : ''}`;
+  };
 
-      <div className="pp-settings-bar">
-        <label className="pp-settings-field">
-          <span>关联系统产品（主机）</span>
-          <select
-            className="toolbar-select"
-            value={settings.systemProductId ?? ''}
-            disabled={savingSettings || tierLocked}
-            onChange={(event) => void saveSettings({ systemProductId: event.target.value ? Number(event.target.value) : null })}
-            title="关联一次覆盖该商品全部规格；订单行会带出这台主机"
-          >
-            <option value="">未关联系统产品</option>
-            {systemProducts.map((product) => (
-              <option key={product.id} value={product.id}>{product.name}{product.sku ? `（${product.sku}）` : ''}</option>
-            ))}
-          </select>
-        </label>
-        <label className="pp-settings-field">
-          <span>电池容量（固定值）</span>
-          <select
-            className="toolbar-select"
-            value={settings.batteryCapacity || ''}
-            disabled={savingSettings || tierLocked}
-            onChange={(event) => void saveSettings({ batteryCapacity: event.target.value ? Number(event.target.value) : 0 })}
-            title="组合规格按「电池矩阵(容量×节数) + 充电器价格」推算"
-          >
-            <option value="">未选择</option>
-            {capacityOptions.map((capacity) => <option key={capacity} value={capacity}>{capacity} mAh</option>)}
-          </select>
-        </label>
-        <label className="pp-settings-field">
-          <span>充电器（固定值）</span>
-          <select
-            className="toolbar-select"
-            value={settings.chargerId}
-            disabled={savingSettings || tierLocked}
-            onChange={(event) => void saveSettings({ chargerId: event.target.value })}
-            title="组合规格里的「一充」按这个充电器价格计入"
-          >
-            <option value="">未选择</option>
-            {chargers.map((item) => <option key={item.id} value={item.id}>{item.name}（{yuan(Math.round(item.price * 100))}）</option>)}
-          </select>
-        </label>
-      </div>
-      {!linked && <p className="pp-hint">关联主机后，订单行会自动带出这台主机进入备货{hasBareBase ? '；组合规格价按电池/充电器固定值推算' : '。'}。</p>}
-      {linked && !hasBareBase && <p className="pp-hint">该商品没有可识别的裸机规格，组合规格价请手动填写；主机关联仍用于订单备货。</p>}
-      {linked && hasBareBase && !formulaReady && <p className="pp-hint">选好电池容量和充电器后，组合规格（如「裸机+5节两电一充」）会自动按固定值推算价格；推算不出的规格仍可手动填价。</p>}
-
-      {tierLocked && <p className="pp-warning">该商品为多阶梯报价（{summary?.tierCount} 档），在线整表替换会压平阶梯，暂不支持在这里改价，请到 1688 后台修改。</p>}
-      {summary && !summary.ok && <p className="pp-hint">读取平台报价失败：{summary.error}。仍可编辑，提交时会再次校验。</p>}
-
-      <div className="pp-batch-bar">
-        <label className="pp-select-all">
-          <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={tierLocked || allSelectable.length === 0} />
-          全选（{selected.size}/{allSelectable.length}）
-        </label>
-        <select className="toolbar-select" value={mode} onChange={(event) => setMode(event.target.value as PriceMode)} disabled={tierLocked}>
-          <option value="fixed">统一新价（元）</option>
-          <option value="percent">按百分比调整</option>
-          <option value="share">按总价分摊</option>
-        </select>
-        <input
-          className="input pp-batch-input"
-          inputMode="decimal"
-          placeholder={mode === 'fixed' ? '新单价' : mode === 'percent' ? '如 10 或 -5' : '合计总价'}
-          value={batchValue}
-          onChange={(event) => setBatchValue(event.target.value)}
-          disabled={tierLocked}
-        />
-        <button className="button button-secondary" type="button" onClick={applyBatch} disabled={tierLocked}>套用到已选</button>
-      </div>
-
-      <div className="pp-spec-list">
-        {group.map((row) => {
-          const auto = comboComputed.get(row.id);
-          const text = auto ? (auto.cents / 100).toFixed(2) : inputs[row.id] ?? '';
-          const cents = parseYuan(text);
-          const invalid = !auto && text.trim() !== '' && cents == null;
-          const isChanged = cents != null && cents !== row.price_cents;
-          const noSpec = !row.spec_id;
-          const isBase = baseIds.has(row.id);
-          return <div key={row.id} className={`pp-spec-row${isChanged ? ' is-changed' : ''}${noSpec ? ' is-locked' : ''}`}>
-            <input type="checkbox" className="pp-spec-check" checked={selected.has(row.id)} onChange={() => toggle(row.id)} disabled={tierLocked || noSpec || Boolean(auto)} title={auto ? '组合规格按固定值自动推算' : '选择用于批量套用'} />
-            <div className="pp-spec-main">
-              <span className="pp-spec-name" title={row.specification}>
-                {row.specification || '无规格'}
-                {isBase && <em className="pp-spec-tag">主机</em>}
-                {auto && <em className="pp-spec-tag is-auto">自动</em>}
-              </span>
-              <span className="pp-spec-code" title={auto?.label}>
-                {auto ? auto.label : row.cargo_number ? `编码 ${row.cargo_number}` : '无商家编码'}{noSpec ? ' · 无规格商品需到平台改价' : ''}
-              </span>
-            </div>
-            <div className="pp-spec-price">
-              <span className="pp-spec-price-label">当前</span>
-              <strong>{yuan(row.price_cents)}</strong>
-            </div>
-            <div className={`pp-spec-input${invalid ? ' is-invalid' : ''}`}>
-              <span className="pp-spec-price-label">新价</span>
-              <input
-                className="input"
-                inputMode="decimal"
-                placeholder={row.price_cents == null ? '未设价' : priceInputValue(row.price_cents)}
-                value={text}
-                onChange={(event) => setInputs((current) => ({ ...current, [row.id]: event.target.value }))}
-                disabled={tierLocked || noSpec || Boolean(auto)}
-                aria-label={`${row.specification || '无规格'} 新价格（元）`}
-              />
-            </div>
-          </div>;
-        })}
-      </div>
-
-      <label className="pp-note-field">
-        <span>调价原因（选填，仅记入审计）</span>
-        <input className="input" value={note} onChange={(event) => setNote(event.target.value)} maxLength={200} placeholder="如：成本上涨 / 清库存 / 竞品降价" />
-      </label>
-
-      {history.length > 0 && <div className="pp-history">
-        <strong className="pp-history-title">最近改价</strong>
-        {history.slice(0, 5).map((item) => <div key={item.id} className="pp-history-row">
-          <span className="pp-history-time">{formatDateTime(item.created_at)}</span>
-          <span className="pp-history-spec" title={specName.get(item.spec_id) ?? item.spec_id}>{specName.get(item.spec_id) ?? item.spec_id ?? '—'}</span>
-          <span className="pp-history-prices">{yuan(item.old_price_cents)} → {yuan(item.new_price_cents)}</span>
-          <span className={`pp-history-status${item.status === 'success' ? ' is-ok' : ' is-failed'}`}>{item.status === 'success' ? '成功' : '失败'}</span>
-          {item.note && <span className="pp-history-note" title={item.note}>{item.note}</span>}
-        </div>)}
+  return <>
+    <Modal
+      open={open}
+      title={head ? `规格价格 · ${head.title || productId}` : '规格价格'}
+      onClose={() => { if (!submitting) onClose(); }}
+      width={760}
+      headerExtra={group.length ? <span className={`badge ${linked ? 'badge-success' : 'badge-neutral'}`} title={head?.system_product_name ?? ''}>{linked ? `已关联 ${head?.system_product_name ?? ''}` : '未关联主机'}</span> : null}
+      footer={<div className="pp-modal-footer">
+        {stage === 'edit'
+          ? <>
+            <span className="pp-footer-hint">{changed.length ? `将改 ${changed.length} 个规格` : '填写或套用新价后可预览'}</span>
+            <button className="button button-secondary" type="button" onClick={onClose} disabled={submitting}>关闭</button>
+            <button className="button button-primary" type="button" onClick={toPreview} disabled={submitting}>预览改价</button>
+          </>
+          : <>
+            <span className="pp-footer-hint">{changed.length} 个规格 · 旧价会存入审计表</span>
+            <button className="button button-secondary" type="button" onClick={() => setStage('edit')} disabled={submitting}>返回修改</button>
+            <button className="button button-primary" type="button" onClick={() => void submit()} disabled={submitting}>{submitting ? '提交中…' : '确认改价'}</button>
+          </>}
       </div>}
-    </div>}
+    >
+      {stage === 'edit' && <div className="pp-editor">
+        <div className="pp-summary">
+          <div className="pp-summary-item"><span>最低价</span><strong>{yuan(priceRange.min)}</strong></div>
+          <div className="pp-summary-item"><span>最高价</span><strong>{yuan(priceRange.max)}</strong></div>
+          <div className="pp-summary-item"><span>起批量</span><strong>{summary?.ok ? summary.minOrderQuantity : '—'}</strong></div>
+          <div className="pp-summary-item"><span>阶梯</span><strong>{summary ? `${summary.tierCount} 档` : '—'}</strong></div>
+          <div className="pp-summary-item"><span>状态</span><strong>{statusLabel(head?.status ?? '')}</strong></div>
+        </div>
 
-    {stage === 'preview' && <div className="pp-preview">
-      <p className="pp-preview-hint">确认后将逐条回写 1688 平台售价；旧价会存入本地审计表可追溯。单条失败不影响其余。</p>
-      <div className="pp-preview-list">
-        {changed.map((item) => <div key={item.row.id} className="pp-preview-row">
-          <span className="pp-preview-spec" title={`${item.row.specification}`}>{item.row.specification || '无规格'}</span>
-          <span className="pp-preview-prices">{yuan(item.row.price_cents)} → <strong>{yuan(item.newPriceCents)}</strong></span>
-        </div>)}
-      </div>
-      {note.trim() && <p className="pp-preview-note">调价原因：{note.trim()}</p>}
-    </div>}
-  </Modal>;
+        <div className="pp-settings-bar">
+          <label className="pp-settings-field">
+            <span>关联系统产品（主机）</span>
+            <select
+              className="toolbar-select"
+              value={settings.systemProductId ?? ''}
+              disabled={savingSettings || tierLocked}
+              onChange={(event) => void saveSettings({ systemProductId: event.target.value ? Number(event.target.value) : null })}
+              title="关联一次覆盖该商品全部规格；订单行会带出这台主机"
+            >
+              <option value="">未关联系统产品</option>
+              {systemProducts.map((product) => (
+                <option key={product.id} value={Number(product.id)}>{product.name}{product.sku ? `（${product.sku}）` : ''}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            className="button button-secondary pp-calculator-button"
+            type="button"
+            disabled={!linkedProduct}
+            title={linkedProduct ? `打开「${linkedProduct.name}」的售价计算器` : '先关联系统产品，才能打开它的售价计算器'}
+            onClick={() => setCalculatorOpen(true)}
+          >
+            <Calculator size={15} />售价计算器
+          </button>
+        </div>
+        {!linked && <p className="pp-hint">关联主机后，订单行会自动带出这台主机进入备货，并可直接打开它的售价计算器算价。</p>}
+        {linked && <p className="pp-hint">点「售价计算器」按成本算价；在计算器里选容量行点「一键填充」，会自动填 裸机 / N节一电一充 / N节两电一充 的规格，带配件的规格保持手填。</p>}
+
+        {tierLocked && <p className="pp-warning">该商品为多阶梯报价（{summary?.tierCount} 档），在线整表替换会压平阶梯，暂不支持在这里改价，请到 1688 后台修改。</p>}
+        {summary && !summary.ok && <p className="pp-hint">读取平台报价失败：{summary.error}。仍可编辑，提交时会再次校验。</p>}
+
+        <div className="pp-batch-bar">
+          <label className="pp-select-all">
+            <input type="checkbox" checked={allSelected} onChange={toggleAll} disabled={tierLocked || selectableRows.length === 0} />
+            全选（{selected.size}/{selectableRows.length}）
+          </label>
+          <select className="toolbar-select" value={mode} onChange={(event) => setMode(event.target.value as PriceMode)} disabled={tierLocked}>
+            <option value="fixed">统一新价（元）</option>
+            <option value="percent">按百分比调整</option>
+            <option value="share">按总价分摊</option>
+          </select>
+          <input
+            className="input pp-batch-input"
+            inputMode="decimal"
+            placeholder={mode === 'fixed' ? '新单价' : mode === 'percent' ? '如 10 或 -5' : '合计总价'}
+            value={batchValue}
+            onChange={(event) => setBatchValue(event.target.value)}
+            disabled={tierLocked}
+          />
+          <button className="button button-secondary" type="button" onClick={applyBatch} disabled={tierLocked}>套用到已选</button>
+        </div>
+
+        <div className="pp-spec-list">
+          {group.map((row) => {
+            const text = inputs[row.id] ?? '';
+            const cents = parseYuan(text);
+            const invalid = text.trim() !== '' && cents == null;
+            const isChanged = cents != null && cents !== row.price_cents;
+            const noSpec = !row.spec_id;
+            return <div key={row.id} className={`pp-spec-row${isChanged ? ' is-changed' : ''}${noSpec ? ' is-locked' : ''}`}>
+              <input type="checkbox" className="pp-spec-check" checked={selected.has(row.id)} onChange={() => toggle(row.id)} disabled={tierLocked || noSpec} title="选择用于批量套用" />
+              <div className="pp-spec-main">
+                <span className="pp-spec-name" title={row.specification}>{row.specification || '无规格'}</span>
+                <span className="pp-spec-code">
+                  {row.cargo_number ? `编码 ${row.cargo_number}` : '无商家编码'}{noSpec ? ' · 无规格商品需到平台改价' : ''}
+                </span>
+              </div>
+              <div className="pp-spec-price">
+                <span className="pp-spec-price-label">当前</span>
+                <strong>{yuan(row.price_cents)}</strong>
+              </div>
+              <div className={`pp-spec-input${invalid ? ' is-invalid' : ''}`}>
+                <span className="pp-spec-price-label">新价</span>
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  placeholder={row.price_cents == null ? '未设价' : priceInputValue(row.price_cents)}
+                  value={text}
+                  onChange={(event) => setInputs((current) => ({ ...current, [row.id]: event.target.value }))}
+                  onPaste={(event) => {
+                    const next = pastePrice(event.clipboardData.getData('text'));
+                    if (next == null) return;
+                    event.preventDefault();
+                    setInputs((current) => ({ ...current, [row.id]: next }));
+                  }}
+                  disabled={tierLocked || noSpec}
+                  aria-label={`${row.specification || '无规格'} 新价格（元）`}
+                />
+              </div>
+            </div>;
+          })}
+        </div>
+
+        <label className="pp-note-field">
+          <span>调价原因（选填，仅记入审计）</span>
+          <input className="input" value={note} onChange={(event) => setNote(event.target.value)} maxLength={200} placeholder="如：成本上涨 / 清库存 / 竞品降价" />
+        </label>
+
+        {history.length > 0 && <div className="pp-history">
+          <strong className="pp-history-title">最近改价</strong>
+          {history.slice(0, 5).map((item) => <div key={item.id} className="pp-history-row">
+            <span className="pp-history-time">{formatDateTime(item.created_at)}</span>
+            <span className="pp-history-spec" title={specName.get(item.spec_id) ?? item.spec_id}>{specName.get(item.spec_id) ?? item.spec_id ?? '—'}</span>
+            <span className="pp-history-prices">{yuan(item.old_price_cents)} → {yuan(item.new_price_cents)}</span>
+            <span className={`pp-history-status${item.status === 'success' ? ' is-ok' : ' is-failed'}`}>{item.status === 'success' ? '成功' : '失败'}</span>
+            {item.note && <span className="pp-history-note" title={item.note}>{item.note}</span>}
+          </div>)}
+        </div>}
+      </div>}
+
+      {stage === 'preview' && <div className="pp-preview">
+        <p className="pp-preview-hint">确认后将逐条回写 1688 平台售价；旧价会存入本地审计表可追溯。单条失败不影响其余。</p>
+        <div className="pp-preview-list">
+          {changed.map((item) => <div key={item.row.id} className="pp-preview-row">
+            <span className="pp-preview-spec" title={`${item.row.specification}`}>{item.row.specification || '无规格'}</span>
+            <span className="pp-preview-prices">{yuan(item.row.price_cents)} → <strong>{yuan(item.newPriceCents)}</strong></span>
+          </div>)}
+        </div>
+        {note.trim() && <p className="pp-preview-note">调价原因：{note.trim()}</p>}
+      </div>}
+    </Modal>
+    <PriceCalculatorModal
+      open={open && calculatorOpen && linkedProduct != null}
+      product={linkedProduct}
+      onClose={() => setCalculatorOpen(false)}
+      onFillSpecs={fillSpecsFromCalculator}
+    />
+  </>;
 }

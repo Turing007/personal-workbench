@@ -98,23 +98,16 @@ export async function registerPlatform1688Routes(app: FastifyInstance, options: 
     }
   });
 
-  /** 商品级设置：主机关联一次覆盖全部规格；电池容量/充电器用于固定值推算组合价。 */
+  /** 商品级设置：主机关联一次覆盖全部规格。 */
   app.put('/api/platform/1688/products/:productId/settings', async (request, reply) => {
     try {
       const { productId } = request.params as { productId: string };
       const id = String(productId ?? '').trim();
       if (!id) return sendFailure(reply, new Error('缺少商品 ID'), 400);
       const body = asRecord(request.body ?? {});
-      const patch: { systemProductId?: number | null; batteryCapacity?: number; chargerId?: string } = {};
+      const patch: { systemProductId?: number | null } = {};
       if ('systemProductId' in body) {
         patch.systemProductId = body.systemProductId == null ? null : parseId(String(body.systemProductId), 'systemProductId');
-      }
-      if ('batteryCapacity' in body) {
-        const capacity = Math.trunc(Number(body.batteryCapacity));
-        patch.batteryCapacity = Number.isFinite(capacity) && capacity > 0 ? capacity : 0;
-      }
-      if ('chargerId' in body) {
-        patch.chargerId = typeof body.chargerId === 'string' ? body.chargerId.trim().slice(0, 80) : '';
       }
       const saved = service.saveProductSettings(id, patch);
       if (!saved) return sendFailure(reply, new Error('商品不存在'), 404);

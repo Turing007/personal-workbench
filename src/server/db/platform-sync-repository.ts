@@ -75,9 +75,8 @@ export class PlatformSyncRepository {
   listProductSkus(): Array<Record<string, unknown>> {
     return this.database
       .prepare(`
-        SELECT s.*, l.battery_capacity, l.charger_id, p.name AS system_product_name, p.sku AS system_product_sku
+        SELECT s.*, p.name AS system_product_name, p.sku AS system_product_sku
         FROM platform_product_skus s
-        LEFT JOIN platform_product_links l ON l.product_id = s.product_id
         LEFT JOIN products p ON p.id = s.system_product_id
         ORDER BY s.system_product_id IS NULL DESC, s.title, s.specification, s.id
       `)
@@ -89,39 +88,25 @@ export class PlatformSyncRepository {
     return this.database.prepare('SELECT 1 FROM platform_product_skus WHERE product_id = ? LIMIT 1').get(productId) !== undefined;
   }
 
-  /** 商品级设置（主机关联 + 固定值计价的电池容量/充电器），读不到返回 undefined。 */
-  getProductSettings(productId: string): { system_product_id: number | null; battery_capacity: number; charger_id: string } | undefined {
-    return this.database
-      .prepare('SELECT system_product_id, battery_capacity, charger_id FROM platform_product_links WHERE product_id = ?')
-      .get(productId) as { system_product_id: number | null; battery_capacity: number; charger_id: string } | undefined;
-  }
-
   /**
-   * 保存商品级设置：只更新传入的字段；主机关联同时镜像到该商品所有 SKU 行，
+   * 保存商品级设置：主机关联同时镜像到该商品所有 SKU 行，
    * 订单行映射（applySkuLinksToOrderItems）按行读取，不用改查询。
    */
-  saveProductSettings(productId: string, patch: { systemProductId?: number | null; batteryCapacity?: number; chargerId?: string }): void {
-    const current = this.getProductSettings(productId);
-    const systemProductId = patch.systemProductId !== undefined ? patch.systemProductId : current?.system_product_id ?? null;
-    const batteryCapacity = patch.batteryCapacity !== undefined ? patch.batteryCapacity : current?.battery_capacity ?? 0;
-    const chargerId = patch.chargerId !== undefined ? patch.chargerId : current?.charger_id ?? '';
+  saveProductSettings(productId: string, patch: { systemProductId?: number | null }): void {
+    if (patch.systemProductId === undefined) return;
     const timestamp = new Date().toISOString();
     this.database
       .prepare(`
-        INSERT INTO platform_product_links (product_id, system_product_id, battery_capacity, charger_id, updated_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO platform_product_links (product_id, system_product_id, updated_at)
+        VALUES (?, ?, ?)
         ON CONFLICT(product_id) DO UPDATE SET
           system_product_id = excluded.system_product_id,
-          battery_capacity = excluded.battery_capacity,
-          charger_id = excluded.charger_id,
           updated_at = excluded.updated_at
       `)
-      .run(productId, systemProductId, batteryCapacity, chargerId, timestamp);
-    if (patch.systemProductId !== undefined) {
-      this.database
-        .prepare('UPDATE platform_product_skus SET system_product_id = ?, updated_at = ? WHERE product_id = ?')
-        .run(systemProductId, timestamp, productId);
-    }
+      .run(productId, patch.systemProductId, timestamp);
+    this.database
+      .prepare('UPDATE platform_product_skus SET system_product_id = ?, updated_at = ? WHERE product_id = ?')
+      .run(patch.systemProductId, timestamp, productId);
   }
 
   setSkuImage(id: number, relativePath: string): void {

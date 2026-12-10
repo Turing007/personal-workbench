@@ -171,7 +171,7 @@ describe('Platform1688SyncService', () => {
     expect(item.platform_spec_id).toBe('SPEC-1');
   });
 
-  it('商品级关联一次覆盖全部规格；固定值设置随商品保存', async () => {
+  it('商品级关联一次覆盖全部规格', async () => {
     const database = freshDatabase();
     const productId = Number(database.prepare("INSERT INTO products (name, sku, status, created_at, updated_at) VALUES ('系统电锤', 'VT-1', 'active', 't', 't')").run().lastInsertRowid);
     database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-1', '平台电锤', 9000, 't', 't')").run();
@@ -181,7 +181,7 @@ describe('Platform1688SyncService', () => {
       { name: '电锤', sku: '', specification: '裸机+5节一电一充', quantity: 1, unitPriceCents: 11000, amountCents: 11000, productId: '9001', specId: 'SPEC-2', imageUrl: '' },
     ] })]));
     // 只关联一次（商品级），两条订单行都要带出主机
-    expect(service.saveProductSettings('9001', { systemProductId: productId, batteryCapacity: 1300, chargerId: 'charger-1' })).toBe(true);
+    expect(service.saveProductSettings('9001', { systemProductId: productId })).toBe(true);
     await service.syncOnce();
     const items = database.prepare('SELECT platform_spec_id, product_id FROM order_items ORDER BY platform_spec_id').all() as Array<{ platform_spec_id: string; product_id: number | null }>;
     expect(items).toEqual([
@@ -190,8 +190,6 @@ describe('Platform1688SyncService', () => {
     ]);
     const rows = service.listProductSkus() as Array<Record<string, unknown>>;
     expect(rows.every((row) => row.system_product_id === productId)).toBe(true);
-    expect(rows[0].battery_capacity).toBe(1300);
-    expect(rows[0].charger_id).toBe('charger-1');
     // 商品不存在时拒绝保存
     expect(service.saveProductSettings('missing', { systemProductId: productId })).toBe(false);
   });
