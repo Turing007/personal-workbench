@@ -11,7 +11,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "clear:test-orders": "node scripts/clear-test-orders.mjs"
+    "clear:test-orders": "node scripts/clear-test-orders.mjs",
+    "release": "bash scripts/release.sh",
+    "deploy": "bash scripts/deploy-to-server.sh",
+    "rollback": "bash scripts/rollback-server.sh"
   },
   "dependencies": {
     "@fastify/cookie": "^11.1.2",

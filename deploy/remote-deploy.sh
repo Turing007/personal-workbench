@@ -78,6 +78,9 @@ for _ in $(seq 1 40); do
       echo "!! 记得在阿里云轻量控制台「防火墙」里放行 ${WORKBENCH_PUBLIC_PORT}/tcp"
     fi
     docker compose "${COMPOSE_PROFILE[@]}" ps
+    # 每次构建都会留下悬空层，不在发布路径清理的话磁盘会慢慢被吃满。
+    # 只删无标签镜像，不影响正在运行的服务与其他项目的镜像。
+    docker image prune -f >/dev/null 2>&1 || true
     exit 0
   fi
   sleep 3

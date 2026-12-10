@@ -3,14 +3,26 @@ dist
 data
 test-results
 playwright-report
+tests
+e2e
 docs
 scripts
 # npm run build 的最后一步要跑它写 dist/build-info.json，整目录排除会让镜像构建必然失败
 !scripts/write-build-info.mjs
 deploy
 android
+vibe_images
+.preview-*
+.tmp-*
+.deploy-*
+.workbuddy
+.zcode
+.superpowers
+*.apk
+*.bat
 .git
 .github
-*.bat
 *.md
 .mimosa
+.env
+.env.*

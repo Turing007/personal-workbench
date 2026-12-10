@@ -120,12 +120,37 @@ cd android && ~/.workbench-android/downloads/gradle-8.9/bin/gradle assembleRelea
 
 **线上现状（2026-10-14）**：阿里云轻量应用服务器 `101.200.149.84`，入口 `https://www.vigortech.xyz`（Caddy 自动 HTTPS，`vigortech.xyz` 与 `www.vigortech.xyz` 共用一张证书）。服务器上**没有 git 仓库**，`~/workbench` 里是部署脚本解压出来的源码 + bind mount 的 `data/`，所以更新只能从本机推，不能在服务器上 `git pull`。
 
-### 一键上线（其他 Agent / 会话请按这条走）
+### 一键上线（推荐，其他 Agent / 会话请按这条走）
 
 在本机项目目录的 **Git Bash** 中执行（不要用 PowerShell，脚本是 bash）：
 
 ```bash
-# 上线前先确认提交已推送到 GitHub（部署包取自工作区，commit 号只用于打版本标记）
+bash scripts/release.sh
+```
+
+（等价的 npm 脚本：`npm run release`。）
+
+默认发布到 `root@101.200.149.84`（域名 `vigortech.xyz,www.vigortech.xyz`）。脚本会依次：
+
+1. `npm run typecheck`；
+2. `npm test`（全量约 30 秒）；
+3. `npm run build` 本地先验一遍打包；
+4. 调用 `scripts/deploy-to-server.sh` 上传并部署；
+5. 从本机请求 `/health`，确认线上 `gitCommit` 等于刚发布的 commit（工作区脏时为 `<commit>-dirty`）、`environment=production`。
+
+任一步失败立即中止。换服务器或域名：
+
+```bash
+bash scripts/release.sh root@1.2.3.4 'a.com,www.a.com'
+# 或
+WORKBENCH_SERVER=root@1.2.3.4 WORKBENCH_DOMAIN='a.com' bash scripts/release.sh
+```
+
+应急时可加 `--skip-tests` / `--skip-build`。工作区有未提交源码时默认**拒绝发布**（否则线上版本号会和实际代码对不上）；确认要发就加 `--allow-dirty`，版本号会标成 `<commit>-dirty`。
+
+#### 分步发布（只想重跑部署时）
+
+```bash
 git status -sb          # 应显示 master...origin/master 无 ahead
 npm run typecheck && npm test
 npm run build           # 本地先验一遍打包
@@ -134,23 +159,26 @@ SSH_KEY=~/.ssh/workbench_deploy_ed25519 \
   bash scripts/deploy-to-server.sh root@101.200.149.84 'vigortech.xyz,www.vigortech.xyz'
 ```
 
+`SSH_KEY` 不传时，若本机存在 `~/.ssh/workbench_deploy_ed25519` 会自动使用。
+
 域名参数写成 `vigortech.xyz,www.vigortech.xyz`（**逗号后不要空格**，远端会用 bash source `.env`，带空格会把第二个域名当成命令执行；脚本内部会规范化成逗号+空格再交给 Caddy）。
 
-`SSH_KEY` 指向本机 `~/.ssh/workbench_deploy_ed25519` 私钥；换服务器或换密钥时改这个环境变量即可。免密登录没配好时脚本会停在第一步并提示。
-
-**脚本五步各自做什么**（失败即中止，不会带病上线）：
+**发布脚本六步各自做什么**（失败即中止，不会带病上线）：
 
 | 步骤 | 动作 |
 |---|---|
-| 1 | SSH 检查连通性与服务器上的 Docker |
-| 2 | 打包**源代码**（排除 `node_modules` `dist` `data` `.git` `android`）——注意传的是源码不是构建产物 |
-| 3 | scp 上传到 `~/workbench` 并解压 |
-| 4 | **部署前给线上数据库拍快照** `data/backups/部署前快照-*.sqlite`（保留最近 10 份）。快照失败直接中止 |
-| 5 | 服务器上 `docker compose --profile https up -d --build` 重新构建镜像并启动，然后探活 `/health`，域名模式还会用 `--resolve` 把整条 HTTPS 链路验一遍 |
+| 1 | **本地预检**：源码有未提交改动默认拒绝发布（`--allow-dirty` 放行），并提示未推送提交/非 master 分支 |
+| 2 | **打包**：只收运行所需文件（约 1MB，排除测试、文档、预览数据、APK、`.env`），不再上传几十 MB 杂物 |
+| 3 | SSH 检查连通性、服务器 Docker 与磁盘余量（不足 1GB 直接中止） |
+| 4 | 上传到 `~/workbench`，先解压到暂存目录校验关键文件，再整体替换 `src/` `deploy/` `scripts/` —— 源码里删掉的文件不会像覆盖解压那样残留在服务器上 |
+| 5 | **部署前给线上数据库拍快照** `data/backups/部署前快照-*.sqlite`（保留最近 10 份）。快照失败直接中止 |
+| 6 | 服务器上 `docker compose --profile https up -d --build` 重新构建镜像并启动，探活应用与 HTTPS，最后从本机校验版本 |
 
-第 4 步必须先于第 5 步：数据库迁移是**容器启动时自动执行**的，一旦写坏，最近的回滚点就只剩最多 24 小时前那份定时备份。
+第 5 步必须先于第 6 步：数据库迁移是**容器启动时自动执行**的，一旦写坏，最近的回滚点就只剩最多 24 小时前那份定时备份。
 
 ### 上线后怎么确认成功
+
+`release.sh` 已自动校验；手动确认时执行：
 
 ```bash
 curl -s https://www.vigortech.xyz/health
@@ -166,7 +194,16 @@ curl -s https://www.vigortech.xyz/health
 
 ### 出问题怎么回滚
 
-用第 4 步那份快照，退到发布前的数据状态：
+**数据回滚（推荐用脚本）**：在本机 Git Bash 执行
+
+```bash
+bash scripts/rollback-server.sh root@101.200.149.84 --list    # 看可用快照
+bash scripts/rollback-server.sh root@101.200.149.84 --latest  # 回退到最新一份
+```
+
+脚本会先给当前数据库再拍一份「回滚前快照」（`回滚前快照-*.sqlite`，保留 10 份），再停应用、用选中的部署前快照覆盖 `workbench.sqlite`、清掉 `-wal/-shm`、重启并探活。非交互场景加 `--yes`。
+
+手工等价命令（服务器 `~/workbench` 目录执行）：
 
 ```bash
 docker compose stop workbench
@@ -175,7 +212,7 @@ rm -f data/workbench.sqlite-wal data/workbench.sqlite-shm   # 不删会和新库
 docker compose --profile https up -d
 ```
 
-只回滚数据不够，还要把代码也退回去：在本机 `git revert` 或 checkout 到上一个 commit 后重跑一次部署脚本。只回滚数据、不退回代码，下次发版又会把问题带回来。
+只回滚数据不够，还要把代码也退回去：在本机 `git revert` 或 checkout 到上一个 commit 后重跑一次发布脚本。只回滚数据、不退回代码，下次发版又会把问题带回来。
 
 ### 日常维护（SSH 到服务器后，在 `~/workbench` 目录）
 
@@ -276,6 +313,15 @@ npm run build
 ```
 
 然后重新打开浏览器并按 `Ctrl+F5` 强制刷新。
+
+### 构建报 `[vite:esbuild-transpile] remove ...: Access is denied`
+
+Vite 的 esbuild 处理大于 1MB 的代码块时，会先把内容写到系统临时目录再交给子进程删除；Windows 上这个中转文件常被杀软/索引器短暂占用，删除失败就把构建打挂（与 esbuild 版本无关）。`npm run release` 已自动把临时目录收进项目内绕开；手动构建时同样处理即可（Git Bash）：
+
+```bash
+mkdir -p .tmp-build
+TEMP="$(cygpath -m "$PWD/.tmp-build")" TMP="$TEMP" TMPDIR="$TEMP" npm run build
+```
 
 ### 恢复备份前要注意什么
 

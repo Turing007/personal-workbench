@@ -19,3 +19,4 @@ data/dev-launch-diag.txt
 .workbench-dev.pid
 .git-backup-*/
 .mimosa/
+.tmp-*/

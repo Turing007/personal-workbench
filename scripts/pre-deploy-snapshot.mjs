@@ -5,9 +5,14 @@
 //
 //   docker compose exec -T workbench node /data/.deploy-snapshot.mjs
 //
-// 手工执行也可以，同样在容器里跑。产物落在 <数据目录>/backups/部署前快照-*.sqlite，
+// 手工执行也可以，同样在容器里跑。产物落在 <数据目录>/backups/<前缀>*.sqlite，
 // 自动备份的清理逻辑只认「自动备份-个人工作台-*.zip」，不会碰这些文件，所以保留份数
-// 由本文件自己控制（KEEP）。
+// 由本文件自己控制（SNAPSHOT_KEEP，默认 10）。
+//
+// 环境变量：
+//   WORKBENCH_DATA_DIR  数据目录（默认 /data）
+//   SNAPSHOT_PREFIX     文件名前缀（默认「部署前快照-」；回滚脚本用「回滚前快照-」）
+//   SNAPSHOT_KEEP       按前缀各保留多少份（默认 10）
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,9 +20,12 @@ import { join } from 'node:path';
 const dataDirectory = process.env.WORKBENCH_DATA_DIR || '/data';
 const sourcePath = join(dataDirectory, 'workbench.sqlite');
 const backupDirectory = join(dataDirectory, 'backups');
-const snapshotPrefix = '部署前快照-';
-const snapshotPattern = /^部署前快照-\d{8}T\d{6}Z\.sqlite$/;
-const KEEP = 10;
+// 前缀可覆盖：发布前用「部署前快照-」，回滚脚本会先用「回滚前快照-」再覆盖数据库。
+const snapshotPrefix = process.env.SNAPSHOT_PREFIX || '部署前快照-';
+// 保留份数按前缀分别计算，部署快照与回滚快照互不影响。
+const KEEP = Math.max(1, Number(process.env.SNAPSHOT_KEEP || 10) || 10);
+const prefixPattern = snapshotPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const snapshotPattern = new RegExp(`^${prefixPattern}\\d{8}T\\d{6}Z\\.sqlite$`);
 
 function fail(reason) {
   console.log(`SNAPSHOT_FAIL ${reason}`);
