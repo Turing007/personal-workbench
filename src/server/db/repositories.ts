@@ -1770,6 +1770,14 @@ export class DatabaseRepositories {
     return Number(result.changes ?? 0) > 0;
   }
 
+  /** 只改物流方式（渠道）：列表内联切换快递/物流用，不动其它字段。 */
+  updateOrderLogisticsMethod(orderId: number, method: LogisticsMethod): boolean {
+    const result = this.database
+      .prepare('UPDATE orders SET logistics_method = ?, updated_at = ? WHERE id = ?')
+      .run(method, now(), orderId);
+    return Number(result.changes ?? 0) > 0;
+  }
+
   /** 订单备注单独保存：拆分/合并单的内容锁定不拦内部备注。 */
   updateOrderRemark(orderId: number, remark: string): boolean {
     const result = this.database

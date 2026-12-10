@@ -1500,6 +1500,11 @@ export function getEligibleOrders() { return request<ApiOrderRow[]>('/api/shippi
 export function createShippingBatch(orderIds: number[]) { return request<ShippingBatch>('/api/shipping/batches', { method: 'POST', body: JSON.stringify({ orderIds }) }); }
 export function updateOrderTracking(id: number | string, trackingNo: string) { return request<{ id: number; trackingNo: string }>(`/api/orders/${id}/tracking`, { method: 'PATCH', body: JSON.stringify({ trackingNo }) }); }
 
+/** 渠道（物流方式）内联切换：快递 = courier，物流 = offline。 */
+export function updateOrderLogisticsMethod(id: number | string, logisticsMethod: string) {
+  return request<{ id: number; logisticsMethod: string }>(`/api/orders/${id}/logistics-method`, { method: 'PATCH', body: JSON.stringify({ logisticsMethod }) });
+}
+
 export function updateShippingTracking(batchId: number, orderId: number, trackingNo: string) { return request(`/api/shipping/batches/${batchId}/orders/${orderId}`, { method: 'PUT', body: JSON.stringify({ trackingNo }) }); }
 export function getShippingBatchText(batchId: number) { return request<{ text: string }>(`/api/shipping/batches/${batchId}/text`); }
 export function confirmShippingBatch(batchId: number) { return request(`/api/shipping/batches/${batchId}/confirm`, { method: 'POST' }); }

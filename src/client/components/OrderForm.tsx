@@ -773,9 +773,6 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
             <option value="personal">{ORDER_SETTLEMENT_LABELS.personal}（无需开票）</option>
             <option value="personal_invoice">{ORDER_SETTLEMENT_LABELS.personal_invoice}</option>
           </select></label>}
-          <label style={labelStyle}>物流方式<select aria-label="物流方式" title="快递/平台物流为月结，不在财务物流费用页签录单票费用；线下物流按包裹录费分摊" style={controlStyle} value={draft.logisticsMethod ?? 'offline'} onChange={(event) => update('logisticsMethod', normalizeLogisticsMethod(event.target.value))}>
-            {LOGISTICS_METHOD_OPTIONS.map((method) => <option key={method} value={method}>{LOGISTICS_METHOD_LABELS[method]}</option>)}
-          </select></label>
           <label style={labelStyle}>订单渠道<select aria-label="订单渠道" title={draft.id ? '改渠道只影响订单在线上/线下列表中的归类，不会改动财务数据' : '新建订单的渠道由当前页签决定'} style={controlStyle} value={draft.channel ?? defaultChannel} disabled={!draft.id} onChange={(event) => {
             const current = draft.channel ?? 'offline';
             const next: OrderChannel = event.target.value === 'online' ? 'online' : 'offline';

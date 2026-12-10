@@ -37,3 +37,18 @@ export function needsLogisticsFee(method: unknown): boolean {
 export function allowsEmptyTracking(method: unknown): boolean {
   return method === 'pickup' || method === 'courier';
 }
+
+/**
+ * 订单「渠道」二值视图：快递 = courier（备货完成即完成，不走打包/发货）；
+ * 其余物流方式（平台物流/自提/线下物流）都归「物流」，走完整流程。
+ */
+export type DeliveryChannel = 'express' | 'logistics';
+
+export function deliveryChannelOf(method: unknown): DeliveryChannel {
+  return method === 'courier' ? 'express' : 'logistics';
+}
+
+export const DELIVERY_CHANNEL_LABELS: Record<DeliveryChannel, string> = {
+  express: '快递',
+  logistics: '物流',
+};

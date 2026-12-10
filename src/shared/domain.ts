@@ -86,6 +86,8 @@ export function canRollback(from: OrderStatus, to: OrderStatus): boolean {
 export interface StatusTransitionContext {
   reason?: TransitionReason;
   trackingNo?: string | null;
+  /** 快递月结/自提：允许空物流单号确认已发货。 */
+  allowEmptyTracking?: boolean;
 }
 
 export interface PackagingOption {
@@ -172,7 +174,7 @@ export function canTransition(
   if (fromIndex < 0 || toIndex !== fromIndex + 1) return false;
   if (context.reason !== 'manual') return false;
   if (from === 'shipping' && to === 'shipped') {
-    return Boolean(context.trackingNo?.trim());
+    return Boolean(context.trackingNo?.trim()) || Boolean(context.allowEmptyTracking);
   }
   return true;
 }
@@ -206,7 +208,7 @@ export function getTransitionError(
   if (context.reason !== 'manual') {
     return '该状态推进必须由用户手动操作';
   }
-  if (from === 'shipping' && to === 'shipped' && !context.trackingNo?.trim()) {
+  if (from === 'shipping' && to === 'shipped' && !context.trackingNo?.trim() && !context.allowEmptyTracking) {
     return '确认已发货前必须填写物流单号';
   }
   return canTransition(from, to, context) ? null : '当前条件不满足状态推进要求';

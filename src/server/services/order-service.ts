@@ -7,6 +7,7 @@ import { FileStore } from '../files/file-store.js';
 import { calculateLineAmountCents } from '../../shared/money.js';
 import { calculateOrderAmountCents } from '../../shared/order-prices.js';
 import { isOrderPaymentCleared } from '../../shared/finance.js';
+import { normalizeLogisticsMethod } from '../../shared/logistics-method.js';
 import { depositCents, normalizePaymentPolicy } from '../../shared/payment-policy.js';
 import type { CustomerProduct, CustomerSaveInput } from '../../shared/customers.js';
 import { parseQuickCostSheet } from '../../shared/quick-order-cost.js';
@@ -669,7 +670,23 @@ export class OrderService {
     const deductStickers = to === 'ship_pending' && options.deductStickers !== false;
     const changed = this.repositories.transitionOrderStatus(orderId, from, to, nextTrackingNo, deductStickers);
     if (!changed) return undefined;
+    // 快递渠道：备货完成即视为完成，自动走过打包/待发货并确认发货（空单号，快递月结）。
+    // 失败（如收款/标贴异常）不阻断备货结果，订单停在「已备货」等人工处理。
+    if (to === 'stock_reported' && reason === 'manual' && normalizeLogisticsMethod(order.logistics_method) === 'courier') {
+      this.completeCourierAfterStock(orderId);
+    }
     return this.repositories.getOrderDetail(orderId);
+  }
+
+  /** 快递单备货完成后自动完成到已发货；任何一步不满足护栏就停住，不抛错。 */
+  private completeCourierAfterStock(orderId: number): void {
+    try {
+      this.transition(orderId, 'pending_packing', 'manual');
+      this.transition(orderId, 'ship_pending', 'manual');
+      this.repositories.confirmShipmentDirect([{ orderId, trackingNo: '' }]);
+    } catch {
+      // 停在当前可人工处理的状态（通常是已备货），不把异常抛回备货确认流程。
+    }
   }
 
   /**

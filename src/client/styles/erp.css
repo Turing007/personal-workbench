@@ -1310,6 +1310,8 @@
   .orders-page .orders-data-table .order-check-cell { width: 36px; padding-right: 4px; text-align: center; }
   .orders-page .orders-data-table .order-no-cell { width: 176px; white-space: nowrap; }
   .orders-page .orders-data-table .order-customer-cell { width: 140px; overflow: hidden; }
+  .orders-page .orders-data-table .order-channel-cell { width: 78px; }
+  .orders-page .order-channel-select { width: 100%; min-width: 0; font-size: 12px; padding: 3px 6px; }
   .orders-page .order-party { display: grid; gap: 2px; min-width: 0; }
   .orders-page .order-party-customer,
   .orders-page .order-party-recipient { overflow: hidden; text-overflow: ellipsis; }

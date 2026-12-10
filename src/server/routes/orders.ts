@@ -26,6 +26,8 @@ import {
 import { orderDateKey, orderDateKeyFromOrderedAt } from '../services/order-number-service.js';
 import { isSettlementType } from '../../shared/settlement.js';
 import { normalizePaymentPolicy } from '../../shared/payment-policy.js';
+import { isArchivedOrderStatus } from '../../shared/domain.js';
+import { normalizeLogisticsMethod } from '../../shared/logistics-method.js';
 import { assertMultipartFileNotTruncated, contractPartsOptions, imagePartsOptions } from './multipart-limits.js';
 import { PdfRenderer, PdfRendererError } from '../documents/pdf-renderer.js';
 import { renderContractHtml } from '../documents/contract-template.js';
@@ -822,6 +824,21 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
       const trackingNo = optionalText(asRecord(request.body).trackingNo, 'trackingNo', '物流单号');
       options.repositories.updateOrderTracking(orderId, trackingNo);
       return sendSuccess(reply, { id: orderId, trackingNo });
+    }, reply),
+  );
+
+  // 渠道（物流方式）单独切换：列表内联改快递/物流，不动订单其它字段。
+  app.patch('/api/orders/:id/logistics-method', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const orderId = parseId(request.params.id);
+      const order = service.get(orderId) as Record<string, unknown> | undefined;
+      if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      if (order.status === 'shipped' || isArchivedOrderStatus(order.status)) {
+        throw new ApiError(400, 'VALIDATION_ERROR', '已发货或已归档订单不能修改渠道');
+      }
+      const method = normalizeLogisticsMethod(asRecord(request.body).logisticsMethod, 'offline');
+      options.repositories.updateOrderLogisticsMethod(orderId, method);
+      return sendSuccess(reply, { id: orderId, logisticsMethod: method });
     }, reply),
   );
 

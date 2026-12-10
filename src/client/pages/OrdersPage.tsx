@@ -20,9 +20,10 @@ import PrintWorkspace from '../components/PrintWorkspace';
 import StatusCards from '../components/StatusCards';
 import { ORDER_CHANNELS, ORDER_CHANNEL_LABELS, ORDER_STATUS_LABELS_WITH_DRAFT, isArchivedOrderStatus, type OrderChannel } from '../../shared/domain';
 import { isPlatformTerminalStatus, platformStatusLabel } from '../../shared/platform-orders';
+import { LOGISTICS_METHOD_LABELS, LOGISTICS_METHOD_OPTIONS, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method';
 import { getOrderNextAction, getOrderRollbackAction, isDraftOrder, isUnshippedOrder, type BatchAdvanceAction, type OrderNextAction } from '../order-workflow';
 import { FINANCE_PAYMENT_STATUS_LABELS, isOrderPaymentCleared, type FinancePaymentStatus } from '../../shared/finance';
-import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
+import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, updateOrderLogisticsMethod, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
 import { pageWindow, totalPages } from '../pagination';
 import PaymentProofEditor, { type PaymentProofEditorHandle } from '../components/finance/PaymentProofEditor';
 import RefundEditor from '../components/finance/RefundEditor';
@@ -349,6 +350,22 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   useEffect(() => { setQueryInput(ordersQuery.q); }, [ordersQuery.q]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [detailOrder, setDetailOrder] = useState<OrderDraft>();
+  // 渠道内联切换中：防止重复点击，按订单 id 标记。
+  const [channelBusyIds, setChannelBusyIds] = useState<number[]>([]);
+  const changeDeliveryChannel = async (order: OrderDraft, method: LogisticsMethod) => {
+    if (!order.id) return;
+    if (normalizeLogisticsMethod(order.logisticsMethod) === method) return;
+    const id = Number(order.id);
+    setChannelBusyIds((ids) => [...ids, id]);
+    try {
+      await updateOrderLogisticsMethod(id, method);
+      await onRefreshOrders?.();
+    } catch (error) {
+      onNotify?.(errorText(error, '修改渠道失败'), 'error');
+    } finally {
+      setChannelBusyIds((ids) => ids.filter((current) => current !== id));
+    }
+  };
   // 订单标签：筛选面板与批量打标共用。
   const [allTags, setAllTags] = useState<OrderTag[]>([]);
   const [tagBatchOpen, setTagBatchOpen] = useState(false);
@@ -1052,6 +1069,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
           <thead><tr><th className="order-check-cell"><input type="checkbox" checked={allPrintableSelected} onChange={toggleAll} aria-label="选择当前列表待打印箱唛订单" /></th>{[
             ['订单号', 'order-no-cell'],
             ['客户 / 收件人', 'order-customer-cell'],
+            ['渠道', 'order-channel-cell'],
             ['产品详情', 'order-product-cell'],
             ['总箱数', 'order-box-cell'],
             ...(showAttachmentColumn ? [['附件', 'order-attachment-cell']] : []),
@@ -1094,7 +1112,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
                   <span className="order-no-date" title={order.orderedAt ? `下单时间：${order.orderedAt}` : undefined}>{order.orderedAt.replace('T', ' ')}{childCount > 0 ? ` · ${childCount} 张子单` : ''}</span>
                 </div></td>
                 <td className="order-customer-cell"><div className="order-party"><strong className="order-party-customer" title={order.customerName || undefined}>{order.customerName || '未填客户'}{order.customerId == null && order.customerName?.trim() && <span className="badge badge-neutral" style={{ marginLeft: 5 }}>临时</span>}</strong>{order.status === 'shipped' || archived ? <span className="order-party-recipient" title={order.recipientName || undefined}>收件人：{order.recipientName || '—'}</span> : <button type="button" className="order-party-recipient order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>收件人：{order.recipientName || '未填'}</button>}</div></td>
-                                <td className="order-product-cell">{order.items.length > 0 ? <OrderProductQuickList order={order} onOpen={() => setProductsOrder(order)} /> : splitChildCount > 0 ? <span className="order-split-products-note">产品已拆分到 {splitChildCount} 张子单</span> : null}</td>
+                <td className="order-channel-cell"><select className="input order-channel-select" aria-label={`订单${orderRef(order)}渠道`} title={archived || order.status === 'shipped' ? '已发货/已归档订单不能改渠道' : '快递：备货完成即完成，不走打包发货；其余走完整流程'} disabled={archived || order.status === 'shipped' || channelBusyIds.includes(Number(order.id))} value={normalizeLogisticsMethod(order.logisticsMethod)} onChange={(event) => void changeDeliveryChannel(order, normalizeLogisticsMethod(event.target.value))}>{LOGISTICS_METHOD_OPTIONS.map((method) => <option key={method} value={method}>{LOGISTICS_METHOD_LABELS[method]}</option>)}</select></td>
+                <td className="order-product-cell">{order.items.length > 0 ? <OrderProductQuickList order={order} onOpen={() => setProductsOrder(order)} /> : splitChildCount > 0 ? <span className="order-split-products-note">产品已拆分到 {splitChildCount} 张子单</span> : null}</td>
                 <td className="order-box-cell">{order.quickOrder ? <span title="快速单不走箱唛流程">—</span> : archived ? <span title="已归档订单的箱唛不再参与打印">{boxCount}</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount}</button>}</td>
                 {showAttachmentColumn && <td className="order-attachment-cell">{((order.contracts?.length ?? 0) > 0 || (order.stickerAttachments?.length ?? 0) > 0) && <OrderAttachmentLinks order={order} />}</td>}
                 <td className="order-remark-cell">{archived ? <span className="order-remark-full" title={order.remark?.trim() || undefined}>{order.remark?.trim() || '—'}</span> : <button type="button" className={`order-remark-full order-remark-edit${order.remark?.trim() ? '' : ' is-empty'}`} title={order.remark?.trim() ? order.remark : '点击添加备注'} aria-label={`编辑订单${orderRef(order)}备注`} onClick={() => openRemarkModal(order)}>{order.remark?.trim() || '点击添加'}</button>}</td>
@@ -1134,7 +1153,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         });
         return <article key={orderKey(order)} className={`order-card${depth > 0 ? ' is-split-child' : ''}${childCount > 0 ? ' is-split-master' : ''}`}>
           <div className="order-card-head">
-            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}{order.orderNo}{order.platform && order.platformStatus && <span className={isPlatformTerminalStatus(order.platformStatus) ? 'badge badge-warning' : 'badge badge-neutral'} style={{ marginLeft: 5, flexShrink: 0 }}>{platformStatusLabel(order.platformStatus)}</span>}</strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · <span className="order-card-date">{order.orderedAt.replace('T', ' ')}</span>{childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
+            <div className="order-card-title"><strong>{splitChild && <span className="split-child-badge">子单{order.splitChildIndex ? ` ${order.splitChildIndex}` : ''}</span>}{order.orderNo}{order.platform && order.platformStatus && <span className={isPlatformTerminalStatus(order.platformStatus) ? 'badge badge-warning' : 'badge badge-neutral'} style={{ marginLeft: 5, flexShrink: 0 }}>{platformStatusLabel(order.platformStatus)}</span>}<span className={`badge ${normalizeLogisticsMethod(order.logisticsMethod) === 'courier' ? 'badge-info' : 'badge-neutral'}`} style={{ marginLeft: 5, flexShrink: 0 }} title={normalizeLogisticsMethod(order.logisticsMethod) === 'courier' ? '快递：备货完成即完成' : `${LOGISTICS_METHOD_LABELS[normalizeLogisticsMethod(order.logisticsMethod)]}：走打包发货流程`}>{LOGISTICS_METHOD_LABELS[normalizeLogisticsMethod(order.logisticsMethod)]}</span></strong><span>{order.customerId == null && order.customerName?.trim() ? '临时 · ' : ''}{order.customerName || '未填客户'} · <span className="order-card-date">{order.orderedAt.replace('T', ' ')}</span>{childCount > 0 ? ` · ${childCount} 张子单` : ''} · {order.status === 'shipped' || archived ? order.recipientName || '未填收件人' : <button type="button" className="order-recipient-link" title="编辑收件人信息" onClick={() => openRecipientModal(order)}>{order.recipientName || '未填收件人'}</button>}</span></div>
             {order.quickOrder ? <span className="order-box-link" title="快速单不走箱唛流程">—</span> : archived ? <span className="order-box-link" title="已归档订单的箱唛不再参与打印">{boxCount} 箱</span> : <button type="button" className="order-box-link" title="编辑/打印箱唛" aria-label={`编辑或打印订单${orderRef(order)}箱唛`} onClick={() => openLabels(order)}>{boxCount} 箱</button>}
             {renderCardStatus(order)}
           </div>
