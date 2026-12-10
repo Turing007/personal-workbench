@@ -12,7 +12,7 @@ import { PlatformSyncRepository } from '../db/platform-sync-repository.js';
 import type { SettingsRepository } from '../db/settings-repository.js';
 import type { FileStore } from '../files/file-store.js';
 import { Platform1688Client, type ListOrdersOptions, type PlatformProductSkuSource } from './platform-1688-client.js';
-import { PLATFORM_1688, type PlatformOrder, type PlatformSyncResult } from '../../shared/platform-orders.js';
+import { PLATFORM_1688, isPlatformCancelledStatus, type PlatformOrder, type PlatformSyncResult } from '../../shared/platform-orders.js';
 
 export interface PlatformOrderSource {
   listOrders(options?: ListOrdersOptions): Promise<{ orders: PlatformOrder[]; total: number }>;
@@ -48,6 +48,8 @@ const FULL_WINDOW_DAYS = 90; // 全量兜底近 90 天
 const SYNC_INTERVAL_MS = 10 * 60 * 1000; // 每 10 分钟
 const PAGE_SIZE = 50;
 const MAX_PAGES = 200;
+/** 系统启用日：此前下单的平台单直接记「已发货」，不再进流程；平台已取消的记「已取消」。 */
+const PLATFORM_GO_LIVE_DATE = '2026-12-01';
 
 export class Platform1688SyncService {
   private readonly repo: PlatformSyncRepository;
@@ -341,6 +343,10 @@ export class Platform1688SyncService {
         trackingNo: order.trackingNo,
         syncedAt,
       });
+      // 平台已取消：订单还完全未处理时自动归档；已有人工处理痕迹的只保留平台状态，人工处理。
+      if (isPlatformCancelledStatus(order.platformStatus)) {
+        this.options.repositories.cancelPlatformOrder(existing.id);
+      }
       return 'updated';
     }
     if (!order.items.length) {
@@ -375,7 +381,7 @@ export class Platform1688SyncService {
         needsStock: true,
       });
     }
-    this.options.repositories.createOrder({
+    const created = this.options.repositories.createOrder({
       // 订单号直接对接 1688 平台单号，不再生成 SO 号。
       orderNo: order.platformOrderNo,
       orderedAt: order.orderedAt,
@@ -408,6 +414,13 @@ export class Platform1688SyncService {
       createdBy: 'platform-sync',
       items,
     });
+    // 建单后立即按平台状态定分流：平台已取消 → 归档不计应收；启用日前历史单 → 直接记已发货；其余留草稿。
+    const createdId = Number((created as unknown as { id: number }).id);
+    if (isPlatformCancelledStatus(order.platformStatus)) {
+      this.options.repositories.cancelPlatformOrder(createdId);
+    } else if (order.orderedAt < PLATFORM_GO_LIVE_DATE) {
+      this.options.repositories.updateOrderStatus(createdId, 'shipped');
+    }
     return 'created';
   }
 

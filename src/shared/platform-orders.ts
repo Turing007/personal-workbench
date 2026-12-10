@@ -109,6 +109,11 @@ export function isPlatformTerminalStatus(status: string): boolean {
   return ['cancel', 'closed', 'success', 'waitbuyerreceive', 'confirm_goods_but_not_fund'].includes(status);
 }
 
+/** 平台已取消/交易关闭：交易已终止，订单不应再计入应收。 */
+export function isPlatformCancelledStatus(status: string): boolean {
+  return status === 'cancel' || status === 'closed';
+}
+
 /** 把密钥掩码成 ****abcd 形式，避免明文回显到前端。 */
 export function maskSecret(value: string): string {
   const trimmed = value.trim();

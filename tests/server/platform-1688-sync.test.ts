@@ -440,3 +440,62 @@ describe('1688 设置与路由', () => {
     expect(database.prepare('SELECT system_product_id FROM platform_product_skus WHERE id = ?').get(id)).toEqual({ system_product_id: productId });
   });
 });
+
+describe('平台取消与启用日（2026-12-01）分流', () => {
+  it('启用日前的历史单直接记已发货，财务照常全额已收', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'OLD1', orderedAt: '2026-11-15', platformStatus: 'success' })]));
+    const result = await service.syncOnce(true);
+    expect(result.created).toBe(1);
+    const order = database.prepare("SELECT id, status FROM orders WHERE platform_order_no = 'OLD1'").get() as { id: number; status: string };
+    expect(order.status).toBe('shipped');
+    const finance = database.prepare('SELECT receivable_cents, received_cents FROM order_finance WHERE order_id = ?').get(order.id) as { receivable_cents: number; received_cents: number };
+    expect(finance.receivable_cents).toBe(12345);
+    expect(finance.received_cents).toBe(12345);
+  });
+
+  it('启用日起的平台单仍落草稿，等人工发布', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'NEW1', orderedAt: '2026-12-01', platformStatus: 'waitsellersend' })]));
+    await service.syncOnce(true);
+    const order = database.prepare("SELECT status FROM orders WHERE platform_order_no = 'NEW1'").get() as { status: string };
+    expect(order.status).toBe('draft');
+  });
+
+  it('新建时平台已取消：直接归档，自动收款冲掉、财务清零', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'CXL1', orderedAt: '2026-11-20', platformStatus: 'cancel' })]));
+    await service.syncOnce(true);
+    const order = database.prepare("SELECT id, status FROM orders WHERE platform_order_no = 'CXL1'").get() as { id: number; status: string };
+    expect(order.status).toBe('cancelled');
+    const finance = database.prepare('SELECT receivable_cents, received_cents FROM order_finance WHERE order_id = ?').get(order.id) as { receivable_cents: number; received_cents: number };
+    expect(finance.receivable_cents).toBe(0);
+    expect(finance.received_cents).toBe(0);
+    expect(database.prepare('SELECT COUNT(*) n FROM finance_receipts WHERE order_id = ?').get(order.id)).toEqual({ n: 0 });
+  });
+
+  it('已在系统里的草稿被平台取消：同步时自动归档', async () => {
+    const database = freshDatabase();
+    const first = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'A1' })]));
+    await first.syncOnce();
+    const second = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'A1', platformStatus: 'cancel' })]));
+    await second.syncOnce();
+    const order = database.prepare("SELECT id, status FROM orders WHERE platform_order_no = 'A1'").get() as { id: number; status: string };
+    expect(order.status).toBe('cancelled');
+    expect(database.prepare('SELECT COUNT(*) n FROM finance_receipts WHERE order_id = ?').get(order.id)).toEqual({ n: 0 });
+  });
+
+  it('有人工收款痕迹的订单不自动取消，只更新平台状态', async () => {
+    const database = freshDatabase();
+    const first = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'B1' })]));
+    await first.syncOnce();
+    const order = database.prepare("SELECT id FROM orders WHERE platform_order_no = 'B1'").get() as { id: number };
+    database.prepare(`INSERT INTO finance_receipts (order_id, payment_proof_id, received_at, amount_cents, payment_method, payee_name, note, created_at, updated_at)
+      VALUES (?, NULL, '2026-12-10', 100, '线上收款', '公司', '', '2026-12-10T12:00:00.000Z', '2026-12-10T12:00:00.000Z')`).run(order.id);
+    const second = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'B1', platformStatus: 'cancel' })]));
+    await second.syncOnce();
+    const after = database.prepare("SELECT status, platform_status FROM orders WHERE platform_order_no = 'B1'").get() as { status: string; platform_status: string };
+    expect(after.status).toBe('draft');
+    expect(after.platform_status).toBe('cancel');
+  });
+});

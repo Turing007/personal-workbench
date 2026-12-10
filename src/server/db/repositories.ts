@@ -1666,6 +1666,36 @@ export class DatabaseRepositories {
     zeroOrderFinance(this.database, orderId);
   }
 
+  /**
+   * 平台取消自动归档：仅当订单完全未被人工处理时生效——未发货、无水单/发票/退款，
+   * 收款只有建单时自动记的那笔（创建时间与订单一致）。删除自动收款、财务清零并置「已取消」。
+   * 返回 true 表示已自动取消；false 表示订单已有人工处理痕迹，留给人工处理。
+   */
+  cancelPlatformOrder(orderId: number): boolean {
+    return withTransaction(this.database, (database) => {
+      const order = database.prepare('SELECT status, created_at FROM orders WHERE id = ?').get(orderId) as { status?: unknown; created_at?: unknown } | undefined;
+      if (!order) return false;
+      const status = String(order.status ?? '');
+      if (status === 'cancelled' || status === 'merged' || status === 'merged_back' || status === 'split' || status === 'shipped') return false;
+      if (this.hasOrderShipments(orderId)) return false;
+      const touched = database.prepare(`
+        SELECT 1 AS found WHERE
+          EXISTS (SELECT 1 FROM order_items WHERE order_id = ? AND COALESCE(shipped_quantity, 0) > 0)
+          OR EXISTS (SELECT 1 FROM payment_proofs WHERE order_id = ?)
+          OR EXISTS (SELECT 1 FROM finance_invoices WHERE order_id = ? AND status <> 'void')
+          OR EXISTS (SELECT 1 FROM finance_refunds WHERE order_id = ?)
+      `).get(orderId, orderId, orderId, orderId);
+      if (touched) return false;
+      const receipts = database.prepare('SELECT id, payment_proof_id, created_at FROM finance_receipts WHERE order_id = ?').all(orderId) as Array<{ id?: unknown; payment_proof_id?: unknown; created_at?: unknown }>;
+      const createdAt = String(order.created_at ?? '');
+      if (receipts.some((receipt) => receipt.payment_proof_id != null || String(receipt.created_at ?? '') !== createdAt)) return false;
+      for (const receipt of receipts) database.prepare('DELETE FROM finance_receipts WHERE id = ?').run(Number(receipt.id));
+      zeroOrderFinance(database, orderId);
+      database.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?').run('cancelled', now(), orderId);
+      return true;
+    });
+  }
+
   /** 合并：把所选订单的 order_finance 汇总写回主单，并清零非主单。 */
   aggregateOrderFinance(masterOrderId: number, snapshots: readonly OrderFinanceSnapshot[]): void {
     aggregateOrderFinanceForMerge(this.database, masterOrderId, snapshots);
