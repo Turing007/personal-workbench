@@ -20,3 +20,6 @@ data/dev-launch-diag.txt
 .git-backup-*/
 .mimosa/
 .tmp-*/
+
+# 隔离预览沙箱（生产快照 + 文件副本），不入库
+data-preview/
