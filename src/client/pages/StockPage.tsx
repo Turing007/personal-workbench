@@ -13,7 +13,7 @@ import Modal from '../components/Modal';
 import SystemProductOptionRow from '../components/SystemProductOptionRow';
 import type { ProductRecord } from '../components/ProductEditor';
 import {
-  formatStockItemLine,
+  formatStockGroupLine,
   planSupplierStockConfirm,
   type StockPreparation,
   type StockPreparationGroup,
@@ -37,22 +37,15 @@ function scopeTitle(scope: string): string {
   return `${month}月${day}日`;
 }
 
-/** 送货单抬头：供应商按「高：产品（规格 × 数量）」开单，每行最前面统一带前缀。 */
-const SUPPLIER_SLIP_PREFIX = '高：';
-
-function supplierSlipLine(item: StockPreparationItem): string {
-  return `${SUPPLIER_SLIP_PREFIX}${formatStockItemLine(item)}`;
-}
-
 /** 复制全部：首行日期，其后每个供应商一段，保留供应商名便于区分。 */
 function buildCopyAllText(preparation: StockPreparation, groups: StockPreparationGroup[]): string {
-  const blocks = groups.map((group) => `【${group.title}】\n${group.items.map(supplierSlipLine).join('\n')}`);
+  const blocks = groups.map((group) => `【${group.title}】\n${formatStockGroupLine(group)}`);
   return [scopeTitle(preparation.scope), ...blocks].filter(Boolean).join('\n');
 }
 
-/** 单个供应商复制：直接发给供应商，不带供应商名。 */
+/** 单个供应商复制：直接发给供应商，不带供应商名；抬头只出现一次。 */
 function groupCopyText(group: StockPreparationGroup): string {
-  return group.items.map(supplierSlipLine).join('\n');
+  return formatStockGroupLine(group);
 }
 
 export default function StockPage({ onNotify, systemProducts = [] }: StockPageProps) {

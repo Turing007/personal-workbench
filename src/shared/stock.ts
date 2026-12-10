@@ -52,6 +52,14 @@ export function formatStockItemLine(item: StockPreparationItem): string {
   return `${item.displayName}（${specs}）`;
 }
 
+/** 送货单抬头：同一供应商只写一次，产品之间用逗号分隔。 */
+export const SUPPLIER_SLIP_PREFIX = '高：';
+
+/** 同一供应商的备货明细压成一行：高：产品A（规格 × 数量），产品B（规格 × 数量）。 */
+export function formatStockGroupLine(group: StockPreparationGroup): string {
+  return `${SUPPLIER_SLIP_PREFIX}${group.items.map(formatStockItemLine).join('，')}`;
+}
+
 /** 供应商备货确认记录里的一笔订单。 */
 export interface StockConfirmationOrder {
   orderId: number;

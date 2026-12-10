@@ -108,6 +108,8 @@ const RULES: AuditRule[] = [
   { method: 'DELETE', route: '/api/order-contracts/:id', action: 'order.contract_delete', entityType: 'order_contract', summary: '删除订单合同' },
   { method: 'POST', route: '/api/orders/:id/detail-images', action: 'order.image_upload', entityType: 'order', summary: '上传订单详情图' },
   { method: 'DELETE', route: '/api/order-detail-images/:id', action: 'order.image_delete', entityType: 'order_image', summary: '删除订单详情图' },
+  { method: 'POST', route: '/api/orders/:id/items/:itemId/image', action: 'order.item_image_upload', entityType: 'order', summary: '上传产品行图片' },
+  { method: 'DELETE', route: '/api/orders/:id/items/:itemId/image', action: 'order.item_image_delete', entityType: 'order', summary: '删除产品行图片' },
   { method: 'POST', route: '/api/orders/:id/payment-proofs', action: 'order.proof_upload', entityType: 'order', summary: '上传付款凭证' },
   { method: 'DELETE', route: '/api/payment-proofs/:id', action: 'order.proof_delete', entityType: 'payment_proof', summary: '删除付款凭证' },
   { method: 'POST', route: '/api/temporary-customer/promote', action: 'customer.promote', entityType: 'customer', summary: '临时客户转为正式客户' },

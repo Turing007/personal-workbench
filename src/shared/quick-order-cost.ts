@@ -75,7 +75,8 @@ export function emptyQuickCostLine(id: string, name = '', quantity = 1): QuickCo
     quantity: Math.max(1, Math.trunc(quantity)),
     bareUnitCents: null,
     batteryUnitCents: null,
-    batteryCount: 1,
+    // 快速单常卖裸机/无电池配置，默认 0 节；需要时再手动加。
+    batteryCount: 0,
     chargerUnitCents: null,
     chargerCount: 1,
     accessoryUnitCents: null,
