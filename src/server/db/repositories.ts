@@ -1271,7 +1271,8 @@ export class DatabaseRepositories {
           // 拆分单/被合并单的财务挂在主单上，编辑自身不能重新长出应收。
           zeroOrderFinance(database, orderId);
         } else {
-          const hasFinanceChildren = database.prepare('SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? LIMIT 1').get(orderId) !== undefined;
+          // merged / merged_back 是已合并归档的记录：应收跟着主单金额走，不算“有财务子单”。
+          const hasFinanceChildren = database.prepare("SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? AND status NOT IN ('merged', 'merged_back') LIMIT 1").get(orderId) !== undefined;
           if (hasFinanceChildren) {
             refreshGroupFinanceFromTransactions(database, orderId);
           } else {
@@ -2023,7 +2024,7 @@ export class DatabaseRepositories {
     return withTransaction(this.database, (database) => {
       const order = database.prepare('SELECT id, shipping_cents, finance_master_order_id FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
       if (!order) return undefined;
-      const hasChildren = database.prepare('SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? LIMIT 1').get(orderId) !== undefined;
+      const hasChildren = database.prepare("SELECT 1 AS found FROM orders WHERE finance_master_order_id = ? AND status NOT IN ('merged', 'merged_back') LIMIT 1").get(orderId) !== undefined;
       if (hasChildren) throw new Error('拆分主单没有产品行，请到子单上修改单价');
       const rows = database.prepare('SELECT id, quantity FROM order_items WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
       const rowById = new Map(rows.map((row) => [Number(row.id), row]));

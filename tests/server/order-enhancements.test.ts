@@ -1705,4 +1705,27 @@ describe('订单改价', () => {
     await app.close();
     database.close();
   });
+  it('合并归档过子单的主单改价，应收跟着金额走（不再停在合并快照）', async () => {
+    const { app, database } = await makeContext();
+    const a = await app.inject({ method: 'POST', url: '/api/orders', payload: orderInput({ orderNo: 'SO-MERGE-A', amount: 200, items: [pricedItem(10000)] }) });
+    const b = await app.inject({ method: 'POST', url: '/api/orders', payload: orderInput({ orderNo: 'SO-MERGE-B', amount: 100, items: [pricedItem(10000, 1)] }) });
+    expect(a.statusCode).toBe(201);
+    expect(b.statusCode).toBe(201);
+    const aId = Number(a.json().data.id);
+    const bId = Number(b.json().data.id);
+    const merged = await app.inject({ method: 'POST', url: '/api/orders/merge', payload: { orderIds: [aId, bId], masterOrderId: aId } });
+    expect(merged.statusCode).toBe(200);
+    const detail = await app.inject({ method: 'GET', url: `/api/orders/${aId}` });
+    const firstItem = detail.json().data.items[0];
+    const patched = await app.inject({ method: 'PATCH', url: `/api/orders/${aId}/prices`, payload: { items: [{ id: firstItem.id, unitPriceCents: 15000 }] } });
+    expect(patched.statusCode).toBe(200);
+    const master = database.prepare('SELECT amount_cents FROM orders WHERE id = ?').get(aId) as Record<string, unknown>;
+    const fin = database.prepare('SELECT receivable_cents, outstanding_cents FROM order_finance WHERE order_id = ?').get(aId) as Record<string, unknown>;
+    // 2×150 + 1×100 = 400；合并归档子单不能再把应收钉在合并时的 300。
+    expect(master.amount_cents).toBe(40000);
+    expect(fin.receivable_cents).toBe(40000);
+    expect(fin.outstanding_cents).toBe(40000);
+    await app.close();
+    database.close();
+  });
 });
