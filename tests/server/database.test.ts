@@ -624,6 +624,8 @@ describe('SQLite database foundation', () => {
       'order_items',
       'order_number_sequences',
       'order_source_types',
+      'order_tag_links',
+      'order_tags',
       'orders',
       'other_expense_attachments',
       'other_expenses',

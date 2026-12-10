@@ -259,6 +259,8 @@ export interface OrderListFilters {
   costPending?: boolean;
   /** 平台来源筛选：'1688' 只看平台单；'manual' 只看手工单；不传不限。 */
   platform?: string;
+  /** 标签筛选：命中任一标签即入选。 */
+  tagIds?: readonly number[];
   page?: number;
   pageSize?: number;
 }
@@ -1999,6 +2001,13 @@ export class DatabaseRepositories {
       // 拆分主单没有产品行（成本在子单），不在这里出现，避免筛出无法补录的归档行。
       conditions.push(ORDER_COST_PENDING_SQL);
     }
+    if (filters.tagIds?.length) {
+      const ids = [...new Set(filters.tagIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+      if (ids.length) {
+        conditions.push(`EXISTS (SELECT 1 FROM order_tag_links l WHERE l.order_id = o.id AND l.tag_id IN (${ids.map(() => '?').join(', ')}))`);
+        values.push(...ids);
+      }
+    }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const count = Number(this.database.prepare(`SELECT COUNT(*) AS count FROM orders o ${where}`).get(...values)?.count ?? 0);
     // 表头汇总跟随当前筛选（渠道/时间/状态/搜索），跨分页；金额取财务主单，拆分单/子单不会重复计。
@@ -2027,6 +2036,7 @@ export class DatabaseRepositories {
           (SELECT s.order_no FROM orders s WHERE s.id = o.split_from_order_id) AS split_from_order_no,
           (SELECT m.order_no FROM orders m WHERE m.id = o.merged_into_order_id) AS merged_into_order_no,
           (SELECT COUNT(*) FROM orders child WHERE child.split_from_order_id = o.id) AS split_child_count,
+          (SELECT COALESCE(json_group_array(json_object('id', t.id, 'name', t.name, 'color', t.color)), '[]') FROM order_tag_links l JOIN order_tags t ON t.id = l.tag_id WHERE l.order_id = o.id) AS tags_json,
           COALESCE(o.label_printed_at, (SELECT MAX(ph.printed_at) FROM print_histories ph JOIN print_history_labels phl ON phl.print_history_id = ph.id WHERE phl.order_id = o.id)) AS label_printed_at,
           COALESCE((SELECT SUM(cli.total_count) FROM carton_labels cl JOIN carton_label_items cli ON cli.carton_label_id = cl.id WHERE cl.order_id = o.id), 0) AS total_quantity,
           COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes,

@@ -72,6 +72,8 @@ import { CustomerProductService } from './services/customer-product-service.js';
 import { QuotationCustomerProductSyncService } from './services/quotation-customer-product-sync-service.js';
 import { Platform1688SyncService } from './services/1688-sync-service.js';
 import { registerPlatform1688Routes } from './routes/1688.js';
+import { OrderTagRepository } from './db/order-tag-repository.js';
+import { registerOrderTagRoutes } from './routes/order-tags.js';
 
 export interface AppOptions {
   database: DatabaseSync;
@@ -248,6 +250,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   platform1688SyncService.start();
   app.addHook('onClose', async () => platform1688SyncService.stop());
   await registerPlatform1688Routes(app, { service: platform1688SyncService, settingsRepository });
+  await registerOrderTagRoutes(app, { tagRepository: new OrderTagRepository(options.database) });
   await registerFinanceRoutes(app, {
     service: new FinanceService({ database: options.database, fileStore: options.fileStore }),
     fileStore: options.fileStore,

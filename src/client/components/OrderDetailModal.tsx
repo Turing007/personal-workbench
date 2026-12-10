@@ -23,6 +23,11 @@ export interface OrderDetailModalProps {
   open: boolean;
   order?: OrderDraft;
   onClose: () => void;
+  /** 可选的标签库；传入后可编辑标签。 */
+  allTags?: Array<{ id: number; name: string; color: string }>;
+  onChangeTags?: (order: OrderDraft, tagIds: number[]) => void;
+  /** 标记买家留言已阅。 */
+  onMarkRemarkRead?: (order: OrderDraft) => void;
   onEditOrder?: (order: OrderDraft) => void;
   /** 成本专用入口：拆分单/合并单不能整单编辑，但可以补录成本。 */
   onEditCosts?: (order: OrderDraft) => void;
@@ -129,6 +134,9 @@ export default function OrderDetailModal({
   open,
   order,
   onClose,
+  allTags = [],
+  onChangeTags,
+  onMarkRemarkRead,
   onEditOrder,
   onEditCosts,
   onEditItemPrices,
@@ -222,6 +230,21 @@ export default function OrderDetailModal({
           <div style={detailStyle}><span style={labelStyle}>物流单号</span><strong style={{ fontSize: 13 }}>{order.trackingNo || '未填写'}</strong></div>
           {order.platform && <div style={detailStyle}><span style={labelStyle}>平台来源</span><strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>{order.platform}<button type="button" className="icon-button" title="复制平台单号（即订单号）" aria-label="复制平台单号" onClick={() => { void copyText(order.platformOrderNo || order.orderNo); }}><Copy size={13} /></button></strong><span style={{ color: 'var(--tone-text-soft)', fontSize: 11 }}>平台状态 · {order.platformStatus ? platformStatusLabel(order.platformStatus) : '—'}（单号即平台单号）</span></div>}
         </div>
+
+        {(allTags.length > 0 || (order.platform && order.remark?.trim())) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '4px 0' }}>
+          {allTags.length > 0 && <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>标签</span>}
+          {allTags.map((tag) => {
+            const on = Boolean(order.tags?.some((current) => current.id === tag.id));
+            if (!onChangeTags) return on ? <span key={tag.id} style={{ fontSize: 11, padding: '0 6px', borderRadius: 999, border: `1px solid ${tag.color || 'var(--color-border)'}`, color: tag.color || undefined }}>{tag.name}</span> : null;
+            const ids = (order.tags ?? []).map((current) => current.id);
+            return <button key={tag.id} type="button" aria-pressed={on} onClick={() => onChangeTags(order, on ? ids.filter((id) => id !== tag.id) : [...ids, tag.id])}
+              style={{ fontSize: 11, padding: '0 8px', borderRadius: 999, cursor: 'pointer',
+                border: `1px solid ${on ? (tag.color || 'var(--color-accent)') : 'var(--color-border)'}`,
+                color: on ? (tag.color || 'var(--color-accent)') : 'var(--color-text-muted)',
+                background: on ? `${tag.color || 'var(--color-accent)'}1a` : 'transparent' }}>{tag.name}</button>;
+          })}
+          {order.platform && order.remark?.trim() && !order.buyerRemarkRead && onMarkRemarkRead && <button type="button" className="link-button" style={{ fontSize: 11, marginLeft: 'auto' }} onClick={() => onMarkRemarkRead(order)}>标记留言已阅</button>}
+        </div>}
 
         {relationLinks.length > 0 && <div className="order-relation-banner">
           {relationLinks.map((link) => <div key={link.key} className="order-relation-line">

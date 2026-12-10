@@ -2140,6 +2140,46 @@ export function listPlatform1688PriceChanges(batchId?: string) {
   return request<Array<Record<string, unknown>>>(`/api/platform/1688/price-changes${batchId ? `?batchId=${encodeURIComponent(batchId)}` : ''}`);
 }
 
+/** 订单标签。 */
+export interface OrderTag {
+  id: number;
+  name: string;
+  color: string;
+  orderCount?: number;
+}
+
+export function listOrderTags() {
+  return request<OrderTag[]>('/api/order-tags');
+}
+
+export function createOrderTag(input: { name: string; color: string }) {
+  return request<OrderTag>('/api/order-tags', { method: 'POST', body: JSON.stringify(input) });
+}
+
+export function updateOrderTag(id: number, input: { name: string; color: string }) {
+  return request<{ updated: boolean }>(`/api/order-tags/${id}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+export function deleteOrderTag(id: number) {
+  return request<{ deleted: boolean }>(`/api/order-tags/${id}`, { method: 'DELETE' });
+}
+
+export function getOrderTags(orderId: number | string) {
+  return request<OrderTag[]>(`/api/orders/${orderId}/tags`);
+}
+
+export function setOrderTags(orderId: number | string, tagIds: number[]) {
+  return request<{ updated: boolean }>(`/api/orders/${orderId}/tags`, { method: 'PUT', body: JSON.stringify({ tagIds }) });
+}
+
+export function batchOrderTags(orderIds: Array<number | string>, tagIds: number[], action: 'add' | 'remove' = 'add') {
+  return request<{ changes: number }>('/api/orders/tags/batch', { method: 'POST', body: JSON.stringify({ orderIds, tagIds, action }) });
+}
+
+export function setOrderRemarkRead(orderId: number | string, read = true) {
+  return request<{ updated: boolean }>(`/api/orders/${orderId}/remark-read`, { method: 'POST', body: JSON.stringify({ read }) });
+}
+
 export function getCompanyProfile() {
   return request<CompanySnapshot>('/api/settings/company-profile');
 }

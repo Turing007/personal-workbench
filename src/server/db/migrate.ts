@@ -2144,6 +2144,31 @@ function migrateVersionSeventyOne(database: DatabaseSync, now: string): void {
 }
 
 /**
+ * 订单标签（人工彩色标记）+ 买家留言已阅标记。
+ * 系统自动标签（平台单/临时客户/未关联产品）由查询动态判定，不落 order_tags。
+ */
+function migrateVersionSeventyTwo(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'orders', 'buyer_remark_read', 'INTEGER NOT NULL DEFAULT 0 CHECK (buyer_remark_read IN (0, 1))');
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS order_tags (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      color TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS order_tag_links (
+      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+      tag_id INTEGER NOT NULL REFERENCES order_tags(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (order_id, tag_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_tag_links_tag ON order_tag_links(tag_id, order_id);
+  `);
+  upsertSetting(database, 'schema_version', '72', now);
+}
+
+/**
  * 1688 商品级关联与固定值计价：
  * - platform_product_links：一个 1688 商品只关联一次系统产品（主机），覆盖该商品全部规格；
  *   电池容量/充电器用于弹窗里按固定值推算组合规格价（设置里的电池矩阵 + 充电器价格）。
@@ -2447,6 +2472,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSixtyNine(transactionDatabase, now);
     migrateVersionSeventy(transactionDatabase, now);
     migrateVersionSeventyOne(transactionDatabase, now);
+    migrateVersionSeventyTwo(transactionDatabase, now);
     migrateVersionSeventyThree(transactionDatabase, now);
     transactionDatabase
       .prepare(

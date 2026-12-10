@@ -143,6 +143,10 @@ export interface OrderDraft {
   platformOrderNo?: string;
   /** 平台原始状态文本，仅展示。只读。 */
   platformStatus?: string;
+  /** 人工标签（列表/详情展示与编辑）。 */
+  tags?: Array<{ id: number; name: string; color: string }>;
+  /** 买家留言是否已阅（仅平台单有意义）。 */
+  buyerRemarkRead?: boolean;
   /** 快速单：线上零散订单直接记为已发货，不走备箱唛/发货流程。 */
   quickOrder?: boolean;
   /** 快速单成本明细表：完整保留裸机/电池/充电器/配件/纸盒/快递袋/标贴等费用项。 */

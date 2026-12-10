@@ -245,7 +245,7 @@ export class OrderService {
     this.fileStore = options.fileStore;
   }
 
-  list(filters: { status?: string; statuses?: readonly string[]; channel?: string; query?: string; q?: string; dateFrom?: string; dateTo?: string; costPending?: boolean; platform?: string; page?: number; pageSize?: number } = {}) {
+  list(filters: { status?: string; statuses?: readonly string[]; channel?: string; query?: string; q?: string; dateFrom?: string; dateTo?: string; costPending?: boolean; platform?: string; tagIds?: readonly number[]; page?: number; pageSize?: number } = {}) {
     return this.repositories.listOrders({
       ...filters,
       status: filters.status ? normalizeAnyOrderStatus(filters.status) : undefined,
