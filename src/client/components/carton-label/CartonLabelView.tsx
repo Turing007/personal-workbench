@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { CartonLabel } from './types';
 
 export interface CartonLabelViewProps {
@@ -16,6 +16,24 @@ export default function CartonLabelView({ label, mode = 'preview' }: CartonLabel
   const lineFontSize = print ? '0.23cm' : 9;
   const cellPadding = print ? '0.08cm' : 4;
   const rows = label.lines;
+  // 箱唛备注默认与收件人同字号；内容撑出标签时逐级缩小，保证整表可见。
+  const remarkBaseSize = print ? 0.42 : 16;
+  const remarkMinSize = print ? 0.18 : 8;
+  const remarkStep = print ? 0.02 : 1;
+  const [remarkFontSize, setRemarkFontSize] = useState(remarkBaseSize);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => {
+    setRemarkFontSize(remarkBaseSize);
+  }, [label, remarkBaseSize]);
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const table = tableRef.current;
+    if (!body || !table || remarkFontSize <= remarkMinSize) return;
+    if (table.offsetHeight > body.clientHeight) {
+      setRemarkFontSize((size) => Math.max(remarkMinSize, Math.round((size - remarkStep) * 1000) / 1000));
+    }
+  });
   const labelStyle: CSSProperties = {
     width: print ? '100mm' : 378,
     height: print ? '100mm' : 378,
@@ -27,7 +45,7 @@ export default function CartonLabelView({ label, mode = 'preview' }: CartonLabel
     borderStyle: label.isTail ? 'dashed' : 'solid',
     color: '#111827',
     display: 'grid',
-    gridTemplateRows: 'auto auto 1fr auto',
+    gridTemplateRows: 'auto auto minmax(0, 1fr) auto',
     gap: print ? '0.18cm' : 8,
     fontFamily: 'Arial, "Microsoft YaHei", sans-serif',
     overflow: 'hidden',
@@ -63,20 +81,20 @@ export default function CartonLabelView({ label, mode = 'preview' }: CartonLabel
         <div style={{ textAlign: 'center', flex: 1, fontWeight: 800, fontSize: print ? '0.48cm' : 19, letterSpacing: print ? '0.1cm' : 3 }}>箱 唛 <span style={{ fontSize: print ? '0.28cm' : 11, letterSpacing: print ? '0.02cm' : 1 }}>／ BOX LABEL</span></div>
         {label.isTail && <span style={{ flexShrink: 0, padding: print ? '0.04cm 0.1cm' : '2px 6px', borderRadius: 3, background: '#e67e22', color: '#111827', fontSize: print ? '0.48cm' : 19, fontWeight: 800, lineHeight: 1.1 }}>尾数箱</span>}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: print ? '0.08cm' : 5, fontSize: print ? '0.28cm' : 11, minWidth: 0 }}>
+      <div style={{ display: 'grid', gap: print ? '0.08cm' : 5, fontSize: print ? '0.28cm' : 11, minWidth: 0 }}>
         <span style={{ overflowWrap: 'anywhere', fontSize: print ? '0.42cm' : 16, fontWeight: 800 }}>收件人：<strong>{text(label.recipientName)}</strong></span>
         <span style={{ overflowWrap: 'anywhere', fontSize: print ? '0.34cm' : 13, fontWeight: 800 }}>订单号：<strong>{text(label.orderNo)}</strong></span>
-        <strong style={{ gridColumn: '1 / -1', textAlign: 'center', fontSize: print ? '0.7cm' : 27, lineHeight: 1.1 }}>{label.cartonNo} / {label.totalCartons}</strong>
+        <strong style={{ textAlign: 'center', fontSize: print ? '0.7cm' : 27, lineHeight: 1.1 }}>{label.cartonNo} / {label.totalCartons}</strong>
       </div>
-      <div style={{ minHeight: 0, overflow: 'hidden' }}>
-        <table style={tableStyle}>
+      <div ref={bodyRef} style={{ minHeight: 0, overflow: 'hidden' }}>
+        <table ref={tableRef} style={tableStyle}>
           <colgroup><col style={{ width: '20%' }} /><col style={{ width: '20%' }} /><col style={{ width: '20%' }} /><col style={{ width: '13%' }} /><col style={{ width: '13%' }} /><col style={{ width: '14%' }} /></colgroup>
           <thead><tr>{heads.map((head) => <th key={head} style={headerStyle}>{head}</th>)}</tr></thead>
           <tbody>
             {rows.map((line) => <tr key={line.id}>
               {[line.sku, line.name, line.specification, label.isTail ? line.quantity : line.packSize, line.boxCount ?? 1, line.totalQuantity ?? line.quantity].map((value, index) => <td key={index} style={{ ...cellStyle, fontWeight: index >= 3 ? 800 : 700 }}>{text(value)}</td>)}
             </tr>)}
-            {rows.map((line) => line.remark ? <tr key={`${line.id}-remark`}><td colSpan={6} style={{ ...cellStyle, textAlign: 'left', fontSize: print ? '0.18cm' : 8, fontWeight: 400 }}>箱唛备注：{line.remark}</td></tr> : null)}
+            {rows.map((line) => line.remark ? <tr key={`${line.id}-remark`}><td colSpan={6} style={{ ...cellStyle, textAlign: 'left', fontSize: print ? `${remarkFontSize}cm` : remarkFontSize, fontWeight: 800 }}>箱唛备注：{line.remark}</td></tr> : null)}
           </tbody>
         </table>
       </div>
