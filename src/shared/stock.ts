@@ -95,6 +95,17 @@ export interface StockConfirmation {
   items: StockConfirmationItem[];
 }
 
+/** 备货表就地修改报供名称：按当前筛选范围 + 供应商 + 旧显示名定位。 */
+export interface StockRenameInput {
+  /** 'all' 或 YYYY-MM-DD。 */
+  date?: string | null;
+  /** ''/缺省表示全部渠道。 */
+  channel?: string;
+  supplier: string;
+  oldName: string;
+  newName: string;
+}
+
 export interface StockConfirmationInput {
   date?: string;
   channel?: 'online' | 'offline';

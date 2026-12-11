@@ -11,6 +11,7 @@ export interface StockPreparationRow extends Record<string, unknown> {
   supplier_product_name: string | null;
   product_id: number | null;
   product_name: string | null;
+  product_supplier_name: string | null;
   product_supplier: string | null;
   /** 平台订单行：未关联时进「未关联产品」组，可在备货表里手动关联系统产品。 */
   platform: string;
@@ -54,6 +55,7 @@ export class StockRepository {
         cp.supplier_product_name AS supplier_product_name,
         p.id AS product_id,
         p.name AS product_name,
+        p.supplier_product_name AS product_supplier_name,
         p.supplier AS product_supplier,
         COALESCE(o.platform, '') AS platform,
         COALESCE(oi.platform_product_id, '') AS platform_product_id,
@@ -80,6 +82,49 @@ export class StockRepository {
       let changed = 0;
       for (const id of ids) changed += Number(update.run(confirmedAt, confirmedAt, id).changes ?? 0);
       return changed;
+    });
+  }
+
+  /**
+   * 备货表改名落到报供名称源头：有客户产品的行写客户产品报供名，
+   * 没有客户产品的行（平台单等）写系统产品报供名。只处理仍在待备货且未确认的行。
+   */
+  renameSupplierNames(
+    orderItemIds: number[],
+    newName: string,
+    updatedAt: string,
+  ): { customerProducts: number; products: number } {
+    const ids = [...new Set(orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return { customerProducts: 0, products: 0 };
+    const placeholders = ids.map(() => '?').join(',');
+    return withTransaction(this.database, (database) => {
+      const rows = database.prepare(`
+        SELECT oi.customer_product_id AS cp_id, p.id AS product_id
+        FROM order_items oi
+        JOIN orders o ON o.id = oi.order_id
+        LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
+        LEFT JOIN products p ON p.id = COALESCE(cp.system_product_id, oi.product_id)
+        WHERE oi.id IN (${placeholders})
+          AND oi.stock_confirmed_at IS NULL
+          AND o.status = 'pending_stock'
+      `).all(...ids) as Array<{ cp_id: number | null; product_id: number | null }>;
+      const customerProductIds = [...new Set(rows.map((row) => row.cp_id))].filter((id): id is number => id != null);
+      // 只有无客户产品的行（平台单等）才写系统产品报供名，避免把某个客户的产品叫法扩散到其他行。
+      const hasBareRow = rows.some((row) => row.cp_id == null);
+      const productIds = hasBareRow
+        ? [...new Set(rows.map((row) => row.product_id))].filter((id): id is number => id != null)
+        : [];
+      let customerProducts = 0;
+      let products = 0;
+      const updateCustomerProduct = database.prepare(
+        'UPDATE customer_products SET supplier_product_name = ?, updated_at = ? WHERE id = ?',
+      );
+      for (const id of customerProductIds) customerProducts += Number(updateCustomerProduct.run(newName, updatedAt, id).changes ?? 0);
+      const updateProduct = database.prepare(
+        'UPDATE products SET supplier_product_name = ?, updated_at = ? WHERE id = ?',
+      );
+      for (const id of productIds) products += Number(updateProduct.run(newName, updatedAt, id).changes ?? 0);
+      return { customerProducts, products };
     });
   }
 

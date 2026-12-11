@@ -170,6 +170,7 @@ const RULES: AuditRule[] = [
   { method: 'PUT', route: '/api/sales-receipts/:id', action: 'sales_document.receipt_update', entityType: 'sales_receipt', summary: '修改销售单收款' },
   { method: 'DELETE', route: '/api/sales-receipts/:id', action: 'sales_document.receipt_delete', entityType: 'sales_receipt', summary: '删除销售单收款' },
   { method: 'POST', route: '/api/stock/confirmations', action: 'stock.confirm_supplier', entityType: 'stock_confirmation', summary: '确认供应商备货' },
+  { method: 'PUT', route: '/api/stock/item-name', action: 'stock.rename_item', entityType: 'stock_preparation', summary: '修改备货报供名称' },
   { method: 'POST', route: '/api/sales-receipts/:id/files', action: 'sales_document.receipt_file_upload', entityType: 'sales_receipt', summary: '上传销售单收款凭证' },
   { method: 'DELETE', route: '/api/sales-receipt-files/:id', action: 'sales_document.receipt_file_delete', entityType: 'sales_receipt_file', summary: '删除销售单收款凭证' },
 

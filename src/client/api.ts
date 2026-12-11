@@ -18,6 +18,7 @@ import type {
   StockConfirmationInput,
   StockConfirmationResult,
   StockPreparation,
+  StockRenameInput,
 } from '../shared/stock';
 import type { AuditLogFilters, AuditLogListResult } from '../shared/audit';
 import type {
@@ -1353,6 +1354,14 @@ export function getStockConfirmations(params: { date?: string; channel?: string;
 export function confirmSupplierStock(input: StockConfirmationInput) {
   return request<StockConfirmationResult>('/api/stock/confirmations', {
     method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** 备货表就地改名：写客户产品/系统产品的报供名称，返回更新的源头条数。 */
+export function renameStockItemName(input: StockRenameInput) {
+  return request<{ customerProducts: number; products: number; itemName: string }>('/api/stock/item-name', {
+    method: 'PUT',
     body: JSON.stringify(input),
   });
 }

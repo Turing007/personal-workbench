@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 74;
+const CURRENT_SCHEMA_VERSION = 75;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2222,6 +2222,16 @@ function migrateVersionSeventyFour(database: DatabaseSync, now: string, prefligh
   }
   upsertSetting(database, 'schema_version', '74', now);
 }
+
+/**
+ * 系统产品级报供名称：平台单等没有客户产品的订单行，直接复用系统产品报给供应商；
+ * 客户产品自己的报供名称仍然优先。只在表尾 ALTER，保证备份按位置复制不错列。
+ */
+function migrateVersionSeventyFive(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'products', 'supplier_product_name', "TEXT NOT NULL DEFAULT ''");
+  upsertSetting(database, 'schema_version', '75', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2505,6 +2515,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventyTwo(transactionDatabase, now);
     migrateVersionSeventyThree(transactionDatabase, now);
     migrateVersionSeventyFour(transactionDatabase, now, preflight);
+    migrateVersionSeventyFive(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

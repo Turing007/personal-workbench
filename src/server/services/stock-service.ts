@@ -7,6 +7,7 @@ import {
   type StockPreparationGroup,
   type StockPreparationGroupKind,
   type StockPreparationItem,
+  type StockRenameInput,
 } from '../../shared/stock.js';
 import {
   StockConfirmationRepository,
@@ -20,7 +21,7 @@ export const MISSING_SUPPLIER_GROUP_TITLE = '未填供应商';
 
 export class StockPreparationError extends Error {
   constructor(
-    public readonly code: 'SUPPLIER_GROUP_NOT_FOUND' | 'CONFIRMATION_UNAVAILABLE',
+    public readonly code: 'SUPPLIER_GROUP_NOT_FOUND' | 'CONFIRMATION_UNAVAILABLE' | 'ITEM_NOT_FOUND',
     message: string,
   ) {
     super(message);
@@ -141,6 +142,23 @@ export class StockPreparationService {
   listConfirmations(filters: StockConfirmationFilters = {}): StockConfirmation[] {
     return this.options.confirmations?.list(filters) ?? [];
   }
+
+  /** 备货表就地改名：按当前范围的供应商分组和旧显示名定位，写入报供名称。 */
+  renameItem(input: StockRenameInput): { customerProducts: number; products: number } {
+    const date = input.date?.trim() && input.date.trim() !== 'all' ? input.date.trim() : null;
+    const supplier = input.supplier.trim();
+    const oldName = input.oldName.trim();
+    const preparation = buildPreparation(this.repository.listPendingStockItems(date ?? undefined, input.channel || undefined), date);
+    const group = preparation.groups.find(
+      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier') && entry.title === supplier,
+    );
+    const item = group?.items.find((entry) => entry.displayName === oldName);
+    if (!item) {
+      throw new StockPreparationError('ITEM_NOT_FOUND', '该产品已不在当前备货范围，请刷新后再改');
+    }
+    const updatedAt = this.options.now?.() ?? new Date().toISOString();
+    return this.repository.renameSupplierNames(item.orderItemIds, input.newName.trim(), updatedAt);
+  }
 }
 
 function applyBadge(group: StockPreparationGroup, badge: StockConfirmationBadge | undefined): void {
@@ -225,10 +243,15 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
   };
 }
 
-/** 显示名回退链：客户产品报供名称 → 系统产品名 → 订单快照名（未关联时兜底；规格单独在括号里展示）。 */
+/**
+ * 显示名回退链：客户产品报供名称 → 系统产品报供名称 → 系统产品名 → 订单快照名
+ * （未关联时兜底；规格单独在括号里展示）。
+ */
 function pickDisplayName(row: StockPreparationRow): string {
   const supplierName = String(row.supplier_product_name ?? '').trim();
   if (supplierName) return supplierName;
+  const productSupplierName = String(row.product_supplier_name ?? '').trim();
+  if (productSupplierName) return productSupplierName;
   const productName = String(row.product_name ?? '').trim();
   if (productName) return productName;
   const snapshot = String(row.item_name ?? '').trim();

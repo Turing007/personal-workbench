@@ -1,11 +1,12 @@
 import { CalendarDays, Copy, History, Link2, PackageOpen, RefreshCw, TriangleAlert, X } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   advanceOrderStatusBatch,
   confirmSupplierStock,
   getStockPreparation,
   linkCustomerProductToSystem,
   linkPlatformOrderItem,
+  renameStockItemName,
 } from '../api';
 import { errorText } from '../components/finance/finance-format';
 import StockConfirmationHistoryModal from '../components/stock/StockConfirmationHistoryModal';
@@ -104,6 +105,22 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     onNotify?.('已复制到剪贴板', 'success');
   };
 
+  const renameItem = async (group: StockPreparationGroup, item: StockPreparationItem, newName: string) => {
+    try {
+      await renameStockItemName({
+        date: scope === 'all' ? 'all' : scopeParam,
+        channel: channel === 'all' ? undefined : channel,
+        supplier: group.title,
+        oldName: item.displayName,
+        newName,
+      });
+      onNotify?.(`已更新报供名称：${newName}`, 'success');
+      await load();
+    } catch (error) {
+      onNotify?.(errorText(error, '修改报供名称失败'), 'error');
+    }
+  };
+
   const markStocked = async () => {
     if (!orderIds.length) return;
     setMarking(true);
@@ -151,7 +168,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       <div className="stock-heading-copy">
         <span className="page-breadcrumb">履约 / 备货</span>
         <strong className="page-title">备货工作台</strong>
-        <span className="page-subtitle">按供应商生成备货卡片，确认后逐行标记该供应商的产品；整单备齐自动转入已备货</span>
+        <span className="page-subtitle">按供应商生成备货卡片，确认后逐行标记该供应商的产品；整单备齐自动转入已备货，点击产品名可改报给供应商的名称</span>
       </div>
     </div>
     <section className="table-panel stock-panel">
@@ -196,6 +213,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
             key={`${group.kind}:${group.title}`}
             group={group}
             onCopyGroup={(text) => void copyStockText(text)}
+            onRename={(item, newName) => void renameItem(group, item, newName)}
             onLink={(item) => setLinkTarget(item)}
             onConfirmSupplier={(target) => { setConfirmNote(''); setConfirmSupplier(target); }}
             marking={marking}
@@ -259,15 +277,37 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
   </div>;
 }
 
-function StockGroupCard({ group, onCopyGroup, onLink, onConfirmSupplier, marking, systemProductCount }: {
+function StockGroupCard({ group, onCopyGroup, onRename, onLink, onConfirmSupplier, marking, systemProductCount }: {
   group: StockPreparationGroup;
   onCopyGroup: (text: string) => void;
+  /** 已关联系统产品的行可改报供名称；未关联组仍走「关联产品」。 */
+  onRename: (item: StockPreparationItem, newName: string) => void;
   onLink: (item: StockPreparationItem) => void;
   onConfirmSupplier: (group: StockPreparationGroup) => void;
   marking: boolean;
   systemProductCount: number;
 }) {
   const warning = group.kind !== 'supplier';
+  const canRename = group.kind !== 'unlinked';
+  const [editingName, setEditingName] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState('');
+  const cancelRenameRef = useRef(false);
+
+  const startRename = (item: StockPreparationItem) => {
+    cancelRenameRef.current = false;
+    setEditingName(item.displayName);
+    setDraftName(item.displayName);
+  };
+
+  const finishRename = (item: StockPreparationItem) => {
+    setEditingName(null);
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false;
+      return;
+    }
+    const next = draftName.trim();
+    if (next && next !== item.displayName) onRename(item, next);
+  };
   const totalQuantity = group.items.reduce((sum, item) => sum + item.quantity, 0);
   return <section className={`stock-group${warning ? ' stock-group-warning' : ''}`}>
     <div className="stock-group-head">
@@ -288,7 +328,31 @@ function StockGroupCard({ group, onCopyGroup, onLink, onConfirmSupplier, marking
     <div className="stock-group-items">
       {group.items.map((item, index) => <div className="stock-item" key={`${item.systemProductId ?? item.customerProductId ?? item.displayName}-${index}`}>
         <div className="stock-item-main">
-          <span className="stock-item-display">{item.displayName}</span>
+          {canRename && editingName === item.displayName
+            ? <input
+              className="stock-item-name-input"
+              value={draftName}
+              maxLength={80}
+              autoFocus
+              aria-label={`修改「${item.displayName}」的报供名称`}
+              onChange={(event) => setDraftName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur();
+                else if (event.key === 'Escape') {
+                  cancelRenameRef.current = true;
+                  event.currentTarget.blur();
+                }
+              }}
+              onBlur={() => finishRename(item)}
+            />
+            : canRename
+              ? <button
+                type="button"
+                className="stock-item-display stock-item-name"
+                title="点击修改报给供应商的名称"
+                onClick={() => startRename(item)}
+              >{item.displayName}</button>
+              : <span className="stock-item-display">{item.displayName}</span>}
           <span className="stock-item-spec">（{item.specs.length
             ? item.specs.map((spec, specIndex) => <Fragment key={`${spec.specification}-${specIndex}`}>{specIndex > 0 ? '，' : ''}{spec.specification ? `${spec.specification} × ` : '× '}<strong className="stock-item-quantity">{spec.quantity}</strong></Fragment>)
             : <>× <strong className="stock-item-quantity">{item.quantity}</strong></>}）</span>
@@ -381,7 +445,7 @@ function LinkSystemProductModal({ target, systemProducts, onClose, onLinked, onN
         {!filtered.length && <div style={{ padding: 12, color: 'var(--color-text-muted)', textAlign: 'center', fontSize: 12 }}>没有匹配的系统产品</div>}
       </div>
       {!target.platform && <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>供应商产品名称
-        <input value={supplierName} onChange={(event) => setSupplierName(event.target.value)} placeholder="报给供应商的名称，留空则按系统产品名报供" style={{ width: '100%', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', padding: '8px 9px', font: 'inherit', fontSize: 12 }} />
+        <input value={supplierName} onChange={(event) => setSupplierName(event.target.value)} placeholder="报给供应商的名称，留空则按系统产品报供名/品名报供" style={{ width: '100%', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', padding: '8px 9px', font: 'inherit', fontSize: 12 }} />
       </label>}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <button className="button button-secondary" type="button" disabled={busy} onClick={onClose}>取消</button>

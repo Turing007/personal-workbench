@@ -10,7 +10,9 @@ interface StockRouteOptions {
 function stockError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof StockPreparationError) {
-    return new ApiError(error.code === 'CONFIRMATION_UNAVAILABLE' ? 503 : 409, error.code, error.message);
+    if (error.code === 'CONFIRMATION_UNAVAILABLE') return new ApiError(503, error.code, error.message);
+    if (error.code === 'ITEM_NOT_FOUND') return new ApiError(404, error.code, error.message);
+    return new ApiError(409, error.code, error.message);
   }
   return new ApiError(500, 'INTERNAL_ERROR', error instanceof Error ? error.message : '服务器处理请求失败');
 }
@@ -54,6 +56,18 @@ function parseSupplier(value: unknown): string {
     throw new ApiError(400, 'VALIDATION_ERROR', '供应商名称不能超过 80 个字', 'supplier');
   }
   return supplier;
+}
+
+/** 产品名称：必填、去首尾空格；旧显示名可能是很长的平台标题，只给新报供名限 80 字。 */
+function parseProductName(value: unknown, field: string, maxLength: number): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '产品名称不能为空', field);
+  }
+  const name = value.trim();
+  if (name.length > maxLength) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `产品名称不能超过 ${maxLength} 个字`, field);
+  }
+  return name;
 }
 
 function parseNote(value: unknown): string {
@@ -100,6 +114,32 @@ export async function registerStockRoutes(app: FastifyInstance, options: StockRo
       supplier: rawSupplier || undefined,
       limit,
     }));
+  }, reply));
+
+  app.put('/api/stock/item-name', async (
+    request: FastifyRequest<{ Body: Record<string, unknown> }>,
+    reply,
+  ) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const rawDate = body.date === undefined || body.date === null ? 'all' : body.date;
+    if (typeof rawDate !== 'string') throw new ApiError(400, 'VALIDATION_ERROR', '日期格式应为 YYYY-MM-DD 或 all', 'date');
+    const date = rawDate.trim() || 'all';
+    if (date !== 'all' && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '日期格式应为 YYYY-MM-DD 或 all', 'date');
+    }
+    const rawChannel = body.channel;
+    if (rawChannel !== undefined && rawChannel !== null && rawChannel !== '' && rawChannel !== 'online' && rawChannel !== 'offline') {
+      throw new ApiError(400, 'VALIDATION_ERROR', '订单渠道必须是线上或线下', 'channel');
+    }
+    const newName = parseProductName(body.newName, 'newName', 80);
+    const result = options.service.renameItem({
+      date,
+      channel: rawChannel ? String(rawChannel) : '',
+      supplier: parseSupplier(body.supplier),
+      oldName: parseProductName(body.oldName, 'oldName', 200),
+      newName,
+    });
+    return sendSuccess(reply, { ...result, itemName: newName });
   }, reply));
 
   app.post('/api/stock/confirmations', async (

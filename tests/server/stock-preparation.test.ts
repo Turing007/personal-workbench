@@ -37,6 +37,7 @@ function row(overrides: Partial<StockPreparationRow>): StockPreparationRow {
     supplier_product_name: '',
     product_id: 21,
     product_name: '系统产品',
+    product_supplier_name: '',
     product_supplier: '大公2',
     ...overrides,
   } as StockPreparationRow;
@@ -112,6 +113,20 @@ describe('buildPreparation 聚合规则', () => {
     expect(preparation.groups[1].title).toBe('未关联产品');
     expect(preparation.groups[1].items[0].displayName).toBe('临时产品');
     expect(preparation.groups[1].items[0].specs).toEqual([{ specification: '白色', quantity: 5 }]);
+  });
+
+  it('显示名回退顺序：客户产品报供名 → 系统产品报供名 → 系统产品名', () => {
+    const preparation = buildPreparation([
+      row({ order_item_id: 1, supplier_product_name: '客户报供名', product_supplier_name: '产品报供名' }),
+      row({ order_item_id: 2, supplier_product_name: '', product_supplier_name: '产品报供名' }),
+      row({ order_item_id: 3, supplier_product_name: '', product_supplier_name: '' }),
+    ], null);
+
+    expect(preparation.groups[0].items.map((item) => item.displayName)).toEqual([
+      '客户报供名',
+      '产品报供名',
+      '系统产品',
+    ]);
   });
 
   it('关联了系统产品但供应商为空时进入未填供应商警示组', () => {
@@ -385,5 +400,76 @@ describe('备货表接口', () => {
       payload: { systemProductId: 999999, supplierProductName: '' },
     });
     expect(missingProduct.statusCode).toBe(404);
+  });
+
+  it('备货表就地改名：客户产品行写客户产品报供名', async () => {
+    const { app, database } = await testApp();
+    const { customerId, systemProductId, customerProductId } = await seedPreparationData(app);
+    await createOrder(app, {
+      customerId,
+      orderedAt: '2026-09-08T08:00:00.000Z',
+      items: [{ name: '客户甲-A款冲压脚', sku: '', specification: '58款', quantity: 5, unitPriceCents: 1000, customerProductId }],
+    });
+
+    const renamed = await authInject(app, {
+      method: 'PUT',
+      url: '/api/stock/item-name',
+      payload: { date: '2026-09-08', supplier: '大公2', oldName: 'A款冲压米沃奇脚58款', newName: '冲压脚58款-大公' },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().data).toMatchObject({ itemName: '冲压脚58款-大公' });
+    expect(database.prepare('SELECT supplier_product_name FROM customer_products WHERE id = ?').get(customerProductId)?.supplier_product_name).toBe('冲压脚58款-大公');
+    // 全是客户产品行时不动系统产品报供名，避免某个客户的叫法扩散到其他行。
+    expect(database.prepare('SELECT supplier_product_name FROM products WHERE id = ?').get(systemProductId)?.supplier_product_name).toBe('');
+
+    const list = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08' });
+    expect(list.json().data.groups[0].items[0].displayName).toBe('冲压脚58款-大公');
+  });
+
+  it('备货表就地改名：无客户产品行写系统产品报供名；找不到行 404、空名 400', async () => {
+    const { app, database } = await testApp();
+    const product = await authInject(app, {
+      method: 'POST',
+      url: '/api/products',
+      payload: {
+        name: '钉枪-02',
+        specification: '牧田脚',
+        sku: '',
+        supplier: '高国兵',
+        status: 'active',
+        packaging: [{ name: '彩盒', innerSize: '', innerWeight: 0, outerSize: '', outerWeight: 0, packCount: 50 }],
+      },
+    });
+    expect(product.statusCode).toBe(201);
+    const productId = Number(product.json().data.id);
+    await createOrder(app, {
+      orderedAt: '2026-09-08T08:00:00.000Z',
+      items: [{ name: '钉枪-02', productId, sku: '', specification: '牧田脚', quantity: 2, unitPriceCents: 1000 }],
+    });
+
+    const renamed = await authInject(app, {
+      method: 'PUT',
+      url: '/api/stock/item-name',
+      payload: { date: 'all', supplier: '高国兵', oldName: '钉枪-02', newName: '双用钉枪' },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(database.prepare('SELECT supplier_product_name FROM products WHERE id = ?').get(productId)?.supplier_product_name).toBe('双用钉枪');
+
+    const list = await authInject(app, { method: 'GET', url: '/api/stock/preparation' });
+    expect(list.json().data.groups[0].items[0].displayName).toBe('双用钉枪');
+
+    const missing = await authInject(app, {
+      method: 'PUT',
+      url: '/api/stock/item-name',
+      payload: { date: 'all', supplier: '高国兵', oldName: '不存在的名字', newName: '随便' },
+    });
+    expect(missing.statusCode).toBe(404);
+
+    const empty = await authInject(app, {
+      method: 'PUT',
+      url: '/api/stock/item-name',
+      payload: { date: 'all', supplier: '高国兵', oldName: '双用钉枪', newName: '   ' },
+    });
+    expect(empty.statusCode).toBe(400);
   });
 });
