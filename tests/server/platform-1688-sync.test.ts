@@ -5,7 +5,7 @@ import { createRepositories } from '../../src/server/db/repositories';
 import { SettingsRepository } from '../../src/server/db/settings-repository';
 import { StockRepository } from '../../src/server/db/stock-repository';
 import { Platform1688SyncService, type PlatformOrderSource } from '../../src/server/services/1688-sync-service';
-import { normalizeOrder, normalizeProductSkus, sign1688 } from '../../src/server/services/platform-1688-client';
+import { normalizeOrder, normalizeProductSkus, Platform1688Client, sign1688 } from '../../src/server/services/platform-1688-client';
 import { maskSecret, type PlatformOrder } from '../../src/shared/platform-orders';
 import { createApp } from '../../src/server/app';
 import { authInject, setupAdmin } from './helpers/auth';
@@ -379,6 +379,37 @@ describe('批量改价护栏与审计', () => {
     const history = service.listPriceChangesByProduct('9001');
     expect(history.length).toBe(1);
     expect(history[0]).toMatchObject({ new_price_cents: 1200, note: '清库存' });
+  });
+
+  it('真实客户端 + 假传输层：取报价与回写都走 Platform1688Client 的绑定方法（不丢 this）', async () => {
+    // 回归：方法曾被直接取出当函数调用，Platform1688Client 内部 this.call 丢失，
+    // 线上报 Cannot read properties of undefined (reading 'call')；mock 源没有 this，只有真实客户端能抓到。
+    const database = freshDatabase();
+    const settingsRepository = new SettingsRepository(database);
+    settingsRepository.savePlatform1688Settings({ appKey: 'key', appSecret: 'secret', enabled: true });
+    const row = Number(database.prepare(
+      "INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('965606647942', 'SPEC-1', '平台电锤', 10050, 't', 't')",
+    ).run().lastInsertRowid);
+    const calls: string[] = [];
+    const transport = async (url: string): Promise<unknown> => {
+      calls.push(url);
+      if (url.includes('alibaba.product.get')) {
+        return { productInfo: { saleInfo: { minOrderQuantity: 2, priceRanges: [{ startQuantity: 2 }] }, skuInfos: [{ specId: 'SPEC-1', price: 100.5 }] } };
+      }
+      if (url.includes('alibaba.product.price.update')) return { success: true };
+      return {};
+    };
+    const service = new Platform1688SyncService({
+      database,
+      repositories: createRepositories(database),
+      settingsRepository,
+      sourceFactory: () => new Platform1688Client({ appKey: 'key', appSecret: 'secret', accessToken: 'token' }, transport),
+    });
+    const result = await service.batchPriceChange({ items: [{ skuRowId: row, newPriceCents: 10200 }], confirm: true, createdBy: 'admin' });
+    expect(result.results).toEqual([{ skuRowId: row, success: true, error: '' }]);
+    // 第一步改目标规格，第二步用原最低档恢复起批价。
+    expect(calls.filter((url) => url.includes('alibaba.product.price.update')).length).toBe(2);
+    expect(database.prepare('SELECT price_cents FROM platform_product_skus WHERE id = ?').get(row)).toEqual({ price_cents: 10200 });
   });
 });
 

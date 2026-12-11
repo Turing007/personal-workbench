@@ -201,8 +201,10 @@ export class Platform1688SyncService {
     if (!settings.appKey || !settings.appSecret) throw new Error('请先在设置页填写 1688 AppKey / AppSecret');
     const source = this.buildSource();
     const dryRun = this.options.priceDryRun === true;
-    const updatePriceRange = source.updateProductPriceRange;
-    const getPriceSummary = source.getProductPriceSummary;
+    // 必须绑定到 source：Platform1688Client 的方法内部用 this.call 发请求，
+    // 直接取出来当函数调用会丢 this（线上实测报 Cannot read properties of undefined (reading 'call')）。
+    const updatePriceRange = source.updateProductPriceRange?.bind(source);
+    const getPriceSummary = source.getProductPriceSummary?.bind(source);
     if (!dryRun && (!updatePriceRange || !getPriceSummary)) throw new Error('当前来源不支持改价');
     // 演练模式不会走到下面，但类型上仍需收窄成非空。
     if (!updatePriceRange || !getPriceSummary) return { batchId: `B${Date.now()}`, dryRun, results: [] };
