@@ -6016,7 +6016,7 @@ select {
   top: 0;
   z-index: 2;
   display: grid;
-  grid-template-columns: minmax(140px, 1.2fr) minmax(100px, .8fr) minmax(120px, 1fr) 64px 72px 72px 46px 96px 90px 28px;
+  grid-template-columns: minmax(200px, 2.2fr) minmax(80px, .55fr) minmax(90px, .65fr) 72px 72px 46px 96px 90px 28px;
   gap: 5px;
   padding: 6px 9px;
   background: var(--color-surface);
@@ -6026,7 +6026,7 @@ select {
   font-weight: 600;
 }
 
-.order-items-head span:nth-child(9) { text-align: right; }
+.order-items-head span:nth-child(8) { text-align: right; }
 
 .order-item-card {
   display: grid;
@@ -6039,7 +6039,7 @@ select {
 
 .order-item-row {
   display: grid;
-  grid-template-columns: minmax(140px, 1.2fr) minmax(100px, .8fr) minmax(120px, 1fr) 64px 72px 72px 46px 96px 90px 28px;
+  grid-template-columns: minmax(200px, 2.2fr) minmax(80px, .55fr) minmax(90px, .65fr) 72px 72px 46px 96px 90px 28px;
   gap: 5px;
   align-items: center;
 }
@@ -6076,7 +6076,6 @@ select {
   .order-item-cell.is-spec { grid-column: span 3; }
   .order-item-cell.is-price,
   .order-item-cell.is-amount { grid-column: span 2; }
-  .order-item-cell.is-battery-count,
   .order-item-cell.is-qty,
   .order-item-cell.is-pack,
   .order-item-cell.is-boxes { grid-column: span 2; }

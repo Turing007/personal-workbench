@@ -11,7 +11,7 @@ test.beforeEach(async ({ context }) => {
   await injectSession(context, sessionCookie);
 });
 
-test('订单行电池数量：客户产品带出默认值、可改，成本按数量乘算并保存', async ({ page }) => {
+test('订单行电池数量：客户产品带出默认值（表单不再提供输入），成本按数量乘算并保存', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const stamp = Date.now();
   const customerName = `E2E电池客户${stamp}`;
@@ -65,17 +65,15 @@ test('订单行电池数量：客户产品带出默认值、可改，成本按�
     await expect(productButton).toContainText('成本价：¥20.00');
     await productButton.click();
 
-    const batteryInput = detailDialog.getByLabel('电池数量');
-    await expect(batteryInput).toHaveValue('2');
-    await batteryInput.fill('3');
+    // 电池数量跟随客户产品默认值（订单表单不再提供修改入口），只改订购数量。
     await detailDialog.getByLabel('订购数量').fill('3');
     await detailDialog.getByRole('button', { name: '完成', exact: true }).click();
 
-    // 成本与利润：单件 = 机头 10 + 电池 5×3 = 25，行成本 = 25×3 = 75。
+    // 成本与利润：单件 = 机头 10 + 电池 5×2 = 20，行成本 = 20×3 = 60。
     await formDialog.getByRole('button', { name: '成本与利润' }).click();
     const profitDialog = page.getByRole('dialog', { name: '订单成本与利润' });
-    await expect(profitDialog).toContainText('单件 ¥ 25.00');
-    await expect(profitDialog).toContainText('行成本 ¥ 75.00');
+    await expect(profitDialog).toContainText('单件 ¥ 20.00');
+    await expect(profitDialog).toContainText('行成本 ¥ 60.00');
     await profitDialog.locator('.modal-close').click();
 
     await formDialog.getByRole('button', { name: '保存订单' }).click();
@@ -87,7 +85,7 @@ test('订单行电池数量：客户产品带出默认值、可改，成本按�
     orderId = Number(row!.id);
     const detail = (await (await page.request.get(`/api/orders/${orderId}/detail`)).json()).data as Record<string, unknown>;
     const items = detail.items as Array<Record<string, unknown>>;
-    expect(Number(items[0].battery_count)).toBe(3);
+    expect(Number(items[0].battery_count)).toBe(2);
     expect(Number(items[0].battery_cost_cents)).toBe(500);
   } finally {
     if (orderId) await page.request.delete(`/api/orders/${orderId}`);
