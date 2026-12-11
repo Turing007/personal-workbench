@@ -23,7 +23,7 @@ import { isPlatformTerminalStatus, platformStatusLabel } from '../../shared/plat
 import { LOGISTICS_METHOD_LABELS, LOGISTICS_METHOD_OPTIONS, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method';
 import { getOrderNextAction, getOrderRollbackAction, isDraftOrder, isUnshippedOrder, type BatchAdvanceAction, type OrderNextAction } from '../order-workflow';
 import { FINANCE_PAYMENT_STATUS_LABELS, isOrderPaymentCleared, type FinancePaymentStatus } from '../../shared/finance';
-import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, updateOrderLogisticsMethod, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
+import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, updateOrderLogisticsMethod, updatePlatformOrderItemQuick, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
 import { pageWindow, totalPages } from '../pagination';
 import PaymentProofEditor, { type PaymentProofEditorHandle } from '../components/finance/PaymentProofEditor';
 import RefundEditor from '../components/finance/RefundEditor';
@@ -382,6 +382,12 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const relationFetches = useRef(new Set<number>());
   const [productsOrder, setProductsOrder] = useState<OrderDraft>();
   const [pricesOrder, setPricesOrder] = useState<OrderDraft>();
+  /** 平台订单行快速编辑（报供规格/数量/备注）：只改备货口径，不动订单金额与收付款。 */
+  const [quickItemTarget, setQuickItemTarget] = useState<{ order: OrderDraft; item: OrderDraft['items'][number] }>();
+  const [quickSpec, setQuickSpec] = useState('');
+  const [quickQty, setQuickQty] = useState('');
+  const [quickRemark, setQuickRemark] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
   const [editingOrder, setEditingOrder] = useState<OrderDraft>();
   const [quickEditingOrder, setQuickEditingOrder] = useState<OrderDraft>();
   const [copyingOrder, setCopyingOrder] = useState<{ sourceNo: string; draft: OrderDraft }>();
@@ -846,6 +852,48 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       // 失败提示由上层弹出；保留弹窗便于修改原因后重试。
     } finally {
       setCancelBusy(false);
+    }
+  };
+  /** 平台订单行快速编辑：只有平台单、未发货、无发货记录时开放。 */
+  const canQuickEditPlatformItems = (order: OrderDraft) => Boolean(order.platform)
+    && !isArchivedOrderStatus(order.status)
+    && order.status !== 'shipped'
+    && !order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
+  const openQuickItem = (item: OrderDraft['items'][number]) => {
+    if (!productsOrder) return;
+    setQuickItemTarget({ order: productsOrder, item });
+    setQuickSpec(item.specification || '牧田脚');
+    setQuickQty(String(item.quantity));
+    setQuickRemark(item.remark ?? '');
+  };
+  const saveQuickItem = async () => {
+    if (!quickItemTarget?.order.id || !quickItemTarget.item.id) return;
+    const quantity = Math.trunc(Number(quickQty));
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      onNotify?.('数量必须是正整数', 'error');
+      return;
+    }
+    const specification = quickSpec.trim();
+    if (!specification) {
+      onNotify?.('报供规格不能为空', 'error');
+      return;
+    }
+    const remark = quickRemark.trim();
+    setQuickBusy(true);
+    try {
+      await updatePlatformOrderItemQuick(quickItemTarget.order.id, quickItemTarget.item.id, { specification, remark, quantity });
+      const itemId = quickItemTarget.item.id;
+      setProductsOrder((current) => current ? {
+        ...current,
+        items: current.items.map((item) => item.id === itemId ? { ...item, specification, remark, quantity, amountCents: quantity * (item.unitPriceCents ?? 0) } : item),
+      } : current);
+      setQuickItemTarget(undefined);
+      onNotify?.('已更新报供规格与数量（订单金额与收付款未变）', 'success');
+      await onRefreshOrders?.();
+    } catch (error) {
+      onNotify?.(errorText(error, '快速编辑失败'), 'error');
+    } finally {
+      setQuickBusy(false);
     }
   };
 
@@ -1390,8 +1438,32 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         <div style={{ display: 'grid', gap: 4, minWidth: 0 }}><span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>订单金额</span><strong style={{ fontSize: 13, color: 'var(--tone-accent-text)' }}>{`¥ ${productsOrder.amount || '0.00'}`}</strong><span style={{ color: 'var(--tone-text-soft)', fontSize: 11 }}>{productsOrder.quickOrder ? '客户运费' : '运费'} · {`¥ ${((productsOrder.shippingCents ?? 0) / 100).toFixed(2)}`}</span></div>
         <div style={{ display: 'grid', gap: 4, minWidth: 0, alignItems: 'start' }}><span style={{ color: 'var(--tone-text-faint)', fontSize: 11 }}>付款状态</span><span className={paymentBadgeClass[orderPaymentStatus(productsOrder)]} style={{ justifySelf: 'start' }}>{FINANCE_PAYMENT_STATUS_LABELS[orderPaymentStatus(productsOrder)]}{orderPaymentStatus(productsOrder) === 'partial' && productsOrder.financeSummary ? ` · 已收 ¥${(productsOrder.financeSummary.receivedCents / 100).toFixed(2)}` : ''}</span></div>
       </div>
-      <OrderItemCards order={productsOrder} showPackaging={false} />
+      <OrderItemCards order={productsOrder} showPackaging={false} onQuickEditItem={canQuickEditPlatformItems(productsOrder) ? openQuickItem : undefined} />
     </div>}</Modal>
+    <Modal open={Boolean(quickItemTarget)} title={quickItemTarget ? `快速编辑 · ${quickItemTarget.item.name || '产品'}` : '快速编辑'} onClose={() => { if (!quickBusy) setQuickItemTarget(undefined); }} width={480} compact>
+      <div style={{ display: 'grid', gap: 12 }}>
+        <label style={{ display: 'grid', gap: 6 }}>
+          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>报供规格（报给供应商的插脚口径）</span>
+          <div className="segmented" role="group" aria-label="常用插脚规格">
+            {['牧田脚', '得伟脚', '米沃奇脚'].map((option) => <button key={option} type="button" className={`segmented-item${quickSpec.trim() === option ? ' is-active' : ''}`} onClick={() => setQuickSpec(option)}>{option}</button>)}
+          </div>
+          <input aria-label="报供规格" value={quickSpec} onChange={(event) => setQuickSpec(event.target.value)} placeholder="默认牧田脚，也可以手填" style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
+        </label>
+        <label style={{ display: 'grid', gap: 6 }}>
+          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>数量</span>
+          <input aria-label="数量" type="number" min={1} step={1} value={quickQty} onChange={(event) => setQuickQty(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
+        </label>
+        <label style={{ display: 'grid', gap: 6 }}>
+          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>产品备注（1688 原规格）</span>
+          <textarea aria-label="产品备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder="例如：裸机+10节一电一充" style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
+        </label>
+        <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>只改报供规格、数量与产品备注；订单金额、应收、已收不变（行金额按数量 × 单价重算）。</p>
+        <div className="order-form-actions">
+          <button type="button" className="button button-secondary" disabled={quickBusy} onClick={() => setQuickItemTarget(undefined)}>取消</button>
+          <button type="button" className="button button-primary" disabled={quickBusy} onClick={() => { void saveQuickItem(); }}>{quickBusy ? '保存中…' : '保存'}</button>
+        </div>
+      </div>
+    </Modal>
     <LabelEditorModal open={Boolean(labelOrder)} order={labelOrder} labels={labels} onClose={() => setLabelOrder(undefined)} onSave={saveLabels} onMerge={onMergeLabels && labelOrder ? (ids) => { void Promise.resolve(onMergeLabels(labelOrder, ids)).then((next) => { if (next) setLabels(next); }); } : undefined} onRestoreAuto={onRestoreAutoLabels && labelOrder ? () => { void Promise.resolve(onRestoreAutoLabels(labelOrder)).then((next) => { if (next) setLabels(next); }); } : undefined} onPrint={(next) => setPrintLabels(next)} />
     <PrintWorkspace open={printLabels.length > 0} labels={printLabels} onClose={() => setPrintLabels([])} onPrinted={onPrintHistory} />
     <PromoteCustomerModal name={promoteName ?? ''} open={Boolean(promoteName)} onClose={() => setPromoteName(null)} onPromoted={async ({ customer, linkedCount }) => { setPromoteName(null); setDetailOrder(undefined); await onRefreshOrders?.(); onNotify?.(`已转正为客户「${customer.name}」，挂接 ${linkedCount} 个订单`, 'success'); }} />

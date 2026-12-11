@@ -2111,11 +2111,21 @@ export class DatabaseRepositories {
    * 只改产品行单价（原位，不重建行）：任意流程状态可用。
    * 普通单重算自身金额与应收；拆分子单改价后把主单应收同步为「子单金额合计 + 主单运费」。
    */
+  /**
+   * 平台订单行快速编辑（备货口径）：只改报供规格、行备注与数量，行金额按数量×单价重算；
+   * 订单金额、应收、已收都不动（平台金额是快照）。
+   */
+  updatePlatformOrderItem(itemId: number, patch: { specification: string; remark: string; quantity: number; amountCents: number }): boolean {
+    const result = this.database.prepare(
+      'UPDATE order_items SET specification = ?, remark = ?, quantity = ?, amount_cents = ?, updated_at = ? WHERE id = ?',
+    ).run(patch.specification, patch.remark, patch.quantity, patch.amountCents, now(), itemId);
+    return Number(result.changes ?? 0) > 0;
+  }
+
   updateOrderItemPrices(
     orderId: number,
     entries: Array<{ itemId: number; unitPriceCents: number }>,
-  ) {
-    const timestamp = now();
+  ) {    const timestamp = now();
     return withTransaction(this.database, (database) => {
       const order = database.prepare('SELECT id, shipping_cents, finance_master_order_id FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
       if (!order) return undefined;

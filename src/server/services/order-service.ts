@@ -455,6 +455,32 @@ export class OrderService {
     const updated = this.repositories.updateOrderItemPrices(orderId, entries);
     return updated;
   }
+
+  /**
+   * 平台订单行快速编辑（备货口径）：报供规格、行备注与数量。
+   * 只重算行金额；订单金额、应收、已收都不动（平台金额是快照）。
+   */
+  updatePlatformItemQuick(orderId: number, itemId: number, input: { specification?: unknown; remark?: unknown; quantity?: unknown }) {
+    const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
+    if (!detail) return undefined;
+    if (!String(detail.platform ?? '').trim()) throw new Error('只有 1688 平台订单支持快速编辑');
+    if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单不支持');
+    const status = String(detail.status ?? '');
+    if (isArchivedOrderStatus(status) || status === 'shipped') throw new Error('已发货或已归档的订单不能修改产品');
+    if (this.repositories.hasOrderShipments(orderId)) throw new Error('订单已有发货记录，不能修改产品');
+    const items = Array.isArray(detail.items) ? detail.items as Array<Record<string, unknown>> : [];
+    const item = items.find((row) => Number(row.id) === itemId);
+    if (!item) throw new Error('产品行不属于该订单');
+    if (Number(item.shipped_quantity ?? 0) > 0) throw new Error('该产品行已有发货记录，不能修改');
+    const specification = String(input.specification ?? '').trim().slice(0, 60);
+    if (!specification) throw new Error('规格不能为空');
+    const remark = String(input.remark ?? '').trim().slice(0, 200);
+    const quantity = Math.trunc(Number(input.quantity));
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('数量必须是正整数');
+    const unitPriceCents = Math.max(0, Math.trunc(Number(item.unit_price_cents ?? 0)));
+    this.repositories.updatePlatformOrderItem(itemId, { specification, remark, quantity, amountCents: quantity * unitPriceCents });
+    return this.repositories.getOrderDetail(orderId);
+  }
   /** 成本专用保存：拆分/合并单也允许补录，但不修改产品、金额、状态或财务。 */
   updateCosts(orderId: number, input: OrderCostUpdateInput) {
     const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;

@@ -190,7 +190,7 @@ export class Platform1688SyncService {
    */
   linkOrderItem(itemId: number, systemProductId: number): { itemId: number; linkedCount: number } {
     const row = this.options.database.prepare(`
-      SELECT oi.id, oi.platform_product_id, oi.platform_spec_id, oi.name, oi.specification, oi.product_id,
+      SELECT oi.id, oi.platform_product_id, oi.platform_spec_id, oi.name, oi.specification, oi.remark, oi.product_id,
         o.platform, o.status AS order_status
       FROM order_items oi JOIN orders o ON o.id = oi.order_id
       WHERE oi.id = ?
@@ -204,8 +204,10 @@ export class Platform1688SyncService {
     if (!productId || !specId) throw new Error('该产品行缺少平台商品/规格信息，无法关联');
     const product = this.options.database.prepare("SELECT id FROM products WHERE id = ? AND status = 'active'").get(systemProductId);
     if (!product) throw new Error('系统产品不存在或已停售');
+    // 商品行的规格取 1688 原规格（现在存在行备注里），没有则退回当前规格。
+    const platformSpec = String(row.remark ?? '').trim() || String(row.specification ?? '');
     this.options.repositories.runInTransaction(() => {
-      this.repo.ensureSkuForLink(productId, specId, String(row.name ?? ''), String(row.specification ?? ''), systemProductId);
+      this.repo.ensureSkuForLink(productId, specId, String(row.name ?? ''), platformSpec, systemProductId);
       this.repo.linkProductToSystem(productId, systemProductId);
       this.repo.applySkuLinksToOrderItems();
     });
@@ -403,7 +405,9 @@ export class Platform1688SyncService {
         productId,
         name: item.name || '平台商品',
         sku: '',
-        specification: item.specification,
+        // 报供口径：规格只报插脚（默认牧田脚，可在订单里快速编辑），1688 原规格进产品备注。
+        specification: '牧田脚',
+        remark: item.specification,
         packCount: 1,
         quantity: item.quantity,
         unitPriceCents: item.unitPriceCents,

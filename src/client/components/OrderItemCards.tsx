@@ -10,6 +10,8 @@ import type { OrderDraft } from './OrderForm';
 export interface OrderItemCardsProps {
   order: OrderDraft;
   showPackaging?: boolean;
+  /** 平台订单行快速编辑（报供规格/数量/备注）；传入后每行显示编辑入口。 */
+  onQuickEditItem?: (item: OrderDraft['items'][number]) => void;
 }
 
 interface ItemImage {
@@ -36,7 +38,7 @@ function ViewToggle({ view, onChange }: { view: OrderItemsView; onChange: (next:
   </div>;
 }
 
-export default function OrderItemCards({ order, showPackaging = true }: OrderItemCardsProps) {
+export default function OrderItemCards({ order, showPackaging = true, onQuickEditItem }: OrderItemCardsProps) {
   const [itemImages, setItemImages] = useState<Record<number, ItemImage[]>>({});
   const [view, setView] = useState<OrderItemsView>(initialOrderItemsView);
   const { bind, previewElement } = useProductPreview();
@@ -84,6 +86,7 @@ export default function OrderItemCards({ order, showPackaging = true }: OrderIte
           <div className="order-detail-list-title">
             <strong>{item.name || '未填产品'}</strong>
             <span className="order-detail-list-quantity">× {item.quantity}</span>
+            {onQuickEditItem && <button type="button" className="link-button" title="快速编辑报供规格与数量（订单金额与收付款不变）" onClick={() => onQuickEditItem(item)}>编辑</button>}
           </div>
           <span className="order-detail-list-spec">{[item.specification, item.sku ? `SKU ${item.sku}` : ''].filter(Boolean).join(' · ') || '—'}</span>
           {item.remark?.trim() && <p className="order-detail-list-remark">{item.remark}</p>}
@@ -109,6 +112,7 @@ export default function OrderItemCards({ order, showPackaging = true }: OrderIte
           <div className="order-detail-card-title">
             <strong>{item.name || '未填产品'}</strong>
             <span className="order-detail-card-quantity">× {item.quantity}</span>
+            {onQuickEditItem && <button type="button" className="link-button" title="快速编辑报供规格与数量（订单金额与收付款不变）" onClick={() => onQuickEditItem(item)}>编辑</button>}
           </div>
           <dl className="order-detail-card-facts">
             <div><dt>规格</dt><dd>{item.specification || '—'}</dd></div>

@@ -800,6 +800,14 @@ export function updateOrderItemPrices(orderId: number | string, items: Array<{ i
   });
 }
 
+/** 平台订单行快速编辑：报供规格、行备注、数量；订单金额与收付款不变。 */
+export function updatePlatformOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification: string; remark: string; quantity: number }) {
+  return request<ApiOrderDetail>(`/api/orders/${orderId}/items/${itemId}/quick`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  });
+}
+
 export function deleteOrder(id: number | string) {
   return request<null>(`/api/orders/${id}`, { method: 'DELETE' });
 }

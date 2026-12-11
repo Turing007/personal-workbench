@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 73;
+const CURRENT_SCHEMA_VERSION = 74;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2192,6 +2192,36 @@ function migrateVersionSeventyThree(database: DatabaseSync, now: string): void {
   addColumnIfMissing(database, 'platform_product_skus', 'main_image_url', "TEXT NOT NULL DEFAULT ''");
   upsertSetting(database, 'schema_version', '73', now);
 }
+
+/**
+ * 平台订单行报供口径：1688 拉取的规格（裸机+10节一电一充等）挪到行备注，
+ * 规格改为报给供应商的插脚口径（默认「牧田脚」，之后可在订单里快速编辑）。
+ * 只迁未发货订单；已发货/归档的历史单保持原样。一次性执行（按版本号门控）。
+ */
+function migrateVersionSeventyFour(database: DatabaseSync, now: string, preflight: MigrationPreflight): void {
+  if (preflight.schemaVersion < 74) {
+    database.exec(`
+      UPDATE order_items
+      SET remark = CASE
+            WHEN TRIM(COALESCE(remark, '')) = '' THEN TRIM(specification)
+            ELSE TRIM(remark) || char(10) || TRIM(specification)
+          END,
+          specification = '牧田脚',
+          updated_at = '${now}'
+      WHERE COALESCE(platform_product_id, '') <> ''
+        AND TRIM(COALESCE(specification, '')) <> ''
+        AND TRIM(specification) <> '牧田脚'
+        AND order_id IN (
+          SELECT o.id FROM orders o
+          WHERE COALESCE(o.platform, '') <> ''
+            AND o.status NOT IN ('shipped', 'merged', 'merged_back', 'split', 'cancelled')
+            AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)
+            AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.shipped_quantity, 0) > 0)
+        );
+    `);
+  }
+  upsertSetting(database, 'schema_version', '74', now);
+}
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2474,6 +2504,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventyOne(transactionDatabase, now);
     migrateVersionSeventyTwo(transactionDatabase, now);
     migrateVersionSeventyThree(transactionDatabase, now);
+    migrateVersionSeventyFour(transactionDatabase, now, preflight);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)
