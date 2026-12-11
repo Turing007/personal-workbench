@@ -13,6 +13,7 @@ import {
 } from '../api';
 import type { ProductRecord } from '../components/ProductEditor';
 import PriceCalculatorModal from '../components/PriceCalculatorModal';
+import SystemProductOptionRow from '../components/SystemProductOptionRow';
 import { describePlatformSpec, parsePlatformSpec, planSpecFill, type PriceCalcFillValues } from '../../shared/platform-spec-fill';
 import { thumbUrl } from '../image-urls';
 import { listCacheKey, readListCache, writeListCache } from '../list-cache';
@@ -330,11 +331,12 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
     return { min: Math.min(...prices), max: Math.max(...prices) };
   }, [group]);
 
-  /** 关联系统产品搜索：品名 / SKU 过滤。 */
+  /** 关联系统产品搜索：品名 / 规格 / SKU / 供应商 / 产品编号（与客户模块口径一致）。 */
   const filteredProducts = useMemo(() => {
     const key = productQuery.trim().toLowerCase();
     if (!key) return systemProducts;
-    return systemProducts.filter((product) => [product.name, product.sku ?? ''].join(' ').toLowerCase().includes(key));
+    return systemProducts.filter((product) =>
+      [product.name, product.specification, product.sku, product.supplier, String(product.id)].join(' ').toLowerCase().includes(key));
   }, [systemProducts, productQuery]);
 
   const saveSettings = async (patch: { systemProductId?: number | null }) => {
@@ -483,7 +485,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
                     className="input"
                     value={productQuery}
                     onChange={(event) => setProductQuery(event.target.value)}
-                    placeholder="搜品名 / SKU"
+                    placeholder="搜品名 / 规格 / SKU / 供应商"
                     aria-label="搜索系统产品"
                   />
                   {!!productQuery && <button
@@ -496,7 +498,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
                 </div>
                 <div className="pp-product-list">
                   <button
-                    className={`pp-product-option${settings.systemProductId == null ? ' is-selected' : ''}`}
+                    className={`pp-product-option pp-product-none${settings.systemProductId == null ? ' is-selected' : ''}`}
                     type="button"
                     onClick={() => chooseProduct(null)}
                   >未关联系统产品</button>
@@ -508,8 +510,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
                       title={product.name}
                       onClick={() => chooseProduct(Number(product.id))}
                     >
-                      {product.name}
-                      {product.sku && <em>{product.sku}</em>}
+                      <SystemProductOptionRow product={product} />
                     </button>
                   ))}
                   {!filteredProducts.length && <div className="pp-product-empty">没有匹配的系统产品</div>}
