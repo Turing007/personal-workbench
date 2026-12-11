@@ -117,8 +117,22 @@ export async function registerPlatform1688Routes(app: FastifyInstance, options: 
     }
   });
 
-  app.post('/api/platform/1688/products/batch-price', async (request, reply) => {
+  /**
+   * 手动关联平台订单行：商品不在商品列表（如已下架）时，从备货表直接补关联系统产品。
+   * 同商品同规格的订单行与以后拉到的同款订单会自动带上关联。
+   */
+  app.post('/api/platform/1688/order-items/:itemId/link', async (request, reply) => {
     try {
+      const { itemId } = request.params as { itemId: string };
+      const body = asRecord(request.body ?? {});
+      const systemProductId = parseId(String(body.systemProductId ?? ''), 'systemProductId');
+      return sendSuccess(reply, service.linkOrderItem(parseId(itemId, 'itemId'), systemProductId));
+    } catch (error) {
+      return sendFailure(reply, error, 400);
+    }
+  });
+
+  app.post('/api/platform/1688/products/batch-price', async (request, reply) => {    try {
       const body = asRecord(request.body);
       const rawItems = Array.isArray(body.items) ? body.items : [];
       const items = rawItems.map((entry) => {

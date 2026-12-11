@@ -185,6 +185,37 @@ export class Platform1688SyncService {
   }
 
   /**
+   * 手动关联平台订单行：商品不在「1688 商品」列表（如已下架）时，从备货表直接补关联。
+   * 会补一条（商品, 规格）SKU 行并写商品级关联，同商品同规格的订单行与以后拉到的同款订单都会自动带上。
+   */
+  linkOrderItem(itemId: number, systemProductId: number): { itemId: number; linkedCount: number } {
+    const row = this.options.database.prepare(`
+      SELECT oi.id, oi.platform_product_id, oi.platform_spec_id, oi.name, oi.specification, oi.product_id,
+        o.platform, o.status AS order_status
+      FROM order_items oi JOIN orders o ON o.id = oi.order_id
+      WHERE oi.id = ?
+    `).get(itemId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error('订单产品行不存在');
+    if (!String(row.platform ?? '')) throw new Error('只有平台订单的产品行可以手动关联');
+    if (String(row.order_status ?? '') !== 'pending_stock') throw new Error('只有待备货订单的产品行可以手动关联');
+    if (row.product_id != null) throw new Error('该产品行已关联系统产品');
+    const productId = String(row.platform_product_id ?? '').trim();
+    const specId = String(row.platform_spec_id ?? '').trim();
+    if (!productId || !specId) throw new Error('该产品行缺少平台商品/规格信息，无法关联');
+    const product = this.options.database.prepare("SELECT id FROM products WHERE id = ? AND status = 'active'").get(systemProductId);
+    if (!product) throw new Error('系统产品不存在或已停售');
+    this.options.repositories.runInTransaction(() => {
+      this.repo.ensureSkuForLink(productId, specId, String(row.name ?? ''), String(row.specification ?? ''), systemProductId);
+      this.repo.linkProductToSystem(productId, systemProductId);
+      this.repo.applySkuLinksToOrderItems();
+    });
+    const linkedCount = Number(this.options.database
+      .prepare('SELECT COUNT(*) AS n FROM order_items WHERE platform_product_id = ? AND platform_spec_id = ? AND product_id = ?')
+      .get(productId, specId, systemProductId)?.n ?? 0);
+    return { itemId, linkedCount };
+  }
+
+  /**
    * 批量回写 1688 规格售价。护栏：必须显式 confirm；改价前旧价落审计表；
    * 逐条提交、单条失败不中断其余；成功才更新本地价。
    */
@@ -361,8 +392,8 @@ export class Platform1688SyncService {
       : (order.recipientName || order.buyerMemberId);
     const items = [];
     for (const item of order.items) {
-      // 映射链：商品管理维护的 specId 关联优先，其次商家编码命中系统 SKU。
-      const linked = this.repo.findSkuBySpec(item.specId);
+      // 映射链：商品管理维护的关联优先（按商品+规格匹配，避免同规格串单），其次商家编码命中系统 SKU。
+      const linked = this.repo.findSkuBySpec(item.productId, item.specId);
       let productId = linked?.system_product_id ?? null;
       if (productId == null && linked?.cargo_number) {
         productId = this.repo.findProductBySku(linked.cargo_number)?.id ?? null;

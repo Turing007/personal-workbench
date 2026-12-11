@@ -5,6 +5,7 @@ import {
   confirmSupplierStock,
   getStockPreparation,
   linkCustomerProductToSystem,
+  linkPlatformOrderItem,
 } from '../api';
 import { errorText } from '../components/finance/finance-format';
 import StockConfirmationHistoryModal from '../components/stock/StockConfirmationHistoryModal';
@@ -293,10 +294,12 @@ function StockGroupCard({ group, onCopyGroup, onLink, onConfirmSupplier, marking
             : <>× <strong className="stock-item-quantity">{item.quantity}</strong></>}）</span>
         </div>
         {group.kind === 'unlinked' && <button className="button button-ghost stock-item-link" type="button"
-          disabled={!systemProductCount || item.customerProductId == null}
-          title={item.customerProductId == null
+          disabled={!systemProductCount || (item.customerProductId == null && !item.platform)}
+          title={item.customerProductId == null && !item.platform
             ? '该明细未挂客户产品，请编辑订单选择客户产品后再来关联'
-            : systemProductCount ? '关联系统产品并填写报供名称' : '产品库为空，请先添加系统产品'}
+            : !systemProductCount ? '产品库为空，请先添加系统产品'
+              : item.platform ? '关联系统产品；同商品同规格的订单行和以后拉到的同款订单会自动带上'
+                : '关联系统产品并填写报供名称'}
           onClick={() => onLink(item)}
         ><Link2 size={13} />关联产品</button>}
       </div>)}
@@ -333,11 +336,18 @@ function LinkSystemProductModal({ target, systemProducts, onClose, onLinked, onN
   const selected = useMemo(() => selectable.find((item) => Number(item.id) === selectedId), [selectedId, selectable]);
 
   const submit = async () => {
-    if (!target?.customerProductId || !selected) return;
+    if (!target || !selected) return;
     setBusy(true);
     try {
-      await linkCustomerProductToSystem(target.customerProductId, Number(selected.id), supplierName.trim());
-      onNotify?.(`已关联「${selected.name || '系统产品'}」`, 'success');
+      if (target.platform) {
+        const result = await linkPlatformOrderItem(target.orderItemIds[0], Number(selected.id));
+        onNotify?.(`已关联「${selected.name || '系统产品'}」，${result.linkedCount} 行产品同步生效`, 'success');
+      } else if (target.customerProductId) {
+        await linkCustomerProductToSystem(target.customerProductId, Number(selected.id), supplierName.trim());
+        onNotify?.(`已关联「${selected.name || '系统产品'}」`, 'success');
+      } else {
+        return;
+      }
       await onLinked();
     } catch (error) {
       setBusy(false);
@@ -348,6 +358,7 @@ function LinkSystemProductModal({ target, systemProducts, onClose, onLinked, onN
   return <Modal open={Boolean(target)} title="关联系统产品" onClose={busy ? () => undefined : onClose} width={560}>
     {target && <div style={{ display: 'grid', gap: 11 }}>
       <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>订单明细：<strong>{target.displayName}</strong>{target.quantity ? `*${target.quantity}` : ''}</div>
+      {target.platform && <div style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>平台商品不在「1688 商品」列表（可能已下架），在这里补关联即可；同商品同规格的订单行会自动生效。</div>}
       <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>搜索系统产品
         <span style={{ position: 'relative', display: 'block' }}>
           <input value={query} onChange={(event) => { setQuery(event.target.value); setSelectedId(null); }} placeholder="输入品名、规格、SKU或供应商搜索" style={{ width: '100%', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', padding: query ? '8px 28px 8px 9px' : '8px 9px', font: 'inherit', fontSize: 12 }} />
@@ -369,9 +380,9 @@ function LinkSystemProductModal({ target, systemProducts, onClose, onLinked, onN
         </button>)}
         {!filtered.length && <div style={{ padding: 12, color: 'var(--color-text-muted)', textAlign: 'center', fontSize: 12 }}>没有匹配的系统产品</div>}
       </div>
-      <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>供应商产品名称
+      {!target.platform && <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>供应商产品名称
         <input value={supplierName} onChange={(event) => setSupplierName(event.target.value)} placeholder="报给供应商的名称，留空则按系统产品名报供" style={{ width: '100%', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', padding: '8px 9px', font: 'inherit', fontSize: 12 }} />
-      </label>
+      </label>}
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
         <button className="button button-secondary" type="button" disabled={busy} onClick={onClose}>取消</button>
         <button className="button button-primary" type="button" disabled={busy || !selected} onClick={() => void submit()}>{busy ? '保存中…' : '保存关联'}</button>

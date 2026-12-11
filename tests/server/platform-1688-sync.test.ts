@@ -530,3 +530,59 @@ describe('平台取消与启用日（2026-12-01）分流', () => {
     expect(after.platform_status).toBe('cancel');
   });
 });
+
+describe('平台商品关联按「商品+规格」匹配', () => {
+  it('同一规格 ID 出现在多个商品时互不串单', async () => {
+    const database = freshDatabase();
+    const productId = Number(database.prepare("INSERT INTO products (name, sku, status, created_at, updated_at) VALUES ('系统电钻', 'VT-9', 'active', 't', 't')").run().lastInsertRowid);
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, system_product_id, created_at, updated_at) VALUES ('A', 'SHARED', '商品A', ?, 't', 't')").run(productId);
+    database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, system_product_id, created_at, updated_at) VALUES ('B', 'SHARED', '商品B', NULL, 't', 't')").run();
+    const service = buildService(database, mockSource([
+      sampleOrder({ platformOrderNo: 'PA', items: [{ name: '商品A', sku: '', specification: '裸机', quantity: 1, unitPriceCents: 100, amountCents: 100, productId: 'A', specId: 'SHARED', imageUrl: '' }] }),
+      sampleOrder({ platformOrderNo: 'PB', items: [{ name: '商品B', sku: '', specification: '裸机', quantity: 1, unitPriceCents: 100, amountCents: 100, productId: 'B', specId: 'SHARED', imageUrl: '' }] }),
+    ]));
+    await service.syncOnce();
+    const rows = database.prepare(`
+      SELECT o.order_no, oi.product_id FROM order_items oi JOIN orders o ON o.id = oi.order_id ORDER BY o.order_no
+    `).all() as Array<{ order_no: string; product_id: number | null }>;
+    expect(rows).toEqual([
+      { order_no: 'PA', product_id: productId },
+      { order_no: 'PB', product_id: null },
+    ]);
+  });
+
+  it('手动关联订单行：补商品行并应用到同款订单，商品列表里也有这条', async () => {
+    const database = freshDatabase();
+    const productId = Number(database.prepare("INSERT INTO products (name, sku, status, created_at, updated_at) VALUES ('系统振动器', 'VT-8', 'active', 't', 't')").run().lastInsertRowid);
+    // 商品不在 1688 商品列表（下架），订单行未关联
+    const order = createRepositories(database).createOrder({
+      orderNo: 'DELIST-1', orderedAt: '2026-12-10', customerName: '测试', amountCents: 100,
+      channel: 'online', paymentPolicy: 'before_ship',
+      items: [{ name: '下架振动器', quantity: 2, packCount: 1, unitPriceCents: 50, amountCents: 100, platformProductId: 'GONE', platformSpecId: 'SPEC-G', needsStock: true }],
+      platform: '1688', platformOrderNo: 'DELIST-1', platformStatus: 'waitsellersend',
+    });
+    const orderId = Number((order as unknown as { id: number }).id);
+    expect(String((database.prepare('SELECT status FROM orders WHERE id = ?').get(orderId) as { status: string }).status)).toBe('pending_stock');
+    const itemId = Number((database.prepare('SELECT id FROM order_items WHERE order_id = ?').get(orderId) as { id: number }).id);
+    expect((database.prepare('SELECT product_id FROM order_items WHERE id = ?').get(itemId) as { product_id: number | null }).product_id).toBeNull();
+
+    const service = buildService(database, mockSource([]));
+    const result = service.linkOrderItem(itemId, productId);
+    expect(result.linkedCount).toBe(1);
+    expect((database.prepare('SELECT product_id FROM order_items WHERE id = ?').get(itemId) as { product_id: number | null }).product_id).toBe(productId);
+    const sku = database.prepare("SELECT system_product_id, title FROM platform_product_skus WHERE product_id = 'GONE' AND spec_id = 'SPEC-G'").get() as { system_product_id: number; title: string };
+    expect(sku).toEqual({ system_product_id: productId, title: '下架振动器' });
+    const link = database.prepare("SELECT system_product_id FROM platform_product_links WHERE product_id = 'GONE'").get() as { system_product_id: number };
+    expect(link.system_product_id).toBe(productId);
+    // 以后同商品同规格的订单行自动关联（走同步建单路径）
+    const secondService = buildService(database, mockSource([
+      sampleOrder({ platformOrderNo: 'DELIST-2', items: [{ name: '下架振动器', sku: '', specification: '裸机', quantity: 1, unitPriceCents: 100, amountCents: 100, productId: 'GONE', specId: 'SPEC-G', imageUrl: '' }] }),
+    ]));
+    await secondService.syncOnce();
+    const secondId = Number((database.prepare("SELECT id FROM orders WHERE platform_order_no = 'DELIST-2'").get() as { id: number }).id);
+    const secondItem = database.prepare('SELECT product_id FROM order_items WHERE order_id = ?').get(secondId) as { product_id: number | null };
+    expect(secondItem.product_id).toBe(productId);
+    // 已关联的行不能重复关联
+    expect(() => service.linkOrderItem(itemId, productId)).toThrow('已关联');
+  });
+});

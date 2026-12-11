@@ -1322,6 +1322,11 @@ export function linkCustomerProductToSystem(id: number | string, systemProductId
     .then(mapCustomerProduct);
 }
 
+/** 备货模块补关联（平台订单行）：商品不在 1688 商品列表时手动关联系统产品，同商品同规格自动生效。 */
+export function linkPlatformOrderItem(itemId: number | string, systemProductId: number) {
+  return request<{ itemId: number; linkedCount: number }>(`/api/platform/1688/order-items/${itemId}/link`, { method: 'POST', body: JSON.stringify({ systemProductId }) });
+}
+
 export function getStockPreparation(date: string | 'all', channel?: string) {
   const query = new URLSearchParams({ date });
   if (channel) query.set('channel', channel);

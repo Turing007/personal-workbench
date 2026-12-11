@@ -12,21 +12,23 @@ export interface StockPreparationRow extends Record<string, unknown> {
   product_id: number | null;
   product_name: string | null;
   product_supplier: string | null;
+  /** 平台订单行：未关联时进「未关联产品」组，可在备货表里手动关联系统产品。 */
+  platform: string;
+  platform_product_id: string;
+  platform_spec_id: string;
 }
 
 export class StockRepository {
   constructor(private readonly database: DatabaseSync) {}
 
   /**
-   * 待备货订单里尚未逐行标记的明细（含未关联客户产品的行）。
+   * 待备货订单里尚未逐行标记的明细（含未关联客户产品/系统产品的行）。
    * 已标记的产品不再出现在备货表里；订单本身仍留在待备货，直到全部产品备齐。
    */
   listPendingStockItems(date?: string, channel?: string): StockPreparationRow[] {
     const clauses = [
       "o.status = 'pending_stock'",
       'oi.stock_confirmed_at IS NULL',
-      // 平台订单行未关联系统产品前不进备货表；关联后自动进入。
-      "NOT (COALESCE(o.platform, '') <> '' AND COALESCE(cp.system_product_id, oi.product_id) IS NULL)",
       // 行级「需备货」开关：有库存直发的行跳过备货。
       'COALESCE(oi.needs_stock, 1) = 1',
       // 平台单只有待付款/待发货才备货；取消/关闭/已完成/已发货等状态只显示不备货。
@@ -52,7 +54,10 @@ export class StockRepository {
         cp.supplier_product_name AS supplier_product_name,
         p.id AS product_id,
         p.name AS product_name,
-        p.supplier AS product_supplier
+        p.supplier AS product_supplier,
+        COALESCE(o.platform, '') AS platform,
+        COALESCE(oi.platform_product_id, '') AS platform_product_id,
+        COALESCE(oi.platform_spec_id, '') AS platform_spec_id
       FROM orders o
       JOIN order_items oi ON oi.order_id = o.id
       LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id

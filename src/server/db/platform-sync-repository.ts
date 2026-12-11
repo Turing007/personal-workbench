@@ -37,13 +37,17 @@ export class PlatformSyncRepository {
       .get(trimmed) as { id: number; name: string } | undefined;
   }
 
-  /** 按平台规格 ID 查商品 SKU 的关联与商家编码。 */
-  findSkuBySpec(specId: string): { system_product_id: number | null; cargo_number: string } | undefined {
-    const trimmed = specId.trim();
-    if (!trimmed) return undefined;
+  /**
+   * 按「平台商品 ID + 规格 ID」查商品 SKU 的关联与商家编码。
+   * 1688 的规格 ID 会在不同商品间重复（同规格文本共用），只用规格 ID 会串到别的商品。
+   */
+  findSkuBySpec(productId: string, specId: string): { system_product_id: number | null; cargo_number: string } | undefined {
+    const product = productId.trim();
+    const spec = specId.trim();
+    if (!product || !spec) return undefined;
     return this.database
-      .prepare('SELECT system_product_id, cargo_number FROM platform_product_skus WHERE spec_id = ? LIMIT 1')
-      .get(trimmed) as { system_product_id: number | null; cargo_number: string } | undefined;
+      .prepare('SELECT system_product_id, cargo_number FROM platform_product_skus WHERE product_id = ? AND spec_id = ? LIMIT 1')
+      .get(product, spec) as { system_product_id: number | null; cargo_number: string } | undefined;
   }
 
   /** upsert 商品 SKU：保留人工维护的关联与已归档图片，只刷新平台侧字段。 */
@@ -115,25 +119,64 @@ export class PlatformSyncRepository {
       .run(relativePath, new Date().toISOString(), id);
   }
 
-  /** 把已维护的关联应用到尚未关联的平台订单行（只填空，不覆盖人工选择）。 */
+  /** 把已维护的关联应用到尚未关联的平台订单行（只填空，不覆盖人工选择）。按商品+规格匹配，避免同规格串单。 */
   applySkuLinksToOrderItems(): number {
     const result = this.database
       .prepare(`
         UPDATE order_items
         SET product_id = (
           SELECT s.system_product_id FROM platform_product_skus s
-          WHERE s.spec_id = order_items.platform_spec_id AND s.system_product_id IS NOT NULL
+          WHERE s.product_id = order_items.platform_product_id
+            AND s.spec_id = order_items.platform_spec_id
+            AND s.system_product_id IS NOT NULL
           LIMIT 1
         )
         WHERE product_id IS NULL
           AND platform_spec_id <> ''
+          AND platform_product_id <> ''
           AND EXISTS (
             SELECT 1 FROM platform_product_skus s
-            WHERE s.spec_id = order_items.platform_spec_id AND s.system_product_id IS NOT NULL
+            WHERE s.product_id = order_items.platform_product_id
+              AND s.spec_id = order_items.platform_spec_id
+              AND s.system_product_id IS NOT NULL
           )
       `)
       .run();
     return Number(result.changes);
+  }
+
+  /**
+   * 手动关联：确保（商品, 规格）行存在并写入系统产品。
+   * 已存在的行只更新关联与时间，不覆盖图片、价格等平台字段。
+   */
+  ensureSkuForLink(productId: string, specId: string, title: string, specification: string, systemProductId: number): void {
+    const timestamp = new Date().toISOString();
+    this.database
+      .prepare(`
+        INSERT INTO platform_product_skus (product_id, spec_id, title, specification, system_product_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(product_id, spec_id) DO UPDATE SET
+          system_product_id = excluded.system_product_id,
+          updated_at = excluded.updated_at
+      `)
+      .run(productId, specId, title, specification, systemProductId, timestamp, timestamp);
+  }
+
+  /** 商品级关联：写入 platform_product_links 并镜像到该商品全部规格（与商品管理口径一致）。 */
+  linkProductToSystem(productId: string, systemProductId: number): void {
+    const timestamp = new Date().toISOString();
+    this.database
+      .prepare(`
+        INSERT INTO platform_product_links (product_id, system_product_id, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(product_id) DO UPDATE SET
+          system_product_id = excluded.system_product_id,
+          updated_at = excluded.updated_at
+      `)
+      .run(productId, systemProductId, timestamp);
+    this.database
+      .prepare('UPDATE platform_product_skus SET system_product_id = ?, updated_at = ? WHERE product_id = ?')
+      .run(systemProductId, timestamp, productId);
   }
 
   getSkuRow(id: number): { id: number; product_id: string; spec_id: string; price_cents: number | null } | undefined {

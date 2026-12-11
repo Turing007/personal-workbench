@@ -9,6 +9,10 @@ export interface StockPreparationItem {
   /** 聚合键：已关联系统产品时为其 id，未关联时为 null（此时按客户产品聚合）。 */
   systemProductId: number | null;
   customerProductId: number | null;
+  /** 平台订单行（1688）：未关联时可在备货表里手动关联系统产品。 */
+  platform?: boolean;
+  platformProductId?: string;
+  platformSpecId?: string;
   /** 显示名：供应商产品名称 → 系统产品名 → 订单快照名。 */
   displayName: string;
   /** 同品名多订单合并后的总数量。 */

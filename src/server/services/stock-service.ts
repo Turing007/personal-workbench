@@ -179,6 +179,9 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
       item = {
         systemProductId: linked ? Number(row.product_id) : null,
         customerProductId: row.customer_product_id == null ? null : Number(row.customer_product_id),
+        platform: Boolean(String(row.platform ?? '').trim()),
+        platformProductId: String(row.platform_product_id ?? '').trim(),
+        platformSpecId: String(row.platform_spec_id ?? '').trim(),
         displayName,
         quantity: 0,
         specs: [],

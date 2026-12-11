@@ -102,6 +102,7 @@ const RULES: AuditRule[] = [
   { method: 'PATCH', route: '/api/orders/:id/tracking', action: 'order.tracking', entityType: 'order', summary: '修改物流单号' },
   { method: 'POST', route: '/api/orders/:id/publish', action: 'order.publish', entityType: 'order', summary: '发布订单' },
   { method: 'POST', route: '/api/orders/:id/cancel', action: 'order.cancel', entityType: 'order', summary: '取消订单' },
+  { method: 'POST', route: '/api/platform/1688/order-items/:itemId/link', action: 'order.platform_item_link', entityType: 'order', summary: '关联平台订单行系统产品' },
   { method: 'POST', route: '/api/orders/:id/split', action: 'order.split', entityType: 'order', summary: '拆分订单' },
   { method: 'POST', route: '/api/orders/merge', action: 'order.merge', entityType: 'order', summary: '合并订单' },
   { method: 'POST', route: '/api/orders/:id/contracts', action: 'order.contract_upload', entityType: 'order', summary: '上传订单合同' },
