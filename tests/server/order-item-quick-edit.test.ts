@@ -62,7 +62,7 @@ describe('平台订单行快速编辑（备货口径）', () => {
     expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 0 })).toThrow('数量');
     expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '  ', quantity: 1 })).toThrow('规格');
     createRepositories(database).updateOrderStatus(orderId, 'shipped');
-    expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('已发货');
+    expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货前');
 
     const offline = createRepositories(database).createOrder({
       orderNo: 'SO-OFF-1', orderedAt: '2026-12-10', customerName: '线下客户', amountCents: 100,
@@ -71,6 +71,22 @@ describe('平台订单行快速编辑（备货口径）', () => {
     const offlineId = Number((offline as unknown as { id: number }).id);
     const offlineItem = Number((database.prepare('SELECT id FROM order_items WHERE order_id = ?').get(offlineId) as { id: number }).id);
     expect(() => service.updatePlatformItemQuick(offlineId, offlineItem, { specification: '牧田脚', quantity: 1 })).toThrow('平台订单');
+  });
+
+  it('已备货或已有备货确认记录时拒绝修改（确认口径不跟着变）', () => {
+    const database = freshDatabase();
+    const service = new OrderService({ repositories: createRepositories(database) });
+    const { orderId, itemId } = seedPlatformOrder(database);
+    createRepositories(database).updateOrderStatus(orderId, 'stock_reported');
+    expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货前');
+
+    // 状态即使回退到待备货，只要备货确认记录还在就仍然拒绝。
+    const second = seedPlatformOrder(database, { orderNo: 'P-QUICK-3', platformOrderNo: 'P-QUICK-3' });
+    database.prepare(`
+      INSERT INTO stock_confirmations (supplier, scope, channel, confirmed_at, confirmed_by, note, item_count, total_quantity, detail_json, created_at)
+      VALUES ('供应商A', 'day', 'online', '2026-12-10', 'tester', '', 1, 1, ?, '2026-12-10')
+    `).run(JSON.stringify({ orders: [{ orderId: second.orderId, orderNo: 'P-QUICK-3', advanced: true }], items: [] }));
+    expect(() => service.updatePlatformItemQuick(second.orderId, second.itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货确认');
   });
 
   it('迁移 v74：只把未发货平台行的 1688 规格挪到备注并置牧田脚，已发货保持原样', () => {

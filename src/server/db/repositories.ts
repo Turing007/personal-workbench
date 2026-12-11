@@ -2125,7 +2125,8 @@ export class DatabaseRepositories {
   updateOrderItemPrices(
     orderId: number,
     entries: Array<{ itemId: number; unitPriceCents: number }>,
-  ) {    const timestamp = now();
+  ) {
+    const timestamp = now();
     return withTransaction(this.database, (database) => {
       const order = database.prepare('SELECT id, shipping_cents, finance_master_order_id FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
       if (!order) return undefined;
@@ -2998,6 +2999,17 @@ export class DatabaseRepositories {
 
   hasOrderShipments(orderId: number): boolean {
     const row = this.database.prepare('SELECT 1 AS found FROM shipments WHERE order_id = ? LIMIT 1').get(orderId);
+    return row !== undefined;
+  }
+
+  /** 该订单是否进过供应商备货确认记录（确认记录只追加，回退状态也不会消失）。 */
+  hasStockConfirmation(orderId: number): boolean {
+    const row = this.database.prepare(`
+      SELECT 1 AS found FROM stock_confirmations sc,
+        json_each(json_extract(sc.detail_json, '$.orders')) entry
+      WHERE CAST(json_extract(entry.value, '$.orderId') AS INTEGER) = ?
+      LIMIT 1
+    `).get(orderId);
     return row !== undefined;
   }
 

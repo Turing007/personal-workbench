@@ -854,10 +854,9 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       setCancelBusy(false);
     }
   };
-  /** 平台订单行快速编辑：只有平台单、未发货、无发货记录时开放。 */
+  /** 平台订单行快速编辑：只有平台单、备货前（草稿/待箱唛/待备货）且无发货记录时开放。 */
   const canQuickEditPlatformItems = (order: OrderDraft) => Boolean(order.platform)
-    && !isArchivedOrderStatus(order.status)
-    && order.status !== 'shipped'
+    && (order.status === 'draft' || order.status === 'label_pending' || order.status === 'pending_stock')
     && !order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
   const openQuickItem = (item: OrderDraft['items'][number]) => {
     if (!productsOrder) return;

@@ -459,6 +459,7 @@ export class OrderService {
   /**
    * 平台订单行快速编辑（备货口径）：报供规格、行备注与数量。
    * 只重算行金额；订单金额、应收、已收都不动（平台金额是快照）。
+   * 仅限备货前（草稿/待打印箱唛/待备货）且没有备货确认记录，避免确认口径与数量不一致。
    */
   updatePlatformItemQuick(orderId: number, itemId: number, input: { specification?: unknown; remark?: unknown; quantity?: unknown }) {
     const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
@@ -466,7 +467,12 @@ export class OrderService {
     if (!String(detail.platform ?? '').trim()) throw new Error('只有 1688 平台订单支持快速编辑');
     if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单不支持');
     const status = String(detail.status ?? '');
-    if (isArchivedOrderStatus(status) || status === 'shipped') throw new Error('已发货或已归档的订单不能修改产品');
+    if (status !== 'draft' && status !== 'label_pending' && status !== 'pending_stock') {
+      throw new Error('只有备货前的平台订单可以修改产品行（已备货/已发货/已归档不可改）');
+    }
+    if (this.repositories.hasStockConfirmation(orderId)) {
+      throw new Error('订单已做过备货确认，不能再修改产品行；如需调整请先处理备货记录');
+    }
     if (this.repositories.hasOrderShipments(orderId)) throw new Error('订单已有发货记录，不能修改产品');
     const items = Array.isArray(detail.items) ? detail.items as Array<Record<string, unknown>> : [];
     const item = items.find((row) => Number(row.id) === itemId);
