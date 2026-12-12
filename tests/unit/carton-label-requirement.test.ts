@@ -7,12 +7,14 @@ describe('箱唛打印取字规则：只印要求，备注不外流', () => {
       .toBe('外箱贴条码箱唛');
   });
 
-  it('历史数据只有备注时回退打印备注，老订单箱唛不会突然少一行', () => {
-    expect(cartonLabelRequirement({ remark: '机器套气泡袋' })).toBe('机器套气泡袋');
+  it('只有内部备注时箱唛不印（备注永不外流）', () => {
+    expect(cartonLabelRequirement({ remark: '机器套气泡袋' })).toBe('');
+    expect(cartonLabelRequirement({ remark: '开普票' })).toBe('');
+    expect(cartonLabelRequirement({ remark: '裸机+10节一电一充' })).toBe('');
   });
 
-  it('要求只剩空格也算没填，仍回退备注', () => {
-    expect(cartonLabelRequirement({ labelRequirement: '   ', remark: '贴MUKITOL标' })).toBe('贴MUKITOL标');
+  it('要求只剩空格也算没填，不会回退打印备注', () => {
+    expect(cartonLabelRequirement({ labelRequirement: '   ', remark: '贴MUKITOL标' })).toBe('');
   });
 
   it('两边都没有时返回空串，箱唛上不出这一行', () => {

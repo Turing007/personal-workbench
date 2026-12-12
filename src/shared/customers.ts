@@ -281,9 +281,9 @@ export function customerProductStandardCostCents(product: Pick<CustomerProduct,
 
 /**
  * 箱唛上要印的文字：只取「箱唛备注」。
- * 历史数据把要求写在备注里，所以要求为空时回退备注，避免老订单的箱唛突然少一行；
- * 一旦数据分拣完成（要求填好、内部信息留在备注），回退分支自然不再命中。
+ * 备注是内部信息（含税运、开票、规格说明等），任何情况下都不上箱唛；
+ * 历史「要求为空回退备注」的兼容分支已下线（备注被误印到箱唛）。
  */
 export function cartonLabelRequirement(value: { labelRequirement?: string | null; remark?: string | null }): string {
-  return value.labelRequirement?.trim() || value.remark?.trim() || '';
+  return value.labelRequirement?.trim() || '';
 }
