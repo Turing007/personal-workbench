@@ -222,6 +222,13 @@ const paymentBadgeClass: Record<FinancePaymentStatus, string> = {
   overpaid: 'badge badge-info',
 };
 
+/** 平台单待买家付款：未付款不能发布进入流程。 */
+function platformUnpaidGate(order: OrderDraft): string {
+  return String(order.platform ?? '').trim() && order.platformStatus === 'waitbuyerpay'
+    ? '待买家付款，暂不能发布；买家付款后再发货'
+    : '';
+}
+
 /** 先款后货的付款门槛：未达门槛时返回拦截原因，用于按钮置灰和提示。 */
 function paymentGateReason(order: OrderDraft, target: OrderStatus): string {
   if (normalizePaymentPolicy(order.paymentPolicy) !== 'prepay') return '';
@@ -899,6 +906,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   // 草稿发布是不可逆的正式流程入口：桌面行内链接与手机胶囊共用同一确认文案。
   const publishOrder = (order: OrderDraft) => {
     if (!onPublishOrder) return;
+    const unpaid = platformUnpaidGate(order);
+    if (unpaid) { onNotify?.(unpaid, 'error'); return; }
     if (!window.confirm(`确定发布草稿订单“${order.orderNo}”吗？发布后将进入待备货流程。`)) return;
     onPublishOrder(order);
   };
@@ -960,7 +969,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     const nextLabel = isCourierDirect(order) ? '确认发货' : nextAction.label;
     const gate = isCourierDirect(order)
       ? shipmentPaymentGateReason(order)
-      : nextAction.kind === 'advance' ? paymentGateReason(order, nextAction.target) : nextAction.kind === 'shipping-view' ? '' : paymentGateReason(order, 'pending_stock');
+      : nextAction.kind === 'advance' ? paymentGateReason(order, nextAction.target) : nextAction.kind === 'shipping-view' ? '' : (platformUnpaidGate(order) || paymentGateReason(order, 'pending_stock'));
     return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><button type="button" className={`status-action-pill tone-${(order.status ?? 'draft').replace(/_/g, '-')}`} aria-label={`${label}，一键${nextLabel}`} title={gate || `一键${nextLabel}${progressText ? ` · ${progressText}` : ''}`} disabled={Boolean(gate)} onClick={() => runCardStatusAction(order, nextAction)}><span className="status-action-pill-next">{nextLabel}</span></button></span>;
   };
 
@@ -982,7 +991,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     const copyIconButton = !archived && !quickOrder && order.items.length > 0
       ? <button type="button" className="icon-button" title="复制订单（改单号即可重复下单）" aria-label="复制订单" onClick={() => openCopy(order)}><Copy size={14} /></button>
       : null;
-    const publishGate = paymentGateReason(order, 'pending_stock');
+    const publishGate = platformUnpaidGate(order) || paymentGateReason(order, 'pending_stock');
     const publishButton = order.status === 'draft' && showNextAction && onPublishOrder
       ? <button type="button" className="link-button muted" disabled={Boolean(publishGate)} title={publishGate || '校验并发布草稿订单，进入正式流程'} onClick={() => publishOrder(order)}>发布</button>
       : null;

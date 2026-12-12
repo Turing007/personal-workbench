@@ -607,6 +607,10 @@ export class OrderService {
     const order = this.repositories.getOrderDetail(orderId) as (Record<string, unknown> & { status?: unknown }) | undefined;
     if (!order) return undefined;
     if (!isDraftStatus(order.status)) throw new Error('只有草稿订单可以发布');
+    // 平台单待买家付款：未付款不能发布（发布即进入备货/发货流程）。
+    if (String(order.platform ?? '').trim() && String(order.platform_status ?? '') === 'waitbuyerpay') {
+      throw new Error('待买家付款，暂不能发布；买家付款后再发货');
+    }
 
     // 先款后货：收齐定金前不能发布，订单只能留在草稿里。
     if (normalizePaymentPolicy(order.payment_policy) === 'prepay') {

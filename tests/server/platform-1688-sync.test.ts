@@ -5,6 +5,7 @@ import { createRepositories } from '../../src/server/db/repositories';
 import { SettingsRepository } from '../../src/server/db/settings-repository';
 import { StockRepository } from '../../src/server/db/stock-repository';
 import { Platform1688SyncService, type PlatformOrderSource } from '../../src/server/services/1688-sync-service';
+import { OrderService } from '../../src/server/services/order-service';
 import { normalizeOrder, normalizeProductSkus, Platform1688Client, sign1688 } from '../../src/server/services/platform-1688-client';
 import { maskSecret, type PlatformOrder } from '../../src/shared/platform-orders';
 import { createApp } from '../../src/server/app';
@@ -663,5 +664,22 @@ describe('平台金额跟随、待付款收款与同单号认领', () => {
     const service = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'OLD-1', orderedAt: '2026-08-01', platformStatus: 'success' })]));
     await service.syncOnce();
     expect((database.prepare('SELECT platform_status FROM orders WHERE id = ?').get(orderId) as { platform_status: string }).platform_status).toBe('success');
+  });
+});
+
+describe('待买家付款不能发布进入流程', () => {
+  it('waitbuyerpay 草稿拒绝发布；其他平台状态正常发布', async () => {
+    const database = freshDatabase();
+    const service = buildService(database, mockSource([
+      sampleOrder({ platformOrderNo: 'UNPAID-1', platformStatus: 'waitbuyerpay' }),
+      sampleOrder({ platformOrderNo: 'PAID-1', platformStatus: 'waitsellersend' }),
+    ]));
+    await service.syncOnce();
+    const unpaidId = Number((database.prepare("SELECT id FROM orders WHERE platform_order_no = 'UNPAID-1'").get() as { id: number }).id);
+    const paidId = Number((database.prepare("SELECT id FROM orders WHERE platform_order_no = 'PAID-1'").get() as { id: number }).id);
+    const orderService = new OrderService({ repositories: createRepositories(database) });
+    expect(() => orderService.publish(unpaidId)).toThrow('待买家付款');
+    const published = orderService.publish(paidId) as Record<string, unknown>;
+    expect(published.status).toBe('pending_stock');
   });
 });
