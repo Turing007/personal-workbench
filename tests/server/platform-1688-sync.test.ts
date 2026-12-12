@@ -148,7 +148,7 @@ describe('Platform1688SyncService', () => {
     expect(database.prepare("SELECT COUNT(*) n FROM orders WHERE platform = '1688'").get()).toEqual({ n: 1 });
   });
 
-  it('不覆盖人工修改的业务字段（含备注）', async () => {
+  it('不覆盖人工修改的备注；金额跟随平台实收', async () => {
     const database = freshDatabase();
     const service = buildService(database, mockSource([sampleOrder()]));
     await service.syncOnce();
@@ -156,7 +156,8 @@ describe('Platform1688SyncService', () => {
     await service.syncOnce();
     const row = database.prepare("SELECT remark, amount_cents FROM orders WHERE platform_order_no = 'P1001'").get() as { remark: string; amount_cents: number };
     expect(row.remark).toBe('人工备注');
-    expect(row.amount_cents).toBe(999);
+    // 干净的未发货平台单：金额以平台为准（sampleOrder 平台总额 12345 分）。
+    expect(row.amount_cents).toBe(12345);
   });
 
   it('商品管理关联 specId 后订单行带系统产品；商家编码兜底', async () => {
@@ -216,7 +217,7 @@ describe('Platform1688SyncService', () => {
     expect(stock.listPendingStockItems().length).toBe(0);
   });
 
-  it('人工编辑并发布后，重拉平台单不覆盖业务字段与状态', async () => {
+  it('人工编辑并发布后，重拉平台单不覆盖状态/备注/数量，金额跟随平台', async () => {
     const database = freshDatabase();
     const service = buildService(database, mockSource([sampleOrder()]));
     await service.syncOnce();
@@ -227,7 +228,8 @@ describe('Platform1688SyncService', () => {
     const order = database.prepare("SELECT status, remark, amount_cents FROM orders WHERE platform_order_no = 'P1001'").get() as Record<string, unknown>;
     expect(order.status).toBe('pending_stock');
     expect(order.remark).toBe('人工改过');
-    expect(order.amount_cents).toBe(8888);
+    // 金额以平台为准；数量与行级开关保持人工口径。
+    expect(order.amount_cents).toBe(12345);
     expect(database.prepare('SELECT needs_stock, quantity FROM order_items LIMIT 1').get()).toEqual({ needs_stock: 0, quantity: 7 });
   });
 
@@ -584,5 +586,82 @@ describe('平台商品关联按「商品+规格」匹配', () => {
     expect(secondItem.product_id).toBe(productId);
     // 已关联的行不能重复关联
     expect(() => service.linkOrderItem(itemId, productId)).toThrow('已关联');
+  });
+});
+
+describe('平台金额跟随、待付款收款与同单号认领', () => {
+  it('待买家付款不记已收；付款状态变化后同步补记全额', async () => {
+    const database = freshDatabase();
+    const first = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'W1', platformStatus: 'waitbuyerpay' })]));
+    await first.syncOnce();
+    let order = database.prepare("SELECT id, amount_cents FROM orders WHERE platform_order_no = 'W1'").get() as { id: number; amount_cents: number };
+    expect(order.amount_cents).toBe(12345);
+    expect(database.prepare('SELECT COUNT(*) n FROM finance_receipts WHERE order_id = ?').get(order.id)).toEqual({ n: 0 });
+    let finance = database.prepare('SELECT received_cents, outstanding_cents, payment_status FROM order_finance WHERE order_id = ?').get(order.id) as Record<string, unknown>;
+    expect(Number(finance.received_cents)).toBe(0);
+    expect(Number(finance.outstanding_cents)).toBe(12345);
+    expect(finance.payment_status).toBe('unpaid');
+
+    const paid = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'W1', platformStatus: 'waitsellersend' })]));
+    await paid.syncOnce();
+    order = database.prepare("SELECT id FROM orders WHERE platform_order_no = 'W1'").get() as { id: number };
+    expect(database.prepare('SELECT amount_cents FROM finance_receipts WHERE order_id = ?').get(order.id)).toEqual({ amount_cents: 12345 });
+    finance = database.prepare('SELECT received_cents, outstanding_cents, payment_status FROM order_finance WHERE order_id = ?').get(order.id) as Record<string, unknown>;
+    expect(Number(finance.received_cents)).toBe(12345);
+    expect(Number(finance.outstanding_cents)).toBe(0);
+    expect(finance.payment_status).toBe('paid');
+  });
+
+  it('同单号手工单被认领：补平台标记、清死信、金额跟随平台，业务状态不动', async () => {
+    const database = freshDatabase();
+    const repositories = createRepositories(database);
+    const manual = repositories.createOrder({
+      orderNo: 'ADOPT-1',
+      orderedAt: shanghaiToday(),
+      customerName: '手工客户',
+      amountCents: 10000,
+      channel: 'online',
+      paymentPolicy: 'before_ship',
+      items: [{ name: '手工电锤', quantity: 2, packCount: 1, unitPriceCents: 5000, amountCents: 10000 }],
+    });
+    const manualId = Number((manual as unknown as { id: number }).id);
+    database.prepare("INSERT INTO platform_sync_dead_letters (platform, platform_order_no, reason, payload_json, resolved, created_at, updated_at) VALUES ('1688', 'ADOPT-1', 'UNIQUE constraint failed: orders.order_no', '{}', 0, 't', 't')").run();
+    const service = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'ADOPT-1' })]));
+    await service.syncOnce();
+    const order = database.prepare('SELECT platform, platform_order_no, platform_status, status, amount_cents FROM orders WHERE id = ?').get(manualId) as Record<string, unknown>;
+    expect(order.platform).toBe('1688');
+    expect(order.platform_order_no).toBe('ADOPT-1');
+    expect(order.platform_status).toBe('waitsellersend');
+    expect(order.status).toBe('pending_stock');
+    expect(order.amount_cents).toBe(12345);
+    expect(database.prepare("SELECT resolved FROM platform_sync_dead_letters WHERE platform_order_no = 'ADOPT-1'").get()).toEqual({ resolved: 1 });
+    // 产品行按顺序补上平台商品/规格 ID，行金额随后跟随平台
+    const item = database.prepare('SELECT platform_product_id, platform_spec_id, unit_price_cents, amount_cents FROM order_items WHERE order_id = ?').get(manualId) as Record<string, unknown>;
+    expect(item.platform_product_id).toBe('9001');
+    expect(item.platform_spec_id).toBe('SPEC-1');
+    expect(Number(item.unit_price_cents)).toBe(6000);
+    expect(Number(item.amount_cents)).toBe(12000);
+  });
+
+  it('90 天外的已有平台单也能收到平台状态变化（不再被同步窗口挡住）', async () => {
+    const database = freshDatabase();
+    const repositories = createRepositories(database);
+    const old = repositories.createOrder({
+      orderNo: 'OLD-1',
+      orderedAt: '2026-08-01',
+      customerName: '旧单',
+      amountCents: 100,
+      channel: 'online',
+      paymentPolicy: 'before_ship',
+      platform: '1688',
+      platformOrderNo: 'OLD-1',
+      platformStatus: 'waitsellersend',
+      items: [{ name: '旧品', quantity: 1, packCount: 1, unitPriceCents: 100, amountCents: 100, needsStock: true }],
+    });
+    const orderId = Number((old as unknown as { id: number }).id);
+    repositories.updateOrderStatus(orderId, 'shipped');
+    const service = buildService(database, mockSource([sampleOrder({ platformOrderNo: 'OLD-1', orderedAt: '2026-08-01', platformStatus: 'success' })]));
+    await service.syncOnce();
+    expect((database.prepare('SELECT platform_status FROM orders WHERE id = ?').get(orderId) as { platform_status: string }).platform_status).toBe('success');
   });
 });

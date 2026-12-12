@@ -15,6 +15,32 @@ export class PlatformSyncRepository {
       .get(platform, platformOrderNo) as { id: number; tracking_no: string } | undefined;
   }
 
+  /** 按订单号找本地单（同步启用前手工建过的平台单：单号相同但没挂平台标记）。 */
+  findOrderByOrderNo(orderNo: string): { id: number; platform: string; status: string } | undefined {
+    return this.database
+      .prepare('SELECT id, platform, status FROM orders WHERE order_no = ? LIMIT 1')
+      .get(orderNo) as { id: number; platform: string; status: string } | undefined;
+  }
+
+  /** 认领同单号的手工单：只补平台标记，不动业务字段与状态。 */
+  adoptOrder(orderId: number, fields: { platform: string; platformOrderNo: string; platformStatus: string; syncedAt: string }): void {
+    this.database
+      .prepare(`
+        UPDATE orders
+        SET platform = ?, platform_order_no = ?, platform_status = ?, platform_synced_at = ?, updated_at = ?
+        WHERE id = ? AND COALESCE(platform, '') = ''
+      `)
+      .run(fields.platform, fields.platformOrderNo, fields.platformStatus, fields.syncedAt, fields.syncedAt, orderId);
+  }
+
+  /** 单号被认领后，把对应的建单死信标记为已处理。 */
+  resolveDeadLettersByOrderNo(platform: string, platformOrderNo: string): number {
+    const result = this.database
+      .prepare('UPDATE platform_sync_dead_letters SET resolved = 1, updated_at = ? WHERE platform = ? AND platform_order_no = ? AND resolved = 0')
+      .run(new Date().toISOString(), platform, platformOrderNo);
+    return Number(result.changes ?? 0);
+  }
+
   /** 只回写平台相关字段，绝不覆盖工作台内人工修改的业务字段。 */
   updatePlatformFields(orderId: number, fields: { platformStatus: string; trackingNo?: string; syncedAt: string }): void {
     this.database

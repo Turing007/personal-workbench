@@ -13,6 +13,7 @@ import type { SettingsRepository } from '../db/settings-repository.js';
 import type { FileStore } from '../files/file-store.js';
 import { Platform1688Client, type ListOrdersOptions, type PlatformProductSkuSource } from './platform-1688-client.js';
 import { PLATFORM_1688, isPlatformCancelledStatus, type PlatformOrder, type PlatformSyncResult } from '../../shared/platform-orders.js';
+import { calculateOutstandingCents, deriveFinancePaymentStatus, ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 export interface PlatformOrderSource {
   listOrders(options?: ListOrdersOptions): Promise<{ orders: PlatformOrder[]; total: number }>;
@@ -43,8 +44,7 @@ function shanghaiDateKey(date: Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
-const INCREMENTAL_WINDOW_MS = 2 * 60 * 60 * 1000; // 增量拉近 2 小时
-const FULL_WINDOW_DAYS = 90; // 全量兜底近 90 天
+const FULL_WINDOW_DAYS = 90; // 新单补建只取近 90 天；已有单不论新旧都更新
 const SYNC_INTERVAL_MS = 10 * 60 * 1000; // 每 10 分钟
 const PAGE_SIZE = 50;
 const MAX_PAGES = 200;
@@ -88,9 +88,10 @@ export class Platform1688SyncService {
     };
   }
 
-  /** 手动/定时触发一次订单同步。full=true 跑近 90 天全量兜底，否则增量。 */
+  /** 手动/定时触发一次订单同步。full 参数保留兼容：新单补建取近 90 天，已有单不论新旧都更新。 */
   async syncOnce(full = false): Promise<PlatformSyncResult> {
     if (this.running) throw new Error('同步正在进行中');
+    void full;
     const settings = this.options.settingsRepository.getPlatform1688Settings();
     if (!settings.appKey || !settings.appSecret) throw new Error('请先在设置页填写 1688 AppKey / AppSecret');
     this.running = true;
@@ -98,18 +99,18 @@ export class Platform1688SyncService {
     try {
       const source = this.buildSource();
       const end = this.now();
-      const start = full
-        ? new Date(end.getTime() - FULL_WINDOW_DAYS * 24 * 60 * 60 * 1000)
-        : new Date(end.getTime() - INCREMENTAL_WINDOW_MS);
       const syncedAt = end.toISOString();
       // 网关不收 Date 型时间参数，按下单日期本地过滤（北京时间日期键）。
-      const startKey = shanghaiDateKey(start);
+      // 新单补建只取近 90 天；已有单（改价/取消/状态变化）不论新旧都处理，避免晚出现的单漏建、状态不回流。
+      const creationStartKey = shanghaiDateKey(new Date(end.getTime() - FULL_WINDOW_DAYS * 24 * 60 * 60 * 1000));
       const endKey = shanghaiDateKey(end);
       for (let pageNo = 1; pageNo <= MAX_PAGES; pageNo += 1) {
         const { orders, total } = await source.listOrders({ pageNo, pageSize: PAGE_SIZE });
         result.fetched += orders.length;
         for (const order of orders) {
-          if (order.orderedAt < startKey || order.orderedAt > endKey) {
+          const exists = this.repo.findOrderByPlatform(PLATFORM_1688, order.platformOrderNo) !== undefined
+            || this.repo.findOrderByOrderNo(order.platformOrderNo) !== undefined;
+          if (!exists && (order.orderedAt < creationStartKey || order.orderedAt > endKey)) {
             result.skipped += 1;
             continue;
           }
@@ -381,6 +382,40 @@ export class Platform1688SyncService {
       // 平台已取消：订单还完全未处理时自动归档；已有人工处理痕迹的只保留平台状态，人工处理。
       if (isPlatformCancelledStatus(order.platformStatus)) {
         this.options.repositories.cancelPlatformOrder(existing.id);
+      } else {
+        // 平台改价/优惠、代收状态变化：未发货且干净的订单金额跟随平台。
+        this.reconcilePlatformMoney(existing.id, order, syncedAt);
+      }
+      return 'updated';
+    }
+    // 同步启用前手工建过的同单号订单：补上平台标记（认领），不再撞单号唯一约束进死信。
+    const sameNo = this.repo.findOrderByOrderNo(order.platformOrderNo);
+    if (sameNo) {
+      if (String(sameNo.platform ?? '').trim()) {
+        throw new Error(`订单号 ${order.platformOrderNo} 已被其它平台订单占用，请人工核对`);
+      }
+      this.repo.adoptOrder(sameNo.id, {
+        platform: PLATFORM_1688,
+        platformOrderNo: order.platformOrderNo,
+        platformStatus: order.platformStatus,
+        syncedAt,
+      });
+      // 手工单的产品行按顺序补上平台商品/规格 ID（只补空），后续金额跟随、手动关联都能用。
+      const ourItems = this.options.database
+        .prepare('SELECT id FROM order_items WHERE order_id = ? ORDER BY sort_order, id')
+        .all(sameNo.id) as Array<{ id?: unknown }>;
+      if (ourItems.length === order.items.length) {
+        const updateIds = this.options.database.prepare('UPDATE order_items SET platform_product_id = ?, platform_spec_id = ? WHERE id = ? AND COALESCE(platform_product_id, \'\') = \'\'');
+        ourItems.forEach((item, index) => {
+          const platformItem = order.items[index];
+          updateIds.run(platformItem.productId, platformItem.specId, Number(item.id));
+        });
+      }
+      this.repo.resolveDeadLettersByOrderNo(PLATFORM_1688, order.platformOrderNo);
+      if (isPlatformCancelledStatus(order.platformStatus)) {
+        this.options.repositories.cancelPlatformOrder(sameNo.id);
+      } else {
+        this.reconcilePlatformMoney(sameNo.id, order, syncedAt);
       }
       return 'updated';
     }
@@ -437,9 +472,8 @@ export class Platform1688SyncService {
       paymentPolicy: 'before_ship',
       // 平台单先落草稿：人工编辑确认后再发布进入正式流程；重拉不覆盖人工修改。
       isDraft: true,
-      // 平台已代收货款：按线上收款全额入账，财务显示已收=应收；
-      // 否则「全款才能确认发货」护栏会卡住快递单自动完成与物流单发货。
-      receipts: order.amountCents > 0
+      // 平台已代收货款：按线上收款全额入账；待买家付款的单先不记，付款后同步自动补记。
+      receipts: order.amountCents > 0 && order.platformStatus !== 'waitbuyerpay'
         ? [{ receivedAt: order.orderedAt, amountCents: order.amountCents, paymentMethod: '线上收款', payeeName: '', note: '' }]
         : [],
       platform: PLATFORM_1688,
@@ -459,6 +493,74 @@ export class Platform1688SyncService {
       this.options.repositories.updateOrderStatus(createdId, 'shipped');
     }
     return 'created';
+  }
+
+  /**
+   * 平台单金额跟随：只在订单未发货且未被人工处理时生效——
+   * 无发货记录、无水单/发票/退款，收款只有建单时自动记的那笔。
+   * 对齐行单价/金额（数量与规格保持人工口径）、运费与订单总额；收款跟随平台代收状态。
+   */
+  private reconcilePlatformMoney(orderId: number, platformOrder: PlatformOrder, syncedAt: string): void {
+    const db = this.options.database;
+    this.options.repositories.runInTransaction(() => {
+      const order = db.prepare('SELECT status, created_at FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+      if (!order) return;
+      const status = String(order.status ?? '');
+      if (['shipped', 'merged', 'merged_back', 'split', 'cancelled'].includes(status)) return;
+      if (this.options.repositories.hasOrderShipments(orderId)) return;
+      const touched = db.prepare(`
+        SELECT 1 AS found WHERE
+          EXISTS (SELECT 1 FROM order_items WHERE order_id = ? AND COALESCE(shipped_quantity, 0) > 0)
+          OR EXISTS (SELECT 1 FROM payment_proofs WHERE order_id = ?)
+          OR EXISTS (SELECT 1 FROM finance_invoices WHERE order_id = ? AND status <> 'void')
+          OR EXISTS (SELECT 1 FROM finance_refunds WHERE order_id = ?)
+      `).get(orderId, orderId, orderId, orderId);
+      if (touched) return;
+      const receipts = db.prepare('SELECT id, payment_proof_id, created_at, amount_cents FROM finance_receipts WHERE order_id = ?').all(orderId) as Array<Record<string, unknown>>;
+      const createdAt = String(order.created_at ?? '');
+      // 收款被人工动过（水单生成、或有建单之后新增的收款）就不跟，交人工处理。
+      if (receipts.some((receipt) => receipt.payment_proof_id != null || String(receipt.created_at ?? '') !== createdAt)) return;
+
+      // 行金额跟随平台（按商品+规格成对匹配）；数量、报供规格保持人工口径。
+      const items = db.prepare('SELECT id, platform_product_id, platform_spec_id FROM order_items WHERE order_id = ? ORDER BY id').all(orderId) as Array<Record<string, unknown>>;
+      const used = new Set<number>();
+      for (const platformItem of platformOrder.items) {
+        const match = items.find((item) => !used.has(Number(item.id))
+          && String(item.platform_product_id ?? '') === platformItem.productId
+          && String(item.platform_spec_id ?? '') === platformItem.specId);
+        if (!match) continue;
+        used.add(Number(match.id));
+        db.prepare('UPDATE order_items SET unit_price_cents = ?, amount_cents = ?, updated_at = ? WHERE id = ?')
+          .run(platformItem.unitPriceCents, platformItem.amountCents, syncedAt, Number(match.id));
+      }
+      const shippingCents = Math.max(0, Math.trunc(platformOrder.shippingCents));
+      // 订单总额以平台实收为准（平台可能整单优惠，行金额之和未必等于总额）。
+      const amountCents = Math.max(0, Math.trunc(platformOrder.amountCents));
+      db.prepare('UPDATE orders SET amount_cents = ?, amount = ?, shipping_cents = ?, updated_at = ? WHERE id = ?')
+        .run(amountCents, amountCents / 100, shippingCents, syncedAt, orderId);
+
+      // 收款跟随平台代收：待买家付款不记已收；其他状态记全额（缺的补记、金额变了更新）。
+      const waitPay = platformOrder.platformStatus === 'waitbuyerpay';
+      const autoReceipt = receipts[0] as { id?: unknown; amount_cents?: unknown } | undefined;
+      if (waitPay) {
+        if (receipts.length) db.prepare('DELETE FROM finance_receipts WHERE order_id = ?').run(orderId);
+      } else if (amountCents > 0 && (!autoReceipt || Number(autoReceipt.amount_cents ?? 0) !== amountCents)) {
+        if (autoReceipt) {
+          db.prepare('UPDATE finance_receipts SET amount_cents = ?, updated_at = ? WHERE id = ?').run(amountCents, syncedAt, Number(autoReceipt.id));
+        } else {
+          db.prepare(`
+            INSERT INTO finance_receipts (order_id, payment_proof_id, received_at, amount_cents, payment_method, payee_name, note, created_at, updated_at)
+            VALUES (?, NULL, ?, ?, '线上收款', ?, '', ?, ?)
+          `).run(orderId, platformOrder.orderedAt, amountCents, ONLINE_RECEIPT_PAYEE, createdAt, syncedAt);
+        }
+      }
+      const receivedCents = waitPay ? 0 : amountCents;
+      db.prepare(`
+        UPDATE order_finance SET receivable_cents = ?, received_cents = ?, outstanding_cents = ?, refunded_cents = 0,
+          payment_status = ?, updated_at = ?
+        WHERE order_id = ?
+      `).run(amountCents, receivedCents, calculateOutstandingCents(amountCents, receivedCents), deriveFinancePaymentStatus(amountCents, receivedCents), syncedAt, orderId);
+    });
   }
 
   /** 下载平台行图归档到本地附件；失败留痕但不阻塞建单。 */
