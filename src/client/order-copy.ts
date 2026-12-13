@@ -33,7 +33,7 @@ export function buildOrderCopyDraft(source: OrderDraft): OrderDraft {
     platformOrderNo: undefined,
     platformStatus: undefined,
     orderedAt: dateInputValue(),
-    status: 'pending_stock',
+    status: 'draft',
     quickOrder: false,
     trackingNo: '',
     paymentNote: '',

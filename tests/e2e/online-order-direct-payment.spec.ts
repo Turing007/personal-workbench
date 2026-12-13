@@ -71,7 +71,7 @@ test('线上新订单隐藏付款/结算/水单，填写收款金额直接计入
     const row = ((await list.json()).data.rows as Array<Record<string, unknown>>).find((item) => item.order_no === orderNo);
     expect(row).toBeTruthy();
     orderId = Number(row!.id);
-    expect(row!.status).toBe('pending_stock');
+    expect(row!.status).toBe('draft');
     expect(row!.payment_policy).toBe('before_ship');
     expect(row!.settlement_type).toBe('personal');
 

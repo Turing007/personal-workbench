@@ -796,7 +796,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
       notify(`订单已保存，但 ${failed.length} 个附件处理失败：${failed.join('、')}。可先打开订单确认是否已上传，未上传的重新编辑该订单补传`, 'error');
       return true;
     }
-    notify(draft.quickOrder ? '快速单已保存（已发货）' : draft.status === 'draft' ? '草稿已保存，可稍后继续编辑' : '订单已保存', 'success');
+    notify(draft.quickOrder ? '快速单已保存（已发货）' : draft.status === 'draft' ? (draft.id ? '草稿已保存，可稍后继续编辑' : '已保存为草稿，点「发布」后进入备货流程') : '订单已保存', 'success');
     return true;
   };
   const saveOrderCosts = async (draft: OrderDraft): Promise<boolean> => {

@@ -490,6 +490,8 @@ export class SalesDocumentService {
       orderDetail: document.purchaseOrderNo.trim() ? `采购单号：${document.purchaseOrderNo.trim()}` : undefined,
       // 销售单没有渠道字段；销售单属于线下批发单据，避免生成订单默认落成线上单。
       channel: 'offline',
+      // 转出的订单先落草稿，人工审核发布后才进入备货/发货流程。
+      isDraft: true,
       // 付款政策以客户档案为准；销售单本身不保存账期快照。
       paymentPolicy: customer?.paymentPolicy,
       depositPercent: customer?.depositPercent,

@@ -155,7 +155,7 @@ test('复制订单：预填原单内容、改单号保存，财务与手工合�
     expect(detail.recipient_name).toBe('复制收件人');
     expect(detail.remark).toBe('返单备注：外箱贴绿标');
     expect(detail.order_detail).toBe('返单详情：按上次包装出货');
-    expect(detail.status).toBe('pending_stock');
+    expect(detail.status).toBe('draft');
     expect(detail.tracking_no ?? '').toBe('');
     expect(Number(detail.amount_cents)).toBe(17900);
     expect(Number(detail.shipping_cents)).toBe(300);

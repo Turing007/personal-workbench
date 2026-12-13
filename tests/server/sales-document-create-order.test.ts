@@ -130,7 +130,7 @@ describe('销售单生成订单', () => {
     const order = response.json().data;
     expect(order.order_no).toMatch(/^SO/);
     expect(order.ordered_at).toBe('2026-08-20');
-    expect(order.status).toBe('pending_stock');
+    expect(order.status).toBe('draft');
     expect(order.recipient_name).toBe('李收货');
     expect(order.shipping_cents).toBe(7500);
     expect(order.amount_cents).toBe(52500);
