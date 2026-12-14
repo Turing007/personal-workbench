@@ -2212,6 +2212,59 @@ export class DatabaseRepositories {
     });
   }
 
+  /**
+   * 修改订单行装箱数（快速编辑）：更新 pack_count 与箱规行；装箱数变了就按新装箱数重排自动箱唛。
+   * 不动产品行 id、数量、金额、备货标记与财务，已有备货/打包进度不受影响。
+   */
+  updateOrderItemPackSize(orderId: number, itemId: number, packSize: number) {
+    const timestamp = now();
+    return withTransaction(this.database, (database) => {
+      const item = database.prepare('SELECT id, pack_count FROM order_items WHERE id = ? AND order_id = ?').get(itemId, orderId) as Record<string, unknown> | undefined;
+      if (!item) throw new Error('产品行不属于该订单');
+      const current = Math.max(1, Math.trunc(Number(item.pack_count ?? 1)));
+      if (current !== packSize) {
+        database.prepare('UPDATE order_items SET pack_count = ?, updated_at = ? WHERE id = ?').run(packSize, timestamp, itemId);
+        const boxRows = database.prepare('SELECT id FROM order_item_box_sizes WHERE order_item_id = ? ORDER BY sort_order, id').all(itemId) as Array<{ id?: unknown }>;
+        if (boxRows.length) {
+          database.prepare('UPDATE order_item_box_sizes SET pack_count = ? WHERE id = ?').run(packSize, Number(boxRows[0].id));
+          for (const extra of boxRows.slice(1)) database.prepare('DELETE FROM order_item_box_sizes WHERE id = ?').run(Number(extra.id));
+        } else {
+          database.prepare("INSERT INTO order_item_box_sizes (order_item_id, packaging_name, outer_length, outer_width, outer_height, outer_weight, pack_count, sort_order) VALUES (?, '', 0, 0, 0, 0, ?, 0)").run(itemId, packSize);
+        }
+        // 装箱数变了：按库里的产品行与箱规重排箱唛（与原单编辑重排口径一致）。
+        const rows = database.prepare(`
+          SELECT oi.*, COALESCE((SELECT json_group_array(json_object(
+            'name', s.packaging_name, 'packCount', s.pack_count,
+            'outerLength', s.outer_length, 'outerWidth', s.outer_width, 'outerHeight', s.outer_height, 'outerWeight', s.outer_weight
+          )) FROM order_item_box_sizes s WHERE s.order_item_id = oi.id ORDER BY s.sort_order, s.id), '[]') AS box_json
+          FROM order_items oi WHERE oi.order_id = ? ORDER BY oi.sort_order, oi.id
+        `).all(orderId) as Array<Record<string, unknown>>;
+        const itemIds = rows.map((row) => Number(row.id));
+        const inputs: OrderItemInput[] = rows.map((row) => {
+          let packaging: PackagingInput[] = [];
+          try {
+            const parsed = JSON.parse(String(row.box_json ?? '[]'));
+            if (Array.isArray(parsed)) packaging = parsed as PackagingInput[];
+          } catch { packaging = []; }
+          return {
+            name: String(row.name ?? ''),
+            sku: String(row.sku ?? ''),
+            specification: String(row.specification ?? ''),
+            packCount: Math.max(1, Math.trunc(Number(row.pack_count ?? 1))),
+            quantity: Math.max(1, Math.trunc(Number(row.quantity ?? 1))),
+            isAccessory: Number(row.is_accessory ?? 0) === 1,
+            remark: String(row.remark ?? ''),
+            labelRequirement: String(row.label_requirement ?? ''),
+            packaging,
+          };
+        });
+        database.prepare('DELETE FROM carton_labels WHERE order_id = ?').run(orderId);
+        this.createAutomaticLabels(database, orderId, inputs, itemIds, timestamp);
+      }
+      return this.getOrderDetail(orderId);
+    });
+  }
+
   updateOrderItemPrices(
     orderId: number,
     entries: Array<{ itemId: number; unitPriceCents: number }>,

@@ -245,7 +245,7 @@ describe('备货按数量确认', () => {
     const quickEdit = await authInject(app, {
       method: 'PATCH',
       url: `/api/orders/${orderId}/items/${itemId}/quick`,
-      payload: { remark: '', quantity: 3 },
+      payload: { remark: '', quantity: 4 },
     });
     expect(quickEdit.statusCode).toBe(400);
 

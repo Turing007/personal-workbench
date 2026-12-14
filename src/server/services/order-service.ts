@@ -477,39 +477,74 @@ export class OrderService {
    * 仅限备货前（草稿/待打印箱唛/待备货）且没有备货确认记录，避免确认口径与数量不一致。
    * 平台单只改备货口径，订单金额与收付款保持平台快照；线下单按单价重算订单金额与应收（已收不动）。
    */
-  updateOrderItemQuick(orderId: number, itemId: number, input: { specification?: unknown; remark?: unknown; quantity?: unknown }) {
+  updateOrderItemQuick(orderId: number, itemId: number, input: { specification?: unknown; remark?: unknown; quantity?: unknown; packSize?: unknown }) {
     const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
     if (!detail) return undefined;
     if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单不支持');
     const status = String(detail.status ?? '');
-    if (status !== 'draft' && status !== 'label_pending' && status !== 'pending_stock') {
-      throw new Error('只有备货前的订单可以修改产品行（已备货/已发货/已归档不可改）');
-    }
-    if (this.repositories.hasStockConfirmation(orderId)) {
-      throw new Error('订单已做过备货确认，不能再修改产品行；如需调整请先处理备货记录');
+    const preStock = status === 'draft' || status === 'label_pending' || status === 'pending_stock';
+    // 已备货/待打包只放开装箱数（重新分箱）；数量/规格/备注仍然锁定。
+    const packOnlyStatus = status === 'stock_reported' || status === 'pending_packing';
+    if (!preStock && !packOnlyStatus) {
+      throw new Error('只有备货前、已备货或待打包的订单可以修改产品行（已发货/已归档不可改）');
     }
     if (this.repositories.hasOrderShipments(orderId)) throw new Error('订单已有发货记录，不能修改产品');
     const items = Array.isArray(detail.items) ? detail.items as Array<Record<string, unknown>> : [];
     const item = items.find((row) => Number(row.id) === itemId);
     if (!item) throw new Error('产品行不属于该订单');
     if (Number(item.shipped_quantity ?? 0) > 0) throw new Error('该产品行已有发货记录，不能修改');
-    if (Number(item.stock_confirmed_quantity ?? 0) > 0) {
-      throw new Error('该产品行已有确认备货数量，请先在备货页「确认记录」撤销后再改数量或规格');
+    const rawPackSize = input.packSize;
+    const packSize = rawPackSize === undefined || rawPackSize === null || rawPackSize === '' ? undefined : Math.trunc(Number(rawPackSize));
+    if (packSize !== undefined && (!Number.isSafeInteger(packSize) || packSize <= 0)) throw new Error('装箱数必须是正整数');
+    const currentPackSize = Math.max(1, Math.trunc(Number(item.pack_count ?? 1)));
+    const packChanged = packSize !== undefined && packSize !== currentPackSize;
+
+    if (packOnlyStatus) {
+      // 已备货/待打包：只允许改装箱数，数量/规格/备注必须保持原样。
+      const quantity = Math.trunc(Number(input.quantity ?? item.quantity));
+      const remark = String(input.remark ?? item.remark ?? '').trim().slice(0, 200);
+      const specification = String(input.specification ?? item.specification ?? '').trim().slice(0, 60);
+      const currentRemark = String(item.remark ?? '').trim();
+      const currentSpecification = String(item.specification ?? '').trim();
+      if (quantity !== Math.trunc(Number(item.quantity ?? 0))
+        || remark !== currentRemark
+        || (String(detail.platform ?? '').trim() && specification !== currentSpecification)) {
+        throw new Error('已备货/待打包状态只能修改装箱数');
+      }
+      if (packChanged) return this.repositories.updateOrderItemPackSize(orderId, itemId, packSize);
+      return this.repositories.getOrderDetail(orderId);
     }
+
     const remark = String(input.remark ?? '').trim().slice(0, 200);
     const quantity = Math.trunc(Number(input.quantity));
     if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('数量必须是正整数');
-    const unitPriceCents = Math.max(0, Math.trunc(Number(item.unit_price_cents ?? 0)));
-    if (String(detail.platform ?? '').trim()) {
-      // 平台单：报供规格可改，金额与收付款保持平台快照。
-      const specification = String(input.specification ?? '').trim().slice(0, 60);
-      if (!specification) throw new Error('规格不能为空');
-      this.repositories.updatePlatformOrderItem(itemId, { specification, remark, quantity, amountCents: quantity * unitPriceCents });
-      return this.repositories.getOrderDetail(orderId);
+    const currentQuantity = Math.trunc(Number(item.quantity ?? 0));
+    const currentRemark = String(item.remark ?? '').trim();
+    const isPlatform = Boolean(String(detail.platform ?? '').trim());
+    const specification = isPlatform ? String(input.specification ?? '').trim().slice(0, 60) : '';
+    if (isPlatform && !specification) throw new Error('规格不能为空');
+    const currentSpecification = String(item.specification ?? '').trim();
+    const nonPackChanged = quantity !== currentQuantity || remark !== currentRemark || (isPlatform && specification !== currentSpecification);
+    if (nonPackChanged && Number(item.stock_confirmed_quantity ?? 0) > 0) {
+      throw new Error('该产品行已有确认备货数量，请先在备货页「确认记录」撤销后再改数量或规格');
     }
-    // 线下单：改数量重算行金额、订单金额与应收（已收不动）。
-    if (detail.finance_master_order_id != null) throw new Error('拆分子单请以主单为准调整数量和备注');
-    return this.repositories.updateOrderItemQuick(orderId, itemId, { remark, quantity, amountCents: quantity * unitPriceCents });
+    if (nonPackChanged && this.repositories.hasStockConfirmation(orderId)) {
+      throw new Error('订单已做过备货确认，不能再修改产品行；如需调整请先处理备货记录');
+    }
+    if (!nonPackChanged && !packChanged) return this.repositories.getOrderDetail(orderId);
+    const unitPriceCents = Math.max(0, Math.trunc(Number(item.unit_price_cents ?? 0)));
+    if (nonPackChanged) {
+      if (isPlatform) {
+        // 平台单：报供规格可改，金额与收付款保持平台快照。
+        this.repositories.updatePlatformOrderItem(itemId, { specification, remark, quantity, amountCents: quantity * unitPriceCents });
+      } else {
+        // 线下单：改数量重算行金额、订单金额与应收（已收不动）。
+        if (detail.finance_master_order_id != null) throw new Error('拆分子单请以主单为准调整数量和备注');
+        this.repositories.updateOrderItemQuick(orderId, itemId, { remark, quantity, amountCents: quantity * unitPriceCents });
+      }
+    }
+    if (packChanged) return this.repositories.updateOrderItemPackSize(orderId, itemId, packSize);
+    return this.repositories.getOrderDetail(orderId);
   }
   /** 成本专用保存：拆分/合并单也允许补录，但不修改产品、金额、状态或财务。 */
   updateCosts(orderId: number, input: OrderCostUpdateInput) {

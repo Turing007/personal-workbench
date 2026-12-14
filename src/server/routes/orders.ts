@@ -924,7 +924,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     }, reply),
   );
 
-  // 平台订单行快速编辑（备货口径）：报供规格、行备注、数量；只重算行金额，订单金额与财务不动。
+  // 订单行快速编辑：数量/备注（平台单另含报供规格）+ 装箱数；已备货/待打包只放开装箱数。
   app.patch('/api/orders/:id/items/:itemId/quick', async (request: FastifyRequest<{ Params: { id: string; itemId: string } }>, reply) =>
     safeRoute(() => {
       const body = asRecord(request.body);
@@ -932,6 +932,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
         specification: body.specification,
         remark: body.remark,
         quantity: body.quantity,
+        packSize: body.packSize,
       });
       if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
       return sendSuccess(reply, order);

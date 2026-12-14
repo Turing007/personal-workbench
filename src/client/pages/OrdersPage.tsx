@@ -389,10 +389,11 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const relationFetches = useRef(new Set<number>());
   const [productsOrder, setProductsOrder] = useState<OrderDraft>();
   const [pricesOrder, setPricesOrder] = useState<OrderDraft>();
-  /** 平台订单行快速编辑（报供规格/数量/备注）：只改备货口径，不动订单金额与收付款。 */
+  /** 订单行快速编辑：备货前改数量/备注（平台单另含报供规格）；已备货/待打包只改装箱数。 */
   const [quickItemTarget, setQuickItemTarget] = useState<{ order: OrderDraft; item: OrderDraft['items'][number] }>();
   const [quickSpec, setQuickSpec] = useState('');
   const [quickQty, setQuickQty] = useState('');
+  const [quickPackSize, setQuickPackSize] = useState('');
   const [quickRemark, setQuickRemark] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
   const [editingOrder, setEditingOrder] = useState<OrderDraft>();
@@ -861,15 +862,18 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       setCancelBusy(false);
     }
   };
-  /** 订单行快速编辑：备货前（草稿/待箱唛/待备货）且无发货记录时开放；平台单另含报供规格。 */
+  /** 订单行快速编辑：备货前（草稿/待箱唛/待备货）改数量/备注；已备货/待打包只改装箱数。 */
   const canQuickEditItems = (order: OrderDraft) => !order.quickOrder
-    && (order.status === 'draft' || order.status === 'label_pending' || order.status === 'pending_stock')
+    && (order.status === 'draft' || order.status === 'label_pending' || order.status === 'pending_stock'
+      || order.status === 'stock_reported' || order.status === 'pending_packing')
     && !order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
+  const isPackOnlyQuickEdit = (order: OrderDraft) => order.status === 'stock_reported' || order.status === 'pending_packing';
   const openQuickItem = (item: OrderDraft['items'][number]) => {
     if (!productsOrder) return;
     setQuickItemTarget({ order: productsOrder, item });
     setQuickSpec(item.specification || '牧田脚');
     setQuickQty(String(item.quantity));
+    setQuickPackSize(String(item.packSize || 1));
     setQuickRemark(item.remark ?? '');
   };
   const saveQuickItem = async () => {
@@ -877,22 +881,37 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     const orderId = quickItemTarget.order.id;
     const itemId = quickItemTarget.item.id;
     const isPlatform = Boolean(quickItemTarget.order.platform);
-    const quantity = Math.trunc(Number(quickQty));
-    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-      onNotify?.('数量必须是正整数', 'error');
+    const packOnly = isPackOnlyQuickEdit(quickItemTarget.order);
+    const packSize = Math.trunc(Number(quickPackSize));
+    if (!Number.isSafeInteger(packSize) || packSize <= 0) {
+      onNotify?.('装箱数必须是正整数', 'error');
       return;
     }
-    const specification = quickSpec.trim();
-    if (isPlatform && !specification) {
-      onNotify?.('报供规格不能为空', 'error');
-      return;
+    let quantity = packSize; // 占位，仅备货前使用
+    let specification = '';
+    let remark = '';
+    if (!packOnly) {
+      quantity = Math.trunc(Number(quickQty));
+      if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+        onNotify?.('数量必须是正整数', 'error');
+        return;
+      }
+      specification = quickSpec.trim();
+      if (isPlatform && !specification) {
+        onNotify?.('报供规格不能为空', 'error');
+        return;
+      }
+      remark = quickRemark.trim();
     }
-    const remark = quickRemark.trim();
     setQuickBusy(true);
     try {
-      await updateOrderItemQuick(orderId, itemId, { ...(isPlatform ? { specification } : {}), remark, quantity });
+      await updateOrderItemQuick(orderId, itemId, packOnly
+        ? { packSize }
+        : { ...(isPlatform ? { specification } : {}), remark, quantity, packSize });
       setQuickItemTarget(undefined);
-      onNotify?.(isPlatform ? '已更新报供规格与数量（订单金额与收付款未变）' : '已更新数量与备注（订单金额与应收已重算）', 'success');
+      onNotify?.(packOnly
+        ? '已更新装箱数，箱唛已按新装箱数重排'
+        : isPlatform ? '已更新报供规格与数量（订单金额与收付款未变）' : '已更新数量与备注（订单金额与应收已重算）', 'success');
       await onRefreshOrders?.();
       if (fetchOrderById) {
         const fresh = await fetchOrderById(Number(orderId)).catch(() => undefined);
@@ -1452,22 +1471,34 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     </div>}</Modal>
     <Modal open={Boolean(quickItemTarget)} title={quickItemTarget ? `快速编辑 · ${quickItemTarget.item.name || '产品'}` : '快速编辑'} onClose={() => { if (!quickBusy) setQuickItemTarget(undefined); }} width={480} compact>
       <div style={{ display: 'grid', gap: 12 }}>
-        {quickItemTarget?.order.platform && <label style={{ display: 'grid', gap: 6 }}>
-          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>报供规格（报给供应商的插脚口径）</span>
-          <div className="segmented" role="group" aria-label="常用插脚规格">
-            {['牧田脚', '得伟脚', '米沃奇脚'].map((option) => <button key={option} type="button" className={`segmented-item${quickSpec.trim() === option ? ' is-active' : ''}`} onClick={() => setQuickSpec(option)}>{option}</button>)}
-          </div>
-          <input aria-label="报供规格" value={quickSpec} onChange={(event) => setQuickSpec(event.target.value)} placeholder="默认牧田脚，也可以手填" style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
-        </label>}
-        <label style={{ display: 'grid', gap: 6 }}>
-          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>数量</span>
-          <input aria-label="数量" type="number" min={1} step={1} value={quickQty} onChange={(event) => setQuickQty(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
-        </label>
-        <label style={{ display: 'grid', gap: 6 }}>
-          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{quickItemTarget?.order.platform ? '产品备注（1688 原规格）' : '产品备注（内部，不打印）'}</span>
-          <textarea aria-label="产品备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder={quickItemTarget?.order.platform ? '例如：裸机+10节一电一充' : '内部备注，不会印到箱唛上'} style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
-        </label>
-        <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>{quickItemTarget?.order.platform ? '只改报供规格、数量与产品备注；订单金额、应收、已收不变（行金额按数量 × 单价重算）。' : '改数量会按单价重算行金额、订单金额与应收；已收不变。'}</p>
+        {quickItemTarget && isPackOnlyQuickEdit(quickItemTarget.order) ? <>
+          <label style={{ display: 'grid', gap: 6 }}>
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>装箱数（每箱件数）</span>
+            <input aria-label="装箱数" type="number" min={1} step={1} value={quickPackSize} onChange={(event) => setQuickPackSize(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
+          </label>
+          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>已备货/待打包只可修改装箱数；保存后箱唛会按新装箱数重排（数量、规格、备注与金额不变）。</p>
+        </> : <>
+          {quickItemTarget?.order.platform && <label style={{ display: 'grid', gap: 6 }}>
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>报供规格（报给供应商的插脚口径）</span>
+            <div className="segmented" role="group" aria-label="常用插脚规格">
+              {['牧田脚', '得伟脚', '米沃奇脚'].map((option) => <button key={option} type="button" className={`segmented-item${quickSpec.trim() === option ? ' is-active' : ''}`} onClick={() => setQuickSpec(option)}>{option}</button>)}
+            </div>
+            <input aria-label="报供规格" value={quickSpec} onChange={(event) => setQuickSpec(event.target.value)} placeholder="默认牧田脚，也可以手填" style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
+          </label>}
+          <label style={{ display: 'grid', gap: 6 }}>
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>数量</span>
+            <input aria-label="数量" type="number" min={1} step={1} value={quickQty} onChange={(event) => setQuickQty(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
+          </label>
+          <label style={{ display: 'grid', gap: 6 }}>
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>装箱数（每箱件数）</span>
+            <input aria-label="装箱数" type="number" min={1} step={1} value={quickPackSize} onChange={(event) => setQuickPackSize(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
+          </label>
+          <label style={{ display: 'grid', gap: 6 }}>
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{quickItemTarget?.order.platform ? '产品备注（1688 原规格）' : '产品备注（内部，不打印）'}</span>
+            <textarea aria-label="产品备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder={quickItemTarget?.order.platform ? '例如：裸机+10节一电一充' : '内部备注，不会印到箱唛上'} style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
+          </label>
+          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>{quickItemTarget?.order.platform ? '只改报供规格、数量与产品备注；订单金额、应收、已收不变（行金额按数量 × 单价重算）。装箱数变了会按新装箱数重排箱唛。' : '改数量会按单价重算行金额、订单金额与应收；已收不变。装箱数变了会按新装箱数重排箱唛。'}</p>
+        </>}
         <div className="order-form-actions">
           <button type="button" className="button button-secondary" disabled={quickBusy} onClick={() => setQuickItemTarget(undefined)}>取消</button>
           <button type="button" className="button button-primary" disabled={quickBusy} onClick={() => { void saveQuickItem(); }}>{quickBusy ? '保存中…' : '保存'}</button>

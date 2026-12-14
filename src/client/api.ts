@@ -802,8 +802,8 @@ export function updateOrderItemPrices(orderId: number | string, items: Array<{ i
   });
 }
 
-/** 订单行快速编辑：数量+产品备注（平台单另含报供规格）；平台单不动金额与收付款，线下单重算金额与应收。 */
-export function updateOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification?: string; remark: string; quantity: number }) {
+/** 订单行快速编辑：数量/备注/装箱数（平台单另含报供规格）；已备货/待打包只放开装箱数。 */
+export function updateOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification?: string; remark?: string; quantity?: number; packSize?: number }) {
   return request<ApiOrderDetail>(`/api/orders/${orderId}/items/${itemId}/quick`, {
     method: 'PATCH',
     body: JSON.stringify(input),
