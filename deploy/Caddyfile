@@ -17,3 +17,16 @@ dsh.vigortech.xyz {
 		header_up X-Forwarded-For {remote_host}
 	}
 }
+
+# DSH 移动端自建中转（WNLUO/dsh-mobile-server）：独立子域 relay.vigortech.xyz。
+# 同样别删：工作台重新部署会用仓库里这份 Caddyfile 覆盖服务器，删了手机就连不上。
+# 回源名 dsh-relay-relay-1 来自 compose 项目名 dsh-relay + 服务名 relay，
+# 该容器必须挂在 workbench_default 网络上（首次部署后执行一次：
+# docker network connect workbench_default dsh-relay-relay-1）。
+relay.vigortech.xyz {
+	encode zstd gzip
+	reverse_proxy dsh-relay-relay-1:18788 {
+		flush_interval -1
+		header_up X-Forwarded-For {remote_host}
+	}
+}
