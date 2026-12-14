@@ -493,6 +493,9 @@ export class OrderService {
     const item = items.find((row) => Number(row.id) === itemId);
     if (!item) throw new Error('产品行不属于该订单');
     if (Number(item.shipped_quantity ?? 0) > 0) throw new Error('该产品行已有发货记录，不能修改');
+    if (Number(item.stock_confirmed_quantity ?? 0) > 0) {
+      throw new Error('该产品行已有确认备货数量，请先在备货页「确认记录」撤销后再改数量或规格');
+    }
     const remark = String(input.remark ?? '').trim().slice(0, 200);
     const quantity = Math.trunc(Number(input.quantity));
     if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('数量必须是正整数');

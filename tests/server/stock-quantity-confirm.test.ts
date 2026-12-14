@@ -239,11 +239,29 @@ describe('备货按数量确认', () => {
     expect(quantityEdit.json().error.code).toBe('ORDER_STOCK_CONFIRMED');
     expect(itemQuantities(database, orderId)).toEqual([{ quantity: 3, confirmed: 2 }]);
 
+    // 行内快速编辑同样拦截已有备货数量的行。
+    const detail = (await (await authInject(app, { method: 'GET', url: `/api/orders/${orderId}/detail` })).json()).data;
+    const itemId = Number(detail.items[0].id);
+    const quickEdit = await authInject(app, {
+      method: 'PATCH',
+      url: `/api/orders/${orderId}/items/${itemId}/quick`,
+      payload: { remark: '', quantity: 3 },
+    });
+    expect(quickEdit.statusCode).toBe(400);
+
     // 改价重建过订单行：确认记录里的分配行 id 要跟着换，撤销仍然有效。
     const recordId = Number(confirmed.json().data.confirmation.id);
     const undone = await authInject(app, { method: 'POST', url: `/api/stock/confirmations/${recordId}/undo` });
     expect(undone.statusCode).toBe(200);
     expect(itemQuantities(database, orderId)).toEqual([{ quantity: 3, confirmed: 0 }]);
+
+    // 撤销后没有生效中的确认，行内快速编辑恢复可用。
+    const afterUndo = await authInject(app, {
+      method: 'PATCH',
+      url: `/api/orders/${orderId}/items/${itemId}/quick`,
+      payload: { remark: '撤销后可改', quantity: 3 },
+    });
+    expect(afterUndo.statusCode).toBe(200);
   });
 
   it('v76 迁移把历史整行确认回填成已备数量', async () => {
