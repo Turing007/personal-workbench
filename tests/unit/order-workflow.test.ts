@@ -33,7 +33,7 @@ describe('订单状态回退动作', () => {
     expect(getOrderRollbackAction('ship_pending')).toEqual({ label: '回退到待打包', target: 'pending_packing' });
     expect(getOrderRollbackAction('shipping')).toEqual({ label: '回退到待发货', target: 'ship_pending' });
     expect(getOrderRollbackAction('shipped')).toEqual({ label: '退回发货中', target: 'shipping' });
-    expect(getOrderRollbackAction('pending_stock')).toBeUndefined();
+    expect(getOrderRollbackAction('pending_stock')).toEqual({ label: '撤回发布', target: 'draft' });
     expect(getOrderRollbackAction('draft')).toBeUndefined();
   });
 });
