@@ -917,7 +917,9 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     const undoShipping = order.status === 'shipped' && action.target === 'shipping';
     const message = undoShipping
       ? `确定撤销发货，把订单“${order.orderNo}”退回发货中吗？\n已确认的发货批次、物流单号和箱唛打印记录都会保留。`
-      : `确定把订单“${order.orderNo}”${action.label}吗？\n物流单号、箱唛打印记录、订单附件和收款数据都会保留。`;
+      : action.target === 'draft'
+        ? `确定撤回订单“${order.orderNo}”的发布吗？\n订单会回到草稿；箱唛、附件和收款数据都会保留，修改后可再次发布。`
+        : `确定把订单“${order.orderNo}”${action.label}吗？\n物流单号、箱唛打印记录、订单附件和收款数据都会保留。`;
     if (!window.confirm(message)) return;
     try {
       await rollbackOrderStatus(Number(order.id), action.target);

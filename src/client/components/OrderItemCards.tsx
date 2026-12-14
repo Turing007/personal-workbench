@@ -86,7 +86,7 @@ export default function OrderItemCards({ order, showPackaging = true, onQuickEdi
           <div className="order-detail-list-title">
             <strong>{item.name || '未填产品'}</strong>
             <span className="order-detail-list-quantity">× {item.quantity}</span>
-            {onQuickEditItem && <button type="button" className="link-button" title="快速编辑报供规格与数量（订单金额与收付款不变）" onClick={() => onQuickEditItem(item)}>编辑</button>}
+            {onQuickEditItem && <button type="button" className="link-button" title={order.platform ? "快速编辑报供规格与数量（订单金额与收付款不变）" : "快速编辑数量与备注（按单价重算订单金额与应收）"} onClick={() => onQuickEditItem(item)}>编辑</button>}
           </div>
           <span className="order-detail-list-spec">{[item.specification, item.sku ? `SKU ${item.sku}` : ''].filter(Boolean).join(' · ') || '—'}</span>
           {item.remark?.trim() && <p className="order-detail-list-remark">{item.remark}</p>}
@@ -112,7 +112,7 @@ export default function OrderItemCards({ order, showPackaging = true, onQuickEdi
           <div className="order-detail-card-title">
             <strong>{item.name || '未填产品'}</strong>
             <span className="order-detail-card-quantity">× {item.quantity}</span>
-            {onQuickEditItem && <button type="button" className="link-button" title="快速编辑报供规格与数量（订单金额与收付款不变）" onClick={() => onQuickEditItem(item)}>编辑</button>}
+            {onQuickEditItem && <button type="button" className="link-button" title={order.platform ? "快速编辑报供规格与数量（订单金额与收付款不变）" : "快速编辑数量与备注（按单价重算订单金额与应收）"} onClick={() => onQuickEditItem(item)}>编辑</button>}
           </div>
           <dl className="order-detail-card-facts">
             <div><dt>规格</dt><dd>{item.specification || '—'}</dd></div>

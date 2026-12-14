@@ -22,6 +22,7 @@ function seedPlatformOrder(database: DatabaseSync, overrides: Record<string, unk
     orderNo: 'P-QUICK-1',
     orderedAt: '2026-12-10',
     customerName: '平台客户',
+    recipientName: '平台收件人',
     amountCents: 31200,
     channel: 'online',
     paymentPolicy: 'before_ship',
@@ -43,7 +44,7 @@ describe('平台订单行快速编辑（备货口径）', () => {
     const service = new OrderService({ repositories: createRepositories(database) });
     const { orderId, itemId } = seedPlatformOrder(database);
 
-    const updated = service.updatePlatformItemQuick(orderId, itemId, { specification: '得伟脚', remark: '裸机+10节一电一充', quantity: 2 }) as Record<string, unknown>;
+    const updated = service.updateOrderItemQuick(orderId, itemId, { specification: '得伟脚', remark: '裸机+10节一电一充', quantity: 2 }) as Record<string, unknown>;
     const items = updated.items as Array<Record<string, unknown>>;
     expect(items[0].specification).toBe('得伟脚');
     expect(items[0].remark).toBe('裸机+10节一电一充');
@@ -55,22 +56,40 @@ describe('平台订单行快速编辑（备货口径）', () => {
     expect(finance).toEqual({ receivable_cents: 31200, received_cents: 31200 });
   });
 
-  it('非平台单、已发货、非法数量都拒绝', () => {
+  it('已发货、非法数量都拒绝', () => {
     const database = freshDatabase();
     const service = new OrderService({ repositories: createRepositories(database) });
     const { orderId, itemId } = seedPlatformOrder(database);
-    expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 0 })).toThrow('数量');
-    expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '  ', quantity: 1 })).toThrow('规格');
+    expect(() => service.updateOrderItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 0 })).toThrow('数量');
+    expect(() => service.updateOrderItemQuick(orderId, itemId, { specification: '  ', quantity: 1 })).toThrow('规格');
     createRepositories(database).updateOrderStatus(orderId, 'shipped');
-    expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货前');
+    expect(() => service.updateOrderItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货前');
+  });
 
+  it('线下单快速编辑：改数量重算订单金额与应收，已收不动', () => {
+    const database = freshDatabase();
+    const service = new OrderService({ repositories: createRepositories(database) });
     const offline = createRepositories(database).createOrder({
-      orderNo: 'SO-OFF-1', orderedAt: '2026-12-10', customerName: '线下客户', amountCents: 100,
-      items: [{ name: '线下品', quantity: 1, packCount: 1, unitPriceCents: 100, amountCents: 100 }],
+      orderNo: 'SO-OFF-1',
+      orderedAt: '2026-12-10',
+      customerName: '线下客户',
+      amountCents: 5000,
+      receipts: [{ receivedAt: '2026-12-10', amountCents: 2000, paymentMethod: '转账', payeeName: '', note: '' }],
+      items: [{ name: '线下品', specification: '标准', quantity: 1, packCount: 1, unitPriceCents: 5000, amountCents: 5000 }],
     });
     const offlineId = Number((offline as unknown as { id: number }).id);
     const offlineItem = Number((database.prepare('SELECT id FROM order_items WHERE order_id = ?').get(offlineId) as { id: number }).id);
-    expect(() => service.updatePlatformItemQuick(offlineId, offlineItem, { specification: '牧田脚', quantity: 1 })).toThrow('平台订单');
+    const updated = service.updateOrderItemQuick(offlineId, offlineItem, { remark: '内部备注', quantity: 3 }) as Record<string, unknown>;
+    const items = updated.items as Array<Record<string, unknown>>;
+    expect(Number(items[0].quantity)).toBe(3);
+    expect(items[0].remark).toBe('内部备注');
+    expect(items[0].specification).toBe('标准');
+    expect(Number(items[0].amount_cents)).toBe(15000);
+    expect(Number(updated.amount_cents)).toBe(15000);
+    const finance = database.prepare('SELECT receivable_cents, received_cents, outstanding_cents FROM order_finance WHERE order_id = ?').get(offlineId) as Record<string, unknown>;
+    expect(Number(finance.receivable_cents)).toBe(15000);
+    expect(Number(finance.received_cents)).toBe(2000);
+    expect(Number(finance.outstanding_cents)).toBe(13000);
   });
 
   it('已备货或已有备货确认记录时拒绝修改（确认口径不跟着变）', () => {
@@ -78,7 +97,7 @@ describe('平台订单行快速编辑（备货口径）', () => {
     const service = new OrderService({ repositories: createRepositories(database) });
     const { orderId, itemId } = seedPlatformOrder(database);
     createRepositories(database).updateOrderStatus(orderId, 'stock_reported');
-    expect(() => service.updatePlatformItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货前');
+    expect(() => service.updateOrderItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货前');
 
     // 状态即使回退到待备货，只要备货确认记录还在就仍然拒绝。
     const second = seedPlatformOrder(database, { orderNo: 'P-QUICK-3', platformOrderNo: 'P-QUICK-3' });
@@ -86,7 +105,7 @@ describe('平台订单行快速编辑（备货口径）', () => {
       INSERT INTO stock_confirmations (supplier, scope, channel, confirmed_at, confirmed_by, note, item_count, total_quantity, detail_json, created_at)
       VALUES ('供应商A', 'day', 'online', '2026-12-10', 'tester', '', 1, 1, ?, '2026-12-10')
     `).run(JSON.stringify({ orders: [{ orderId: second.orderId, orderNo: 'P-QUICK-3', advanced: true }], items: [] }));
-    expect(() => service.updatePlatformItemQuick(second.orderId, second.itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货确认');
+    expect(() => service.updateOrderItemQuick(second.orderId, second.itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货确认');
   });
 
   it('迁移 v74：只把未发货平台行的 1688 规格挪到备注并置牧田脚，已发货保持原样', () => {
@@ -102,5 +121,21 @@ describe('平台订单行快速编辑（备货口径）', () => {
     expect(pendingItem).toEqual({ specification: '牧田脚', remark: '裸机+10节一电一充' });
     const shippedItem = database.prepare('SELECT specification, remark FROM order_items WHERE id = ?').get(shipped.itemId) as { specification: string; remark: string };
     expect(shippedItem).toEqual({ specification: '裸机+10节一电一充', remark: '' });
+  });
+
+  it('待备货可以撤回发布回草稿（清掉逐行备货标记），改完可再发布', () => {
+    const database = freshDatabase();
+    const repositories = createRepositories(database);
+    const service = new OrderService({ repositories });
+    const { orderId, itemId } = seedPlatformOrder(database);
+    expect(String((service.get(orderId) as Record<string, unknown>).status)).toBe('pending_stock');
+    database.prepare('UPDATE order_items SET stock_confirmed_at = ? WHERE id = ?').run('2026-12-10T00:00:00.000Z', itemId);
+
+    const rolled = service.transition(orderId, 'draft', 'rollback') as Record<string, unknown>;
+    expect(rolled.status).toBe('draft');
+    expect(database.prepare('SELECT stock_confirmed_at FROM order_items WHERE id = ?').get(itemId)).toEqual({ stock_confirmed_at: null });
+
+    const published = service.publish(orderId) as Record<string, unknown>;
+    expect(published.status).toBe('pending_stock');
   });
 });

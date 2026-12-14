@@ -23,7 +23,7 @@ export function getOrderNextAction(status?: OrderStatus): OrderNextAction | unde
 
 export interface OrderRollbackAction {
   label: string;
-  target: DomainOrderStatus;
+  target: DomainOrderStatus | 'draft';
 }
 
 /** 撤销最近一次流程动作；白名单由 shared/domain 统一约束，避免前端与服务端漂移。 */
@@ -31,7 +31,10 @@ export function getOrderRollbackAction(status?: OrderStatus): OrderRollbackActio
   if (!status || status === 'draft' || isArchivedOrderStatus(status)) return undefined;
   const target = ORDER_ROLLBACK_TARGETS[status];
   if (!target) return undefined;
-  return { label: status === 'shipped' ? '退回发货中' : `回退到${ORDER_STATUS_LABELS[target]}`, target };
+  const label = target === 'draft'
+    ? '撤回发布'
+    : status === 'shipped' ? '退回发货中' : `回退到${ORDER_STATUS_LABELS[target]}`;
+  return { label, target };
 }
 
 export function isUnshippedOrder(order: OrderDraft): boolean {

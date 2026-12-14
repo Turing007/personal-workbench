@@ -801,8 +801,8 @@ export function updateOrderItemPrices(orderId: number | string, items: Array<{ i
   });
 }
 
-/** 平台订单行快速编辑：报供规格、行备注、数量；订单金额与收付款不变。 */
-export function updatePlatformOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification: string; remark: string; quantity: number }) {
+/** 订单行快速编辑：数量+产品备注（平台单另含报供规格）；平台单不动金额与收付款，线下单重算金额与应收。 */
+export function updateOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification?: string; remark: string; quantity: number }) {
   return request<ApiOrderDetail>(`/api/orders/${orderId}/items/${itemId}/quick`, {
     method: 'PATCH',
     body: JSON.stringify(input),
@@ -854,8 +854,8 @@ export function generateOrderContractPdf(orderId: number | string) {
   return requestBlob(`/api/orders/${orderId}/contracts/generate`, { method: 'POST' });
 }
 
-export function advanceOrderStatus(id: number | string, to: OrderStatus, reason: 'manual' | 'rollback' = 'manual', options?: { deductStickers?: boolean }) { return request(`/api/orders/${id}/status`, { method: 'POST', body: JSON.stringify({ to, reason, ...(options?.deductStickers === false ? { deductStickers: false } : {}) }) }); }
-export function rollbackOrderStatus(id: number | string, to: OrderStatus) { return advanceOrderStatus(id, to, 'rollback'); }
+export function advanceOrderStatus(id: number | string, to: OrderStatus | 'draft', reason: 'manual' | 'rollback' = 'manual', options?: { deductStickers?: boolean }) { return request(`/api/orders/${id}/status`, { method: 'POST', body: JSON.stringify({ to, reason, ...(options?.deductStickers === false ? { deductStickers: false } : {}) }) }); }
+export function rollbackOrderStatus(id: number | string, to: OrderStatus | 'draft') { return advanceOrderStatus(id, to, 'rollback'); }
 
 export interface OrderStatusBatchResult {
   items: Array<{ id: number; orderNo: string; from: OrderStatus; to: OrderStatus; applied: OrderStatus[]; unchanged: boolean }>;

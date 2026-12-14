@@ -797,7 +797,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
       }
       const order = service.transition(
         parseId(request.params.id),
-        normalizeOrderStatus(body.to),
+        body.to,
         reason,
         body.trackingNo == null ? undefined : optionalText(body.trackingNo, 'trackingNo', '物流单号'),
         { deductStickers: body.deductStickers === false ? false : undefined },
@@ -927,7 +927,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
   app.patch('/api/orders/:id/items/:itemId/quick', async (request: FastifyRequest<{ Params: { id: string; itemId: string } }>, reply) =>
     safeRoute(() => {
       const body = asRecord(request.body);
-      const order = service.updatePlatformItemQuick(parseId(request.params.id), parseId(request.params.itemId), {
+      const order = service.updateOrderItemQuick(parseId(request.params.id), parseId(request.params.itemId), {
         specification: body.specification,
         remark: body.remark,
         quantity: body.quantity,

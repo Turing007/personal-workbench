@@ -1774,8 +1774,8 @@ export class DatabaseRepositories {
         .prepare('UPDATE orders SET status = ?, tracking_no = ?, updated_at = ? WHERE id = ? AND status = ?')
         .run(toStatus, trackingNo.trim(), now(), orderId, fromStatus);
       if (Number(result.changes ?? 0) === 0) return false;
-      // 退回待备货要重新逐行备货：清掉旧的备货标记，避免看起来已经备齐。
-      if (toStatus === 'pending_stock') {
+      // 退回待备货/撤回发布要重新逐行备货：清掉旧的备货标记，避免看起来已经备齐。
+      if (toStatus === 'pending_stock' || toStatus === 'draft') {
         database.prepare('UPDATE order_items SET stock_confirmed_at = NULL WHERE order_id = ?').run(orderId);
       }
       if (toStatus === 'ship_pending' && deductStickers) {
@@ -2120,6 +2120,40 @@ export class DatabaseRepositories {
       'UPDATE order_items SET specification = ?, remark = ?, quantity = ?, amount_cents = ?, updated_at = ? WHERE id = ?',
     ).run(patch.specification, patch.remark, patch.quantity, patch.amountCents, now(), itemId);
     return Number(result.changes ?? 0) > 0;
+  }
+
+  /**
+   * 线下订单行快速编辑（数量/备注）：行金额 = 数量 × 单价，
+   * 订单金额按产品合计 + 运费重算，应收/未收跟随金额；已收保持不动。
+   */
+  updateOrderItemQuick(orderId: number, itemId: number, patch: { remark: string; quantity: number; amountCents: number }) {
+    const timestamp = now();
+    return withTransaction(this.database, (database) => {
+      const item = database.prepare('SELECT id FROM order_items WHERE id = ? AND order_id = ?').get(itemId, orderId);
+      if (!item) throw new Error('产品行不属于该订单');
+      database.prepare('UPDATE order_items SET remark = ?, quantity = ?, amount_cents = ?, updated_at = ? WHERE id = ?')
+        .run(patch.remark, patch.quantity, patch.amountCents, timestamp, itemId);
+      const order = database.prepare('SELECT shipping_cents, finance_master_order_id FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
+      if (!order) return undefined;
+      const productTotal = Number((database.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM order_items WHERE order_id = ?').get(orderId) as { total?: unknown } | undefined)?.total ?? 0);
+      const amountCents = productTotal + Math.max(0, Math.trunc(Number(order.shipping_cents ?? 0)));
+      database.prepare('UPDATE orders SET amount_cents = ?, amount = ?, updated_at = ? WHERE id = ?').run(amountCents, amountCents / 100, timestamp, orderId);
+      const masterId = order.finance_master_order_id == null ? null : Number(order.finance_master_order_id);
+      if (masterId != null) {
+        zeroOrderFinance(database, orderId);
+        syncSplitMasterAmountFromChildren(database, masterId);
+      } else {
+        const finance = database.prepare('SELECT received_cents FROM order_finance WHERE order_id = ?').get(orderId) as { received_cents?: unknown } | undefined;
+        if (finance) {
+          const receivedCents = Math.max(0, Math.trunc(Number(finance.received_cents ?? 0)));
+          database.prepare(`
+            UPDATE order_finance SET receivable_cents = ?, outstanding_cents = ?, payment_status = ?, updated_at = ?
+            WHERE order_id = ?
+          `).run(amountCents, calculateOutstandingCents(amountCents, receivedCents), deriveFinancePaymentStatus(amountCents, receivedCents), timestamp, orderId);
+        }
+      }
+      return this.getOrderDetail(orderId);
+    });
   }
 
   updateOrderItemPrices(

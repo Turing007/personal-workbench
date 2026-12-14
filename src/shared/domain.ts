@@ -72,16 +72,18 @@ export function isDraftStatus(status: unknown): status is typeof ORDER_DRAFT_STA
 export type TransitionReason = 'manual' | 'rollback';
 
 /** 只开放可撤销的上一步业务动作，不按序号盲目回退；已发货可退回发货中（有发货记录时由服务端拦截）。 */
-export const ORDER_ROLLBACK_TARGETS: Partial<Record<OrderStatus, OrderStatus>> = {
+const ROLLBACK_TARGETS: Partial<Record<OrderStatus, OrderStatus | 'draft'>> = {
+  pending_stock: 'draft',
   stock_reported: 'pending_stock',
   pending_packing: 'stock_reported',
   ship_pending: 'pending_packing',
   shipping: 'ship_pending',
   shipped: 'shipping',
 };
+export const ORDER_ROLLBACK_TARGETS = ROLLBACK_TARGETS;
 
-export function canRollback(from: OrderStatus, to: OrderStatus): boolean {
-  return ORDER_ROLLBACK_TARGETS[from] === to;
+export function canRollback(from: OrderStatus, to: AnyOrderStatus): boolean {
+  return ROLLBACK_TARGETS[from] === to;
 }
 
 export interface StatusTransitionContext {
@@ -165,12 +167,12 @@ export interface Order {
 
 export function canTransition(
   from: OrderStatus,
-  to: OrderStatus,
+  to: AnyOrderStatus,
   context: StatusTransitionContext = {},
 ): boolean {
   if (context.reason === 'rollback') return canRollback(from, to);
   const fromIndex = ORDER_STATUS_SEQUENCE.indexOf(from);
-  const toIndex = ORDER_STATUS_SEQUENCE.indexOf(to);
+  const toIndex = ORDER_STATUS_SEQUENCE.indexOf(to as OrderStatus);
 
   if (fromIndex < 0 || toIndex !== fromIndex + 1) return false;
   if (context.reason !== 'manual') return false;
@@ -192,7 +194,7 @@ export function canDraftTransition(
 
 export function getTransitionError(
   from: OrderStatus,
-  to: OrderStatus,
+  to: AnyOrderStatus,
   context: StatusTransitionContext = {},
 ): string | null {
   if (from === to) return '订单状态未发生变化';
@@ -201,7 +203,7 @@ export function getTransitionError(
   }
 
   const fromIndex = ORDER_STATUS_SEQUENCE.indexOf(from);
-  const toIndex = ORDER_STATUS_SEQUENCE.indexOf(to);
+  const toIndex = ORDER_STATUS_SEQUENCE.indexOf(to as OrderStatus);
   if (fromIndex < 0 || toIndex !== fromIndex + 1) {
     return '订单状态只能按流程顺序逐步推进';
   }
