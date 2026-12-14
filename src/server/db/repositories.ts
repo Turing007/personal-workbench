@@ -1221,7 +1221,10 @@ export class DatabaseRepositories {
         : input.settlementType === 'personal' ? 'personal' : 'corporate';
       const previousItems = database.prepare(`SELECT id, name, sku, specification, pack_count, quantity, remark, label_requirement, is_accessory,
         machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
-        packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path, unit_price_cents
+        packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path, unit_price_cents,
+        stock_confirmed_quantity, stock_confirmed_at,
+        customer_product_id AS stock_customer_product_id, product_id AS stock_product_id,
+        COALESCE(needs_stock, 1) AS stock_needs_stock
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;
       const previousLogisticsMethod = normalizeLogisticsMethod(existing.logistics_method);
       const logisticsMethod = normalizeLogisticsMethod(input.logisticsMethod, previousLogisticsMethod);
@@ -1487,6 +1490,59 @@ export class DatabaseRepositories {
           );
         });
       });
+
+      // 产品行结构没变（只改价格/备注/包装等）时，把已确认备货数量带回重建后的行；
+      // 结构变了由订单服务先拒绝，这里不静默清零。
+      const carryStockConfirm = !isQuick
+        && previousItems.length === input.items.length
+        && itemIds.length === input.items.length
+        && previousItems.every((previous, index) => {
+          const next = input.items[index];
+          // 挂了客户产品时以客户产品为准；纯系统产品行才比较系统产品。
+          const sameProduct = Number(previous.stock_customer_product_id ?? 0) > 0
+            ? Number(previous.stock_customer_product_id) === Number(next.customerProductId ?? 0)
+            : Number(previous.stock_product_id ?? 0) === Number(next.productId ?? 0);
+          return sameProduct
+            && String(previous.specification ?? '').trim() === String(next.specification ?? '').trim()
+            && Number(previous.quantity ?? 0) === Number(next.quantity ?? 0)
+            && Number(previous.stock_needs_stock ?? 1) === (next.needsStock === undefined ? 1 : next.needsStock ? 1 : 0);
+        });
+      if (carryStockConfirm) {
+        const restoreConfirmed = database.prepare(
+          'UPDATE order_items SET stock_confirmed_quantity = ?, stock_confirmed_at = ? WHERE id = ?',
+        );
+        const remapItemIds = new Map<number, number>();
+        previousItems.forEach((previous, index) => {
+          const confirmedQuantity = Number(previous.stock_confirmed_quantity ?? 0);
+          if (confirmedQuantity <= 0) return;
+          const confirmedAt = previous.stock_confirmed_at == null ? null : String(previous.stock_confirmed_at);
+          restoreConfirmed.run(confirmedQuantity, confirmedAt, itemIds[index]);
+          remapItemIds.set(Number(previous.id), itemIds[index]);
+        });
+        // 重建后的订单行 id 变了：把确认记录里的分配行 id 跟上，撤销才能找到原行。
+        if (remapItemIds.size) {
+          const records = database.prepare(
+            "SELECT id, detail_json FROM stock_confirmations WHERE undone_at IS NULL AND detail_json LIKE '%allocations%'",
+          ).all() as Array<{ id: number; detail_json: string }>;
+          const updateDetail = database.prepare('UPDATE stock_confirmations SET detail_json = ? WHERE id = ?');
+          for (const record of records) {
+            try {
+              const parsed = JSON.parse(record.detail_json) as { allocations?: Array<Record<string, unknown>> };
+              if (!Array.isArray(parsed.allocations)) continue;
+              let changed = false;
+              const allocations = parsed.allocations.map((entry) => {
+                const nextId = remapItemIds.get(Number(entry.orderItemId));
+                if (nextId == null) return entry;
+                changed = true;
+                return { ...entry, orderItemId: nextId };
+              });
+              if (changed) updateDetail.run(JSON.stringify({ ...parsed, allocations }), record.id);
+            } catch {
+              // 旧记录 JSON 异常时保持原样，不影响订单保存。
+            }
+          }
+        }
+      }
 
       if (keepLabels) {
         const updateLabelItemSource = database.prepare('UPDATE carton_label_items SET order_item_id = ? WHERE id = ?');
@@ -1774,9 +1830,9 @@ export class DatabaseRepositories {
         .prepare('UPDATE orders SET status = ?, tracking_no = ?, updated_at = ? WHERE id = ? AND status = ?')
         .run(toStatus, trackingNo.trim(), now(), orderId, fromStatus);
       if (Number(result.changes ?? 0) === 0) return false;
-      // 退回待备货/撤回发布要重新逐行备货：清掉旧的备货标记，避免看起来已经备齐。
+      // 退回待备货/撤回发布要重新逐行备货：清掉旧的备货数量与整行标记，避免看起来已经备齐。
       if (toStatus === 'pending_stock' || toStatus === 'draft') {
-        database.prepare('UPDATE order_items SET stock_confirmed_at = NULL WHERE order_id = ?').run(orderId);
+        database.prepare('UPDATE order_items SET stock_confirmed_at = NULL, stock_confirmed_quantity = 0 WHERE order_id = ?').run(orderId);
       }
       if (toStatus === 'ship_pending' && deductStickers) {
         this.consumeStickersForOrderInDatabase(database, orderId);
@@ -3042,6 +3098,7 @@ export class DatabaseRepositories {
       SELECT 1 AS found FROM stock_confirmations sc,
         json_each(json_extract(sc.detail_json, '$.orders')) entry
       WHERE CAST(json_extract(entry.value, '$.orderId') AS INTEGER) = ?
+        AND COALESCE(sc.undone_at, '') = ''
       LIMIT 1
     `).get(orderId);
     return row !== undefined;

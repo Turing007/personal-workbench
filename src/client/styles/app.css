@@ -7038,6 +7038,10 @@ select {
 .stock-item-name:hover { text-decoration: underline dashed; text-underline-offset: 3px; }
 .stock-item-name:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; border-radius: 4px; }
 .stock-item-name-input { flex: 0 1 220px; min-width: 120px; max-width: 100%; padding: 2px 6px; border: 1px solid var(--color-border-control); border-radius: var(--radius-ui); font: inherit; font-size: 13px; font-weight: 500; color: var(--color-text-strong); background: var(--color-surface); }
+.stock-item-confirm-line { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.stock-item-qty-input { width: 58px; padding: 2px 6px; border: 1px solid var(--color-border-control); border-radius: var(--radius-ui); font-family: inherit; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; color: var(--color-text-strong); background: var(--color-surface); }
+.stock-item-qty-input:focus { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+.stock-item-confirm-button { padding: 2px 9px; }
 .stock-item-quantity { color: var(--color-accent); font-variant-numeric: tabular-nums; }
 .stock-item-link { flex: none; }
 
@@ -8310,6 +8314,7 @@ select {
 .stock-confirm-record header > div { display: grid; gap: 2px; }
 .stock-confirm-record header strong { font-size: 13.5px; }
 .stock-confirm-record header span { color: var(--color-text-secondary); font-size: 12px; }
+.stock-confirm-record header > .stock-confirm-record-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
 .stock-confirm-record p { margin: 0; color: var(--color-text-secondary); font-size: 12px; }
 .stock-confirm-record details summary {
   display: inline-flex;

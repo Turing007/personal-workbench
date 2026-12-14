@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
   StockConfirmation,
+  StockConfirmationAllocation,
   StockConfirmationItem,
   StockConfirmationOrder,
 } from '../../shared/stock.js';
@@ -49,7 +50,12 @@ function objectArray(value: unknown): Record<string, unknown>[] {
     : [];
 }
 
-function parseDetail(value: unknown): { orders: StockConfirmationOrder[]; items: StockConfirmationItem[] } {
+function parseDetail(value: unknown): {
+  kind: 'supplier' | 'item';
+  orders: StockConfirmationOrder[];
+  items: StockConfirmationItem[];
+  allocations: Omit<StockConfirmationAllocation, 'advanced'>[];
+} {
   let parsed: Record<string, unknown> = {};
   if (typeof value === 'string' && value.trim()) {
     try {
@@ -74,13 +80,23 @@ function parseDetail(value: unknown): { orders: StockConfirmationOrder[]; items:
       quantity: numberValue(spec, 'quantity'),
     })),
   }));
-  return { orders, items };
+  // 旧记录没有 kind/allocations：按整组确认处理、不可撤销。
+  const allocations = objectArray(parsed.allocations).map((entry) => ({
+    orderId: numberValue(entry, 'orderId'),
+    orderNo: stringValue(entry, 'orderNo'),
+    orderItemId: numberValue(entry, 'orderItemId'),
+    quantity: numberValue(entry, 'quantity'),
+  }));
+  return { kind: parsed.kind === 'item' ? 'item' : 'supplier', orders, items, allocations };
 }
 
 function mapRow(row: SqlRow): StockConfirmation {
   const detail = parseDetail(row.detail_json);
+  const undoneAt = stringValue(row, 'undone_at');
+  const advancedByOrder = new Map(detail.orders.map((order) => [order.orderId, order.advanced]));
   return {
     id: numberValue(row, 'id'),
+    kind: detail.kind,
     supplier: stringValue(row, 'supplier'),
     scope: stringValue(row, 'scope'),
     channel: stringValue(row, 'channel'),
@@ -91,6 +107,13 @@ function mapRow(row: SqlRow): StockConfirmation {
     totalQuantity: numberValue(row, 'total_quantity'),
     orders: detail.orders,
     items: detail.items,
+    allocations: detail.allocations.map((entry) => ({
+      ...entry,
+      advanced: Boolean(advancedByOrder.get(entry.orderId)),
+    })),
+    canUndo: detail.allocations.length > 0 && !undoneAt,
+    undoneAt,
+    undoneBy: stringValue(row, 'undone_by'),
   };
 }
 
@@ -117,6 +140,19 @@ export class StockConfirmationRepository {
       input.createdAt,
     );
     return Number(result.lastInsertRowid);
+  }
+
+  get(id: number): StockConfirmation | undefined {
+    const row = this.database.prepare('SELECT * FROM stock_confirmations WHERE id = ?').get(id) as SqlRow | undefined;
+    return row ? mapRow(row) : undefined;
+  }
+
+  /** 标记撤销（只允许一次）；返回是否实际更新。 */
+  markUndone(id: number, undoneBy: string, undoneAt: string): boolean {
+    const result = this.database.prepare(
+      'UPDATE stock_confirmations SET undone_at = ?, undone_by = ? WHERE id = ? AND undone_at IS NULL',
+    ).run(undoneAt, undoneBy, id);
+    return Number(result.changes ?? 0) > 0;
   }
 
   list(filters: StockConfirmationFilters = {}): StockConfirmation[] {

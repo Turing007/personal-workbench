@@ -438,7 +438,8 @@
 
 .orders-page .order-product-quick-shipped.is-partial { color: var(--color-danger); }
 
-/* 已备货数量：按产品行显示在规格下方，只有整行确认过才有。 */
+/* 已备货数量：按产品行显示在规格下方；部分确认显示 x/y 并用警示色。 */
+.orders-page .order-product-quick-stock.is-partial { color: var(--color-warning-text); }
 .orders-page .order-product-quick-stock {
   display: block;
   overflow: hidden;

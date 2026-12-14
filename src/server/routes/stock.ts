@@ -11,7 +11,9 @@ function stockError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   if (error instanceof StockPreparationError) {
     if (error.code === 'CONFIRMATION_UNAVAILABLE') return new ApiError(503, error.code, error.message);
-    if (error.code === 'ITEM_NOT_FOUND') return new ApiError(404, error.code, error.message);
+    if (error.code === 'ITEM_NOT_FOUND' || error.code === 'SPEC_NOT_FOUND' || error.code === 'CONFIRMATION_NOT_FOUND') {
+      return new ApiError(404, error.code, error.message);
+    }
     return new ApiError(409, error.code, error.message);
   }
   return new ApiError(500, 'INTERNAL_ERROR', error instanceof Error ? error.message : '服务器处理请求失败');
@@ -140,6 +142,53 @@ export async function registerStockRoutes(app: FastifyInstance, options: StockRo
       newName,
     });
     return sendSuccess(reply, { ...result, itemName: newName });
+  }, reply));
+
+  app.post('/api/stock/item-confirm', async (
+    request: FastifyRequest<{ Body: Record<string, unknown> }>,
+    reply,
+  ) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const rawDate = body.date === undefined || body.date === null ? 'all' : body.date;
+    if (typeof rawDate !== 'string') throw new ApiError(400, 'VALIDATION_ERROR', '日期格式应为 YYYY-MM-DD 或 all', 'date');
+    const date = rawDate.trim() || 'all';
+    if (date !== 'all' && !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '日期格式应为 YYYY-MM-DD 或 all', 'date');
+    }
+    const rawChannel = body.channel;
+    if (rawChannel !== undefined && rawChannel !== null && rawChannel !== '' && rawChannel !== 'online' && rawChannel !== 'offline') {
+      throw new ApiError(400, 'VALIDATION_ERROR', '订单渠道必须是线上或线下', 'channel');
+    }
+    const rawSpecification = body.specification;
+    if (rawSpecification !== undefined && rawSpecification !== null && typeof rawSpecification !== 'string') {
+      throw new ApiError(400, 'VALIDATION_ERROR', '规格必须是文本', 'specification');
+    }
+    const rawQuantity = body.quantity;
+    if (typeof rawQuantity !== 'number' || !Number.isInteger(rawQuantity) || rawQuantity <= 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '备货数量必须是正整数', 'quantity');
+    }
+    const result = options.service.confirmItem({
+      date,
+      channel: rawChannel ? String(rawChannel) : '',
+      supplier: parseSupplier(body.supplier),
+      displayName: parseProductName(body.displayName, 'displayName', 200),
+      specification: String(rawSpecification ?? '').trim(),
+      quantity: rawQuantity,
+      note: parseNote(body.note),
+    }, request.user?.username ?? '');
+    return sendSuccess(reply, result, 201);
+  }, reply));
+
+  app.post('/api/stock/confirmations/:id/undo', async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply,
+  ) => safeRoute(() => {
+    const id = Number(request.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '确认记录 id 无效', 'id');
+    }
+    const confirmation = options.service.undoConfirmation(id, request.user?.username ?? '');
+    return sendSuccess(reply, confirmation);
   }, reply));
 
   app.post('/api/stock/confirmations', async (

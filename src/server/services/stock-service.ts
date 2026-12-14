@@ -1,8 +1,9 @@
 import {
-  planSupplierStockConfirm,
   type StockConfirmation,
+  type StockConfirmationAllocation,
   type StockConfirmationInput,
   type StockConfirmationResult,
+  type StockItemConfirmInput,
   type StockPreparation,
   type StockPreparationGroup,
   type StockPreparationGroupKind,
@@ -19,9 +20,20 @@ import { StockRepository, type StockPreparationRow } from '../db/stock-repositor
 export const UNLINKED_GROUP_TITLE = '未关联产品';
 export const MISSING_SUPPLIER_GROUP_TITLE = '未填供应商';
 
+export type StockPreparationErrorCode =
+  | 'SUPPLIER_GROUP_NOT_FOUND'
+  | 'CONFIRMATION_UNAVAILABLE'
+  | 'ITEM_NOT_FOUND'
+  | 'SPEC_NOT_FOUND'
+  | 'QUANTITY_INVALID'
+  | 'QUANTITY_EXCEEDED'
+  | 'CONFIRMATION_NOT_FOUND'
+  | 'CONFIRMATION_LOCKED'
+  | 'CONFIRMATION_UNDONE';
+
 export class StockPreparationError extends Error {
   constructor(
-    public readonly code: 'SUPPLIER_GROUP_NOT_FOUND' | 'CONFIRMATION_UNAVAILABLE' | 'ITEM_NOT_FOUND',
+    public readonly code: StockPreparationErrorCode,
     message: string,
   ) {
     super(message);
@@ -37,6 +49,14 @@ export interface StockPreparationServiceOptions {
   now?: () => string;
 }
 
+interface ConfirmAllocation {
+  orderId: number;
+  orderItemId: number;
+  quantity: number;
+  confirmedQuantity: number;
+  confirmedAt: string | null;
+}
+
 export class StockPreparationService {
   constructor(
     private readonly repository: StockRepository,
@@ -45,7 +65,7 @@ export class StockPreparationService {
 
   /** 生成备货表：date 为 null 时汇总全部待备货订单；channel 为空表示全部渠道。 */
   getPreparation(date: string | null, channel?: string): StockPreparation {
-    const preparation = buildPreparation(this.repository.listPendingStockItems(date ?? undefined, channel), date);
+    const preparation = this.loadPreparation(date, channel);
     const confirmations = this.options.confirmations;
     if (!confirmations) return preparation;
     const badges = confirmations.latestBySupplier(preparation.scope, channel ?? '');
@@ -56,7 +76,15 @@ export class StockPreparationService {
     return preparation;
   }
 
-  /** 记录供应商确认备货：逐行标记该供应商的产品，整单备齐的订单随即推进到「已备货」。 */
+  private loadPreparation(date: string | null, channel?: string): StockPreparation {
+    return buildPreparation(this.repository.listPendingStockItems(date ?? undefined, channel), date);
+  }
+
+  private now(): string {
+    return this.options.now?.() ?? new Date().toISOString();
+  }
+
+  /** 按供应商整组备齐：把该分组剩余全部数量一次确认，内部同样按订单时间分配并留痕。 */
   confirmSupplier(input: StockConfirmationInput, actor: string): StockConfirmationResult {
     const confirmations = this.options.confirmations;
     const advanceOrder = this.options.advanceOrder;
@@ -67,21 +95,282 @@ export class StockPreparationService {
     if (!supplier) throw new StockPreparationError('SUPPLIER_GROUP_NOT_FOUND', '供应商不能为空');
     const scope = input.date?.trim() && input.date.trim() !== 'all' ? input.date.trim() : 'all';
     const channel = input.channel ?? '';
-    const preparation = this.getPreparation(scope === 'all' ? null : scope, channel || undefined);
+    const preparation = this.loadPreparation(scope === 'all' ? null : scope, channel || undefined);
     const group = preparation.groups.find((entry) => entry.kind === 'supplier' && entry.title === supplier);
     if (!group) {
       throw new StockPreparationError('SUPPLIER_GROUP_NOT_FOUND', `「${supplier}」在当前备货范围没有待备货产品`);
     }
-    const plan = planSupplierStockConfirm(preparation.groups, group);
-    const confirmedAt = this.options.now?.() ?? new Date().toISOString();
-    // 跨供应商订单也一样：先把该供应商的产品逐行标为已备货，产品随即离开备货表。
-    this.repository.confirmItems(group.items.flatMap((item) => item.orderItemIds), confirmedAt);
+    const confirmedAt = this.now();
+    const rows = this.repository.listConfirmableRows(group.items.flatMap((item) => item.orderItemIds));
+    const allocations: ConfirmAllocation[] = [];
+    for (const row of rows) {
+      const remaining = Math.max(0, row.quantity - row.confirmed_quantity);
+      if (remaining <= 0) continue;
+      allocations.push({
+        orderId: row.order_id,
+        orderItemId: row.order_item_id,
+        quantity: remaining,
+        confirmedQuantity: row.confirmed_quantity + remaining,
+        confirmedAt,
+      });
+    }
+    if (!allocations.length) {
+      throw new StockPreparationError('ITEM_NOT_FOUND', '该供应商已没有待备货数量，请刷新后再试');
+    }
+    this.repository.setConfirmedQuantities(
+      allocations.map((entry) => ({
+        orderItemId: entry.orderItemId,
+        confirmedQuantity: entry.confirmedQuantity,
+        confirmedAt: entry.confirmedAt,
+      })),
+      confirmedAt,
+    );
+    const orderIds = [...new Set(allocations.map((entry) => entry.orderId))];
+    const settlement = this.settleOrders(orderIds, advanceOrder);
+    const advanced = new Set(settlement.advancedOrderIds);
+    const itemCount = group.items.length;
+    const items = group.items.map((item) => ({
+      displayName: item.displayName,
+      quantity: item.quantity,
+      specs: item.specs.map((spec) => ({ ...spec })),
+    }));
+    const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
+    const orderRecords = orderIds
+      .map((orderId) => ({
+        orderId,
+        orderNo: this.options.orderNumber?.(orderId) ?? '',
+        advanced: advanced.has(orderId),
+      }))
+      .sort((a, b) => Number(b.advanced) - Number(a.advanced));
+    const allocationRecords = this.allocationRecords(allocations, advanced);
+    const note = (input.note ?? '').trim();
+    const id = confirmations.insert({
+      supplier,
+      scope,
+      channel,
+      confirmedAt,
+      confirmedBy: actor,
+      note,
+      itemCount,
+      totalQuantity,
+      detailJson: JSON.stringify({ kind: 'supplier', orders: orderRecords, items, allocations: allocationRecords }),
+      createdAt: confirmedAt,
+    });
+    return {
+      confirmation: {
+        id,
+        kind: 'supplier',
+        supplier,
+        scope,
+        channel,
+        confirmedAt,
+        confirmedBy: actor,
+        note,
+        itemCount,
+        totalQuantity,
+        orders: orderRecords,
+        items,
+        allocations: allocationRecords,
+        canUndo: settlement.advancedOrderIds.length === 0,
+        undoneAt: '',
+        undoneBy: '',
+      },
+      ...settlement,
+    };
+  }
 
+  /** 按产品+规格+数量确认：数量按下单时间从早到晚分配到订单行，可只确认部分订单。 */
+  confirmItem(input: StockItemConfirmInput, actor: string): StockConfirmationResult {
+    const confirmations = this.options.confirmations;
+    const advanceOrder = this.options.advanceOrder;
+    if (!confirmations || !advanceOrder) {
+      throw new StockPreparationError('CONFIRMATION_UNAVAILABLE', '备货确认记录服务尚未配置');
+    }
+    const supplier = input.supplier.trim();
+    const displayName = input.displayName.trim();
+    const specification = input.specification.trim();
+    const requested = Math.trunc(Number(input.quantity));
+    if (!Number.isSafeInteger(requested) || requested <= 0) {
+      throw new StockPreparationError('QUANTITY_INVALID', '备货数量必须是正整数');
+    }
+    if (!supplier) throw new StockPreparationError('SUPPLIER_GROUP_NOT_FOUND', '供应商不能为空');
+    if (!displayName) throw new StockPreparationError('ITEM_NOT_FOUND', '备货产品不能为空');
+    const scope = input.date?.trim() && input.date.trim() !== 'all' ? input.date.trim() : 'all';
+    const channel = input.channel ?? '';
+    const preparation = this.loadPreparation(scope === 'all' ? null : scope, channel || undefined);
+    const group = preparation.groups.find(
+      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier') && entry.title === supplier,
+    );
+    const item = group?.items.find((entry) => entry.displayName === displayName);
+    if (!group || !item) {
+      throw new StockPreparationError('ITEM_NOT_FOUND', '该产品已不在当前备货范围，请刷新后再确认');
+    }
+    const spec = item.specs.find((entry) => entry.specification === specification);
+    if (!spec) {
+      throw new StockPreparationError('SPEC_NOT_FOUND', '该规格已不在当前备货范围，请刷新后再确认');
+    }
+    if (requested > spec.quantity) {
+      throw new StockPreparationError('QUANTITY_EXCEEDED', `该规格当前待备 ${spec.quantity} 件，本次不能超过待备数量`);
+    }
+
+    const confirmedAt = this.now();
+    const rows = this.repository.listConfirmableRows(item.orderItemIds, specification);
+    const allocations: ConfirmAllocation[] = [];
+    let left = requested;
+    for (const row of rows) {
+      if (left <= 0) break;
+      const remaining = Math.max(0, row.quantity - row.confirmed_quantity);
+      const take = Math.min(remaining, left);
+      if (take <= 0) continue;
+      const nextConfirmed = row.confirmed_quantity + take;
+      allocations.push({
+        orderId: row.order_id,
+        orderItemId: row.order_item_id,
+        quantity: take,
+        confirmedQuantity: nextConfirmed,
+        confirmedAt: nextConfirmed >= row.quantity ? confirmedAt : null,
+      });
+      left -= take;
+    }
+    if (left > 0) {
+      throw new StockPreparationError('QUANTITY_EXCEEDED', `该规格当前只能再分 ${requested - left} 件，请刷新后重试`);
+    }
+
+    this.repository.setConfirmedQuantities(
+      allocations.map((entry) => ({
+        orderItemId: entry.orderItemId,
+        confirmedQuantity: entry.confirmedQuantity,
+        confirmedAt: entry.confirmedAt,
+      })),
+      confirmedAt,
+    );
+    const orderIds = [...new Set(allocations.map((entry) => entry.orderId))];
+    const settlement = this.settleOrders(orderIds, advanceOrder);
+    const advanced = new Set(settlement.advancedOrderIds);
+    const items = [{ displayName, quantity: requested, specs: [{ specification, quantity: requested }] }];
+    const orderRecords = orderIds
+      .map((orderId) => ({
+        orderId,
+        orderNo: this.options.orderNumber?.(orderId) ?? '',
+        advanced: advanced.has(orderId),
+      }))
+      .sort((a, b) => Number(b.advanced) - Number(a.advanced));
+    const allocationRecords = this.allocationRecords(allocations, advanced);
+    const note = (input.note ?? '').trim();
+    const id = confirmations.insert({
+      supplier,
+      scope,
+      channel,
+      confirmedAt,
+      confirmedBy: actor,
+      note,
+      itemCount: 1,
+      totalQuantity: requested,
+      detailJson: JSON.stringify({ kind: 'item', orders: orderRecords, items, allocations: allocationRecords }),
+      createdAt: confirmedAt,
+    });
+    return {
+      confirmation: {
+        id,
+        kind: 'item',
+        supplier,
+        scope,
+        channel,
+        confirmedAt,
+        confirmedBy: actor,
+        note,
+        itemCount: 1,
+        totalQuantity: requested,
+        orders: orderRecords,
+        items,
+        allocations: allocationRecords,
+        canUndo: settlement.advancedOrderIds.length === 0,
+        undoneAt: '',
+        undoneBy: '',
+      },
+      ...settlement,
+    };
+  }
+
+  /** 撤销一笔确认：把本次分配的数量从订单行退回；只有涉及订单都还在待备货时才允许。 */
+  undoConfirmation(id: number, actor: string): StockConfirmation {
+    const confirmations = this.options.confirmations;
+    if (!confirmations) {
+      throw new StockPreparationError('CONFIRMATION_UNAVAILABLE', '备货确认记录服务尚未配置');
+    }
+    const record = confirmations.get(id);
+    if (!record) throw new StockPreparationError('CONFIRMATION_NOT_FOUND', '确认记录不存在');
+    if (record.undoneAt) throw new StockPreparationError('CONFIRMATION_UNDONE', '这笔确认已经撤销过了');
+    if (!record.allocations.length) {
+      throw new StockPreparationError('CONFIRMATION_LOCKED', '旧确认记录没有分配明细，不能撤销');
+    }
+    const orderIds = [...new Set(record.allocations.map((entry) => entry.orderId))];
+    if (this.repository.countPendingOrders(orderIds) !== orderIds.length) {
+      throw new StockPreparationError('CONFIRMATION_LOCKED', '涉及订单已推进或已发货，请先处理订单再撤销');
+    }
+    const itemIds = [...new Set(record.allocations.map((entry) => entry.orderItemId))];
+    const rows = new Map(this.repository.listOrderItemQuantities(itemIds).map((row) => [row.id, row]));
+    const entries = record.allocations.map((entry) => {
+      const row = rows.get(entry.orderItemId);
+      // 订单被回退/重编辑时确认数量已清零：这笔确认不能再扣一次。
+      if (!row || row.confirmed_quantity < entry.quantity) {
+        throw new StockPreparationError('CONFIRMATION_LOCKED', '订单明细或备货数量已变化，无法撤回这笔确认');
+      }
+      const nextConfirmed = Math.max(0, row.confirmed_quantity - entry.quantity);
+      return {
+        orderItemId: entry.orderItemId,
+        confirmedQuantity: nextConfirmed,
+        confirmedAt: nextConfirmed >= row.quantity ? row.stock_confirmed_at : null,
+      };
+    });
+    const undoneAt = this.now();
+    this.repository.setConfirmedQuantities(entries, undoneAt);
+    if (!confirmations.markUndone(id, actor, undoneAt)) {
+      throw new StockPreparationError('CONFIRMATION_UNDONE', '这笔确认已经撤销过了');
+    }
+    return confirmations.get(id)!;
+  }
+
+  listConfirmations(filters: StockConfirmationFilters = {}): StockConfirmation[] {
+    const records = this.options.confirmations?.list(filters) ?? [];
+    return records.map((record) => {
+      if (!record.canUndo) return record;
+      const orderIds = [...new Set(record.allocations.map((entry) => entry.orderId))];
+      if (this.repository.countPendingOrders(orderIds) !== orderIds.length) return { ...record, canUndo: false };
+      const rows = new Map(this.repository
+        .listOrderItemQuantities([...new Set(record.allocations.map((entry) => entry.orderItemId))])
+        .map((row) => [row.id, row]));
+      const reversible = record.allocations.every((entry) => (rows.get(entry.orderItemId)?.confirmed_quantity ?? 0) >= entry.quantity);
+      return reversible ? record : { ...record, canUndo: false };
+    });
+  }
+
+  /** 备货表就地改名：按当前范围的供应商分组和旧显示名定位，写入报供名称。 */
+  renameItem(input: StockRenameInput): { customerProducts: number; products: number } {
+    const date = input.date?.trim() && input.date.trim() !== 'all' ? input.date.trim() : null;
+    const supplier = input.supplier.trim();
+    const oldName = input.oldName.trim();
+    const preparation = this.loadPreparation(date, input.channel || undefined);
+    const group = preparation.groups.find(
+      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier') && entry.title === supplier,
+    );
+    const item = group?.items.find((entry) => entry.displayName === oldName);
+    if (!item) {
+      throw new StockPreparationError('ITEM_NOT_FOUND', '该产品已不在当前备货范围，请刷新后再改');
+    }
+    return this.repository.renameSupplierNames(item.orderItemIds, input.newName.trim(), this.now());
+  }
+
+  /** 已确认数量落到订单后，整单备齐的推进到已备货；其余仍留在待备货。 */
+  private settleOrders(orderIds: number[], advanceOrder: (orderId: number) => void): {
+    advancedOrderIds: number[];
+    pendingOrderIds: number[];
+    failedOrderIds: number[];
+  } {
     const advancedOrderIds: number[] = [];
     const pendingOrderIds: number[] = [];
     const failedOrderIds: number[] = [];
-    // 标记后按订单的剩余明细判断：整单备齐才推进，还涉及其他供应商/分组的继续留在待备货。
-    for (const orderId of [...plan.advanceOrderIds, ...plan.pendingOrderIds]) {
+    for (const orderId of orderIds) {
       if (!this.repository.isOrderFullyConfirmed(orderId)) {
         pendingOrderIds.push(orderId);
         continue;
@@ -93,71 +382,20 @@ export class StockPreparationService {
         failedOrderIds.push(orderId);
       }
     }
-    const advanced = new Set(advancedOrderIds);
-    const items = group.items.map((item) => ({
-      displayName: item.displayName,
-      quantity: item.quantity,
-      specs: item.specs.map((spec) => ({ ...spec })),
-    }));
-    const orders = [...advancedOrderIds, ...pendingOrderIds, ...failedOrderIds].map((orderId) => ({
-      orderId,
-      orderNo: this.options.orderNumber?.(orderId) ?? '',
-      advanced: advanced.has(orderId),
-    }));
-    const itemCount = group.items.length;
-    const totalQuantity = group.items.reduce((sum, item) => sum + item.quantity, 0);
-    const id = confirmations.insert({
-      supplier,
-      scope,
-      channel,
-      confirmedAt,
-      confirmedBy: actor,
-      note: (input.note ?? '').trim(),
-      itemCount,
-      totalQuantity,
-      detailJson: JSON.stringify({ orders, items }),
-      createdAt: confirmedAt,
-    });
-    const confirmation: StockConfirmation = {
-      id,
-      supplier,
-      scope,
-      channel,
-      confirmedAt,
-      confirmedBy: actor,
-      note: (input.note ?? '').trim(),
-      itemCount,
-      totalQuantity,
-      orders,
-      items,
-    };
-    return {
-      confirmation,
-      advancedOrderIds,
-      pendingOrderIds,
-      failedOrderIds,
-    };
+    return { advancedOrderIds, pendingOrderIds, failedOrderIds };
   }
 
-  listConfirmations(filters: StockConfirmationFilters = {}): StockConfirmation[] {
-    return this.options.confirmations?.list(filters) ?? [];
-  }
-
-  /** 备货表就地改名：按当前范围的供应商分组和旧显示名定位，写入报供名称。 */
-  renameItem(input: StockRenameInput): { customerProducts: number; products: number } {
-    const date = input.date?.trim() && input.date.trim() !== 'all' ? input.date.trim() : null;
-    const supplier = input.supplier.trim();
-    const oldName = input.oldName.trim();
-    const preparation = buildPreparation(this.repository.listPendingStockItems(date ?? undefined, input.channel || undefined), date);
-    const group = preparation.groups.find(
-      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier') && entry.title === supplier,
-    );
-    const item = group?.items.find((entry) => entry.displayName === oldName);
-    if (!item) {
-      throw new StockPreparationError('ITEM_NOT_FOUND', '该产品已不在当前备货范围，请刷新后再改');
-    }
-    const updatedAt = this.options.now?.() ?? new Date().toISOString();
-    return this.repository.renameSupplierNames(item.orderItemIds, input.newName.trim(), updatedAt);
+  private allocationRecords(
+    allocations: ConfirmAllocation[],
+    advanced: Set<number>,
+  ): StockConfirmationAllocation[] {
+    return allocations.map((entry) => ({
+      orderId: entry.orderId,
+      orderNo: this.options.orderNumber?.(entry.orderId) ?? '',
+      orderItemId: entry.orderItemId,
+      quantity: entry.quantity,
+      advanced: advanced.has(entry.orderId),
+    }));
   }
 }
 
@@ -210,7 +448,11 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
       group.items.push(item);
     }
 
-    const quantity = Math.max(0, Math.trunc(Number(row.quantity) || 0));
+    // 备货表只显示剩余待备数量：已确认的部分离开卡片。
+    const quantity = Math.max(
+      0,
+      Math.trunc(Number(row.quantity) || 0) - Math.trunc(Number(row.confirmed_quantity) || 0),
+    );
     const specification = String(row.item_specification ?? '').trim();
     item.quantity += quantity;
     const spec = item.specs.find((entry) => entry.specification === specification);

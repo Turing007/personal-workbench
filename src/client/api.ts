@@ -17,6 +17,7 @@ import type {
   StockConfirmation,
   StockConfirmationInput,
   StockConfirmationResult,
+  StockItemConfirmInput,
   StockPreparation,
   StockRenameInput,
 } from '../shared/stock';
@@ -1356,6 +1357,19 @@ export function confirmSupplierStock(input: StockConfirmationInput) {
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+/** 按产品+规格+数量确认备货：服务端按下单时间分配到订单行。 */
+export function confirmStockItem(input: StockItemConfirmInput) {
+  return request<StockConfirmationResult>('/api/stock/item-confirm', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** 撤销一笔有分配明细的备货确认（涉及订单必须都还在待备货）。 */
+export function undoStockConfirmation(id: number) {
+  return request<StockConfirmation>(`/api/stock/confirmations/${id}/undo`, { method: 'POST' });
 }
 
 /** 备货表就地改名：写客户产品/系统产品的报供名称，返回更新的源头条数。 */

@@ -17,7 +17,7 @@ import {
   sendFailure,
   sendSuccess,
 } from './api-response.js';
-import { normalizeOrderDate, normalizeOrderStatus, OrderCustomerError, OrderService, OrderStatusBatchError, type OrderStatusBatchItem } from '../services/order-service.js';
+import { normalizeOrderDate, normalizeOrderStatus, OrderCustomerError, OrderService, OrderStatusBatchError, OrderStockConfirmError, type OrderStatusBatchItem } from '../services/order-service.js';
 import {
   OrderSplitMergeService,
   type SplitOrderGroupInput,
@@ -430,6 +430,7 @@ function serviceError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
   // 批量推进：整批已回滚，message 里带着逐单原因，用 409 让前端区分「冲突」和「请求格式错」。
   if (error instanceof OrderStatusBatchError) return new ApiError(409, 'ORDER_STATUS_BATCH_CONFLICT', error.message);
+  if (error instanceof OrderStockConfirmError) return new ApiError(409, 'ORDER_STOCK_CONFIRMED', error.message);
   if (error instanceof PdfRendererError) return new ApiError(500, error.code, error.message);
   if (error instanceof FileStoreError) {
     if (error.code === 'UNSUPPORTED_CONTRACT_TYPE') return new ApiError(415, error.code, error.message, 'file');

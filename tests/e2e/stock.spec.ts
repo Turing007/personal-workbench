@@ -227,8 +227,13 @@ test.describe('备货模块', () => {
       await page.getByRole('button', { name: '备货', exact: true }).click();
       await expect(page.getByText(`E2E导出品${stamp}`)).toBeVisible();
 
+      // 默认看全部待备货：日期禁用；切到按日期后可改日期，再切回全部。
+      const dateInput = page.getByLabel('按下单日期筛选');
+      await expect(dateInput).toBeDisabled();
+      await page.getByRole('button', { name: '按日期', exact: true }).click();
+      await expect(dateInput).toBeEnabled();
       await page.getByRole('button', { name: '全部', exact: true }).click();
-      await expect(page.getByLabel('按下单日期筛选')).toBeDisabled();
+      await expect(dateInput).toBeDisabled();
       await expect(page.getByText(`E2E导出品${stamp}`)).toBeVisible();
     } finally {
       await page.request.delete(`/api/orders/${orderId}`);

@@ -4,7 +4,9 @@ import { withTransaction } from './connection.js';
 export interface StockPreparationRow extends Record<string, unknown> {
   order_id: number;
   order_item_id: number;
+  /** 订单原数量；待备数量按 quantity - confirmed_quantity 计算。 */
   quantity: number;
+  confirmed_quantity: number;
   item_name: string;
   item_specification: string;
   customer_product_id: number | null;
@@ -23,13 +25,13 @@ export class StockRepository {
   constructor(private readonly database: DatabaseSync) {}
 
   /**
-   * 待备货订单里尚未逐行标记的明细（含未关联客户产品/系统产品的行）。
-   * 已标记的产品不再出现在备货表里；订单本身仍留在待备货，直到全部产品备齐。
+   * 待备货订单里仍有剩余数量的明细（含未关联客户产品/系统产品的行）。
+   * 已备数量从订单原数量里扣掉后为 0 的行不再出现；订单本身仍留在待备货，直到全部产品备齐。
    */
   listPendingStockItems(date?: string, channel?: string): StockPreparationRow[] {
     const clauses = [
       "o.status = 'pending_stock'",
-      'oi.stock_confirmed_at IS NULL',
+      'oi.quantity - COALESCE(oi.stock_confirmed_quantity, 0) > 0',
       // 行级「需备货」开关：有库存直发的行跳过备货。
       'COALESCE(oi.needs_stock, 1) = 1',
       // 平台单只有待付款/待发货才备货；取消/关闭/已完成/已发货等状态只显示不备货。
@@ -49,6 +51,7 @@ export class StockRepository {
         o.id AS order_id,
         oi.id AS order_item_id,
         oi.quantity AS quantity,
+        COALESCE(oi.stock_confirmed_quantity, 0) AS confirmed_quantity,
         oi.name AS item_name,
         oi.specification AS item_specification,
         cp.id AS customer_product_id,
@@ -69,20 +72,104 @@ export class StockRepository {
     `).all(...parameters) as StockPreparationRow[];
   }
 
-  /** 把订单产品行标记为已备货；只处理待备货订单里尚未标记的行。返回实际更新行数。 */
-  confirmItems(orderItemIds: number[], confirmedAt: string): number {
+  /**
+   * 备货确认可分配的订单行：只取待备货、需备货、还有剩余数量的行，
+   * 按下单时间从早到晚排序（补录单按补录的下单时间）。
+   */
+  listConfirmableRows(orderItemIds: number[], specification?: string): Array<{
+    order_item_id: number;
+    order_id: number;
+    quantity: number;
+    confirmed_quantity: number;
+    item_specification: string;
+  }> {
     const ids = [...new Set(orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
-    if (!ids.length) return 0;
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const parameters: Array<string | number> = [...ids];
+    let specClause = '';
+    if (specification !== undefined) {
+      specClause = 'AND oi.specification = ?';
+      parameters.push(specification);
+    }
+    return this.database.prepare(`
+      SELECT oi.id AS order_item_id, oi.order_id, oi.quantity,
+        COALESCE(oi.stock_confirmed_quantity, 0) AS confirmed_quantity,
+        oi.specification AS item_specification
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      WHERE oi.id IN (${placeholders})
+        AND o.status = 'pending_stock'
+        AND COALESCE(oi.needs_stock, 1) = 1
+        AND oi.quantity - COALESCE(oi.stock_confirmed_quantity, 0) > 0
+        ${specClause}
+      ORDER BY o.ordered_at, o.id, oi.sort_order, oi.id
+    `).all(...parameters) as Array<{
+      order_item_id: number;
+      order_id: number;
+      quantity: number;
+      confirmed_quantity: number;
+      item_specification: string;
+    }>;
+  }
+
+  /**
+   * 写入每行确认后的绝对已备数量；累计到整行数量时补整行时间，否则清空。
+   * 只更新仍在待备货的订单行，返回实际更新行数。
+   */
+  setConfirmedQuantities(
+    entries: Array<{ orderItemId: number; confirmedQuantity: number; confirmedAt: string | null }>,
+    updatedAt: string,
+  ): number {
+    if (!entries.length) return 0;
     return withTransaction(this.database, (database) => {
-      const update = database.prepare(
-        `UPDATE order_items SET stock_confirmed_at = ?, updated_at = ?
-         WHERE id = ? AND stock_confirmed_at IS NULL
-           AND order_id IN (SELECT id FROM orders WHERE status = 'pending_stock')`,
-      );
+      const update = database.prepare(`
+        UPDATE order_items
+        SET stock_confirmed_quantity = ?, stock_confirmed_at = ?, updated_at = ?
+        WHERE id = ? AND order_id IN (SELECT id FROM orders WHERE status = 'pending_stock')
+      `);
       let changed = 0;
-      for (const id of ids) changed += Number(update.run(confirmedAt, confirmedAt, id).changes ?? 0);
+      for (const entry of entries) {
+        changed += Number(update.run(entry.confirmedQuantity, entry.confirmedAt, updatedAt, entry.orderItemId).changes ?? 0);
+      }
       return changed;
     });
+  }
+
+  /** 撤销确认时读取订单行当前的已备数量与整行时间。 */
+  listOrderItemQuantities(ids: number[]): Array<{
+    id: number;
+    order_id: number;
+    quantity: number;
+    confirmed_quantity: number;
+    stock_confirmed_at: string | null;
+  }> {
+    const valid = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!valid.length) return [];
+    const placeholders = valid.map(() => '?').join(',');
+    return this.database.prepare(`
+      SELECT id, order_id, quantity,
+        COALESCE(stock_confirmed_quantity, 0) AS confirmed_quantity,
+        stock_confirmed_at
+      FROM order_items WHERE id IN (${placeholders})
+    `).all(...valid) as Array<{
+      id: number;
+      order_id: number;
+      quantity: number;
+      confirmed_quantity: number;
+      stock_confirmed_at: string | null;
+    }>;
+  }
+
+  /** 指定订单里仍在待备货的数量；撤销确认前整笔校验。 */
+  countPendingOrders(orderIds: number[]): number {
+    const ids = [...new Set(orderIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return 0;
+    const placeholders = ids.map(() => '?').join(',');
+    const row = this.database.prepare(
+      `SELECT COUNT(*) AS n FROM orders WHERE id IN (${placeholders}) AND status = 'pending_stock'`,
+    ).get(...ids) as { n?: unknown } | undefined;
+    return Number(row?.n ?? 0);
   }
 
   /**
@@ -105,7 +192,7 @@ export class StockRepository {
         LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
         LEFT JOIN products p ON p.id = COALESCE(cp.system_product_id, oi.product_id)
         WHERE oi.id IN (${placeholders})
-          AND oi.stock_confirmed_at IS NULL
+          AND oi.quantity - COALESCE(oi.stock_confirmed_quantity, 0) > 0
           AND o.status = 'pending_stock'
       `).all(...ids) as Array<{ cp_id: number | null; product_id: number | null }>;
       const customerProductIds = [...new Set(rows.map((row) => row.cp_id))].filter((id): id is number => id != null);
@@ -128,11 +215,11 @@ export class StockRepository {
     });
   }
 
-  /** 订单的所有产品行是否都已标记备货；没有产品行的订单不算备齐。 */
+  /** 订单所有产品行的已备数量是否都达到订单数量；没有产品行的订单不算备齐。 */
   isOrderFullyConfirmed(orderId: number): boolean {
     const row = this.database.prepare(`
       SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN stock_confirmed_at IS NOT NULL THEN 1 ELSE 0 END), 0) AS confirmed
+        COALESCE(SUM(CASE WHEN quantity <= 0 OR COALESCE(stock_confirmed_quantity, 0) >= quantity THEN 1 ELSE 0 END), 0) AS confirmed
       FROM order_items WHERE order_id = ?
     `).get(orderId) as { total?: unknown; confirmed?: unknown } | undefined;
     const total = Number(row?.total ?? 0);

@@ -101,6 +101,14 @@ interface RequirementAttachmentInput {
   size: number;
 }
 
+/** 已有备货确认数量时，产品行结构被改会破坏数量分配；由路由映射成 409。 */
+export class OrderStockConfirmError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OrderStockConfirmError';
+  }
+}
+
 export class OrderCustomerError extends Error {
   constructor(
     public readonly code: 'CUSTOMER_NOT_FOUND' | 'CUSTOMER_INACTIVE' | 'CUSTOMER_PRODUCT_NOT_FOUND' | 'CUSTOMER_PRODUCT_CUSTOMER_MISMATCH',
@@ -361,6 +369,14 @@ export class OrderService {
       this.normalizeInput({ ...source, companyId: nextCompanyId, channel: nextChannel }),
       previousItems,
     );
+    // 已有确认备货数量：只允许改价格/备注/包装等不动行结构的字段；改产品/规格/数量需先撤销确认。
+    const previousConfirmedQuantity = previousItems.reduce(
+      (sum, item) => sum + Math.max(0, Math.trunc(Number(item.stock_confirmed_quantity ?? 0))),
+      0,
+    );
+    if (!isQuick && previousConfirmedQuantity > 0 && this.stockLineChanged(normalized.items, previousItems)) {
+      throw new OrderStockConfirmError('该单已有确认备货数量，请先在备货页「确认记录」撤销后再修改产品、规格或数量');
+    }
     const previousRecipientName = String(previous?.recipient_name ?? '').trim();
     const previousRecipientInfo = String(previous?.recipient_info ?? '').trim();
     if (!isQuick && previous?.status === 'shipped'
@@ -966,6 +982,22 @@ export class OrderService {
       await this.fileStore.deleteFile(previousPath).catch(() => undefined);
     }
     return { itemId, relativePath: previousPath ?? '' };
+  }
+
+  /** 备货数量分配只依赖产品行结构；改价格、备注、包装不改变签名，可以保留已确认数量。 */
+  private stockLineChanged(items: CreateOrderInput['items'], previousItems: Array<Record<string, unknown>>): boolean {
+    if (items.length !== previousItems.length) return true;
+    return items.some((item, index) => {
+      const previous = previousItems[index];
+      // 挂了客户产品时以客户产品为准；纯系统产品行才比较系统产品。
+      const sameProduct = Number(previous.customer_product_id ?? 0) > 0
+        ? Number(previous.customer_product_id) === Number(item.customerProductId ?? 0)
+        : Number(previous.product_id ?? 0) === Number(item.productId ?? 0);
+      return !sameProduct
+        || String(previous.specification ?? '').trim() !== String(item.specification ?? '').trim()
+        || Number(previous.quantity ?? 0) !== Number(item.quantity ?? 0)
+        || (Number(previous.needs_stock ?? 1) === 1 ? 1 : 0) !== (item.needsStock === undefined ? 1 : item.needsStock ? 1 : 0);
+    });
   }
 
   /** 有发货记录后锁定产品行，只允许改订单头和附件；防止重建行导致已发数量、箱唛和发货历史错位。 */

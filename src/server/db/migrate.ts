@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 75;
+const CURRENT_SCHEMA_VERSION = 76;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -733,7 +733,8 @@ type MigratedTable =
   | 'companies'
   | 'shipments'
   | 'platform_price_changes'
-  | 'platform_product_skus';
+  | 'platform_product_skus'
+  | 'stock_confirmations';
 
 interface MigrationPreflight {
   schemaVersion: number;
@@ -2232,6 +2233,24 @@ function migrateVersionSeventyFive(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '75', now);
 }
 
+/**
+ * 备货按数量确认：订单行增加已备货数量，确认记录增加撤销留痕。
+ * 历史整行确认（stock_confirmed_at 非空）按整行数量回填，保持线上现状。
+ */
+function migrateVersionSeventySix(database: DatabaseSync, now: string, preflight: MigrationPreflight): void {
+  addColumnIfMissing(database, 'order_items', 'stock_confirmed_quantity', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing(database, 'stock_confirmations', 'undone_at', 'TEXT');
+  addColumnIfMissing(database, 'stock_confirmations', 'undone_by', "TEXT NOT NULL DEFAULT ''");
+  if (preflight.schemaVersion < 76) {
+    database.exec(`
+      UPDATE order_items
+      SET stock_confirmed_quantity = MAX(0, quantity)
+      WHERE stock_confirmed_at IS NOT NULL AND stock_confirmed_quantity = 0
+    `);
+  }
+  upsertSetting(database, 'schema_version', '76', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2516,6 +2535,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventyThree(transactionDatabase, now);
     migrateVersionSeventyFour(transactionDatabase, now, preflight);
     migrateVersionSeventyFive(transactionDatabase, now);
+    migrateVersionSeventySix(transactionDatabase, now, preflight);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

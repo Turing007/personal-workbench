@@ -2,6 +2,7 @@ import { CalendarDays, Copy, History, Link2, PackageOpen, RefreshCw, TriangleAle
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   advanceOrderStatusBatch,
+  confirmStockItem,
   confirmSupplierStock,
   getStockPreparation,
   linkCustomerProductToSystem,
@@ -121,6 +122,30 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     }
   };
 
+  const confirmItem = async (group: StockPreparationGroup, item: StockPreparationItem, specification: string, quantity: number) => {
+    try {
+      const result = await confirmStockItem({
+        date: scope === 'all' ? 'all' : scopeParam,
+        channel: channel === 'all' ? undefined : channel,
+        supplier: group.title,
+        displayName: item.displayName,
+        specification,
+        quantity,
+      });
+      const specText = specification ? `${specification} ` : '';
+      const parts = [`已确认「${item.displayName}」${specText}${quantity} 件`];
+      if (result.advancedOrderIds.length) parts.push(`${result.advancedOrderIds.length} 张订单整单备齐，已转入已备货`);
+      if (result.pendingOrderIds.length) parts.push(`${result.pendingOrderIds.length} 张订单部分备货，留在待备货`);
+      if (result.failedOrderIds.length) parts.push(`${result.failedOrderIds.length} 张已备齐但未能转入已备货，请到订单页处理`);
+      onNotify?.(parts.join('；'), result.failedOrderIds.length ? 'error' : 'success');
+      await load();
+      return true;
+    } catch (error) {
+      onNotify?.(errorText(error, '确认备货失败'), 'error');
+      return false;
+    }
+  };
+
   const markStocked = async () => {
     if (!orderIds.length) return;
     setMarking(true);
@@ -168,7 +193,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       <div className="stock-heading-copy">
         <span className="page-breadcrumb">履约 / 备货</span>
         <strong className="page-title">备货工作台</strong>
-        <span className="page-subtitle">按供应商生成备货卡片，确认后逐行标记该供应商的产品；整单备齐自动转入已备货，点击产品名可改报给供应商的名称</span>
+        <span className="page-subtitle">按供应商生成备货卡片；按规格填数量确认会按下单时间优先分配到订单，整单备齐自动转入已备货。点产品名可改报供名称，卡头「确认备货」= 全部备齐</span>
       </div>
     </div>
     <section className="table-panel stock-panel">
@@ -214,10 +239,12 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
             group={group}
             onCopyGroup={(text) => void copyStockText(text)}
             onRename={(item, newName) => void renameItem(group, item, newName)}
+            onConfirm={(item, specification, quantity) => confirmItem(group, item, specification, quantity)}
             onLink={(item) => setLinkTarget(item)}
             onConfirmSupplier={(target) => { setConfirmNote(''); setConfirmSupplier(target); }}
             marking={marking}
             systemProductCount={systemProducts.length}
+            onNotify={onNotify}
           />)}
         </div>}
       </div>
@@ -273,25 +300,71 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       }}
     />
 
-    <StockConfirmationHistoryModal open={historyOpen} onClose={() => setHistoryOpen(false)} />
+    <StockConfirmationHistoryModal
+      open={historyOpen}
+      onClose={() => setHistoryOpen(false)}
+      onNotify={onNotify}
+      onChanged={async () => { await load(); }}
+    />
   </div>;
 }
 
-function StockGroupCard({ group, onCopyGroup, onRename, onLink, onConfirmSupplier, marking, systemProductCount }: {
+function stockSpecKey(item: StockPreparationItem, specification: string): string {
+  return `${item.displayName}\u0000${specification}`;
+}
+
+function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onConfirmSupplier, marking, systemProductCount, onNotify }: {
   group: StockPreparationGroup;
   onCopyGroup: (text: string) => void;
   /** 已关联系统产品的行可改报供名称；未关联组仍走「关联产品」。 */
   onRename: (item: StockPreparationItem, newName: string) => void;
+  /** 按产品+规格+数量确认；返回是否成功。 */
+  onConfirm: (item: StockPreparationItem, specification: string, quantity: number) => Promise<boolean>;
   onLink: (item: StockPreparationItem) => void;
   onConfirmSupplier: (group: StockPreparationGroup) => void;
   marking: boolean;
   systemProductCount: number;
+  onNotify?: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }) {
   const warning = group.kind !== 'supplier';
   const canRename = group.kind !== 'unlinked';
   const [editingName, setEditingName] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const cancelRenameRef = useRef(false);
+  const [draftQuantities, setDraftQuantities] = useState<Record<string, string>>({});
+  const [busySpec, setBusySpec] = useState('');
+
+  // 每次备货表重新加载后，数量输入回到最新待备数量。
+  useEffect(() => {
+    setDraftQuantities({});
+    setBusySpec('');
+  }, [group]);
+
+  const submitQuantity = async (item: StockPreparationItem, specification: string, remaining: number) => {
+    const key = stockSpecKey(item, specification);
+    const raw = draftQuantities[key] ?? String(remaining);
+    const quantity = Math.trunc(Number(raw));
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      onNotify?.('备货数量必须是正整数', 'error');
+      return;
+    }
+    if (quantity > remaining) {
+      onNotify?.(`该规格当前待备 ${remaining} 件，本次不能超过待备数量`, 'error');
+      return;
+    }
+    setBusySpec(key);
+    try {
+      if (await onConfirm(item, specification, quantity)) {
+        setDraftQuantities((previous) => {
+          const next = { ...previous };
+          delete next[key];
+          return next;
+        });
+      }
+    } finally {
+      setBusySpec('');
+    }
+  };
 
   const startRename = (item: StockPreparationItem) => {
     cancelRenameRef.current = false;
@@ -353,9 +426,33 @@ function StockGroupCard({ group, onCopyGroup, onRename, onLink, onConfirmSupplie
                 onClick={() => startRename(item)}
               >{item.displayName}</button>
               : <span className="stock-item-display">{item.displayName}</span>}
-          <span className="stock-item-spec">（{item.specs.length
-            ? item.specs.map((spec, specIndex) => <Fragment key={`${spec.specification}-${specIndex}`}>{specIndex > 0 ? '，' : ''}{spec.specification ? `${spec.specification} × ` : '× '}<strong className="stock-item-quantity">{spec.quantity}</strong></Fragment>)
-            : <>× <strong className="stock-item-quantity">{item.quantity}</strong></>}）</span>
+          {canRename
+            ? (item.specs.length ? item.specs : [{ specification: '', quantity: item.quantity }]).map((spec, specIndex) => {
+              const key = stockSpecKey(item, spec.specification);
+              return <div className="stock-item-confirm-line" key={`${spec.specification}-${specIndex}`}>
+                <span className="stock-item-spec">{spec.specification ? `${spec.specification} × ` : '× '}<strong className="stock-item-quantity">{spec.quantity}</strong></span>
+                <input
+                  className="stock-item-qty-input"
+                  type="text"
+                  inputMode="numeric"
+                  value={draftQuantities[key] ?? String(spec.quantity)}
+                  aria-label={`${item.displayName}${spec.specification ? ` ${spec.specification}` : ''} 本次备货数量`}
+                  onChange={(event) => setDraftQuantities((previous) => ({ ...previous, [key]: event.target.value }))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') void submitQuantity(item, spec.specification, spec.quantity);
+                  }}
+                />
+                <button
+                  className="button button-secondary button-sm stock-item-confirm-button"
+                  type="button"
+                  disabled={busySpec === key}
+                  onClick={() => void submitQuantity(item, spec.specification, spec.quantity)}
+                >{busySpec === key ? '确认中…' : '确认'}</button>
+              </div>;
+            })
+            : <span className="stock-item-spec">（{item.specs.length
+              ? item.specs.map((spec, specIndex) => <Fragment key={`${spec.specification}-${specIndex}`}>{specIndex > 0 ? '，' : ''}{spec.specification ? `${spec.specification} × ` : '× '}<strong className="stock-item-quantity">{spec.quantity}</strong></Fragment>)
+              : <>× <strong className="stock-item-quantity">{item.quantity}</strong></>}）</span>}
         </div>
         {group.kind === 'unlinked' && <button className="button button-ghost stock-item-link" type="button"
           disabled={!systemProductCount || (item.customerProductId == null && !item.platform)}

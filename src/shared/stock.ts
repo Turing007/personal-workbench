@@ -79,8 +79,20 @@ export interface StockConfirmationItem {
   specs: StockPreparationSpec[];
 }
 
+/** 一笔确认实际分配到某张订单行的数量。 */
+export interface StockConfirmationAllocation {
+  orderId: number;
+  orderNo: string;
+  orderItemId: number;
+  quantity: number;
+  /** 这张订单是否因本次确认整单备齐、已推进到已备货。 */
+  advanced: boolean;
+}
+
 export interface StockConfirmation {
   id: number;
+  /** supplier=供应商整组备齐；item=按产品规格数量确认。旧记录按 supplier 处理。 */
+  kind: 'supplier' | 'item';
   supplier: string;
   /** 'all' 或 YYYY-MM-DD，与备货表筛选范围一致。 */
   scope: string;
@@ -93,6 +105,25 @@ export interface StockConfirmation {
   totalQuantity: number;
   orders: StockConfirmationOrder[];
   items: StockConfirmationItem[];
+  /** 有分配明细的记录才可撤销；旧整组记录为空。 */
+  allocations: StockConfirmationAllocation[];
+  canUndo: boolean;
+  undoneAt: string;
+  undoneBy: string;
+}
+
+/** 备货表按产品+规格+数量确认：数量由服务端按下单时间分配给订单行。 */
+export interface StockItemConfirmInput {
+  /** 'all' 或 YYYY-MM-DD。 */
+  date?: string | null;
+  /** ''/缺省表示全部渠道。 */
+  channel?: string;
+  /** 供应商分组标题，含「未填供应商」。 */
+  supplier: string;
+  displayName: string;
+  specification: string;
+  quantity: number;
+  note?: string;
 }
 
 /** 备货表就地修改报供名称：按当前筛选范围 + 供应商 + 旧显示名定位。 */
