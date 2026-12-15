@@ -264,6 +264,9 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
 
   const head = group[0];
   const tierLocked = (summary?.tierCount ?? 0) > 1;
+  /** 非 SKU 规格报价（quoteType≠1）的商品在线改价不会生效，直接锁定并提示。 */
+  const quoteLocked = summary?.ok === true && summary.quoteType !== 1;
+  const locked = tierLocked || quoteLocked;
   const linkedProduct = settings.systemProductId == null
     ? undefined
     : systemProducts.find((product) => Number(product.id) === settings.systemProductId);
@@ -293,7 +296,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
     setSummary(null);
     getPlatform1688PriceSummary(productId)
       .then((data) => { if (!cancelled) setSummary(data); })
-      .catch(() => { if (!cancelled) setSummary({ ok: false, error: '读取报价失败', skus: [], minOrderQuantity: 1, tierCount: 0 }); });
+      .catch(() => { if (!cancelled) setSummary({ ok: false, error: '读取报价失败', skus: [], minOrderQuantity: 1, tierCount: 0, quoteType: -1 }); });
     return () => { cancelled = true; };
   }, [open, productId]);
 
@@ -363,6 +366,10 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
   const toPreview = () => {
     if (tierLocked) {
       onNotify?.('该商品为多阶梯报价，暂不支持在线改价，请到 1688 后台修改', 'error');
+      return;
+    }
+    if (quoteLocked) {
+      onNotify?.(`该商品不是 SKU 规格报价（quoteType=${summary?.quoteType ?? ''}），暂不支持在线改价，请到 1688 后台修改`, 'error');
       return;
     }
     if (invalidRows.length) {
@@ -462,7 +469,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
               <button
                 className="toolbar-select pp-product-trigger"
                 type="button"
-                disabled={savingSettings || tierLocked}
+                disabled={savingSettings || locked}
                 aria-haspopup="dialog"
                 aria-expanded={pickerOpen}
                 title="关联一次覆盖该商品全部规格；订单行会带出这台主机"
@@ -532,6 +539,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
         {linked && <p className="pp-hint">点「售价计算器」按成本算价；在计算器里选容量行点「一键填充」，会自动填 裸机 / N节一电一充 / N节两电一充 的规格，带配件的规格保持手填。</p>}
 
         {tierLocked && <p className="pp-warning">该商品为多阶梯报价（{summary?.tierCount} 档），在线整表替换会压平阶梯，暂不支持在这里改价，请到 1688 后台修改。</p>}
+        {quoteLocked && <p className="pp-warning">该商品不是 SKU 规格报价（quoteType={summary?.quoteType}），在线改价暂只支持 SKU 规格报价，请到 1688 后台修改。</p>}
         {summary && !summary.ok && <p className="pp-hint">读取平台报价失败：{summary.error}。仍可编辑，提交时会再次校验。</p>}
 
         <div className="pp-spec-list">
@@ -572,7 +580,7 @@ function PriceEditorModal({ open, productId, group, systemProducts, onClose, onN
                     event.preventDefault();
                     setInputs((current) => ({ ...current, [row.id]: next }));
                   }}
-                  disabled={tierLocked || noSpec}
+                  disabled={locked || noSpec}
                   aria-label={`${row.specification || '无规格'} 新价格（元）`}
                 />
               </div>

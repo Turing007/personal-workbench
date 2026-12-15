@@ -278,12 +278,15 @@ describe('批量改价护栏与审计', () => {
         async getLogistics() { return ''; },
         async getProductPriceSummary(productId) {
           return {
-            skus: productId === '9001' ? [{ specId: 'SPEC-1', priceCents: 9800 }] : [{ specId: 'SPEC-2', priceCents: 500 }],
+            skus: productId === '9001'
+              ? [{ specId: 'SPEC-1', priceCents: 9800, amountOnSale: 50 }]
+              : [{ specId: 'SPEC-2', priceCents: 500, amountOnSale: 20 }],
             minOrderQuantity: 2,
             tierCount: 1,
+            quoteType: 1,
           };
         },
-        async updateProductPriceRange(input) {
+        async updateProductSkuPrices(input) {
           return input.productId === '9002' ? { success: false, error: '修改商品失败。' } : { success: true, error: '' };
         },
       }),
@@ -305,13 +308,13 @@ describe('批量改价护栏与审计', () => {
     ]);
   });
 
-  it('整表替换语义：提交带上同商品其它规格当前价；多阶梯拒绝', async () => {
+  it('sku_price 全量提交：带上同商品其它规格当前价与可售数量；多阶梯/非规格报价拒绝', async () => {
     const database = freshDatabase();
     const settingsRepository = new SettingsRepository(database);
     settingsRepository.savePlatform1688Settings({ appKey: 'key', appSecret: 'secret', enabled: true });
     const a = Number(database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-A', '甲', 1000, 't', 't')").run().lastInsertRowid);
     database.prepare("INSERT INTO platform_product_skus (product_id, spec_id, title, price_cents, created_at, updated_at) VALUES ('9001', 'SPEC-B', '乙', 2000, 't', 't')").run();
-    let captured: Array<Array<{ specId: string; priceCents: number }>> = [];
+    let captured: Array<{ productId: string; entries: Array<{ specId: string; amountOnSale: number; priceCents: number }> }> = [];
     const service = new Platform1688SyncService({
       database,
       repositories: createRepositories(database),
@@ -320,20 +323,31 @@ describe('批量改价护栏与审计', () => {
         async listOrders() { return { orders: [], total: 0 }; },
         async getLogistics() { return ''; },
         async getProductPriceSummary() {
-          return { skus: [{ specId: 'SPEC-A', priceCents: 1000 }, { specId: 'SPEC-B', priceCents: 2000 }], minOrderQuantity: 2, tierCount: 1 };
+          return {
+            skus: [
+              { specId: 'SPEC-A', priceCents: 1000, amountOnSale: 11 },
+              { specId: 'SPEC-B', priceCents: 2000, amountOnSale: 22 },
+            ],
+            minOrderQuantity: 2,
+            tierCount: 1,
+            quoteType: 1,
+          };
         },
-        async updateProductPriceRange(input) {
-          captured.push(input.entries);
+        async updateProductSkuPrices(input) {
+          captured.push(input);
           return { success: true, error: '' };
         },
       }),
     });
     await service.batchPriceChange({ items: [{ skuRowId: a, newPriceCents: 1500 }], confirm: true, createdBy: 'admin' });
-    // 第一步改目标规格，第二步用原最低档（SPEC-A 1000）恢复起批价。
-    expect(captured).toEqual([
-      [{ specId: 'SPEC-A', startQuantity: 2, priceCents: 1500 }],
-      [{ specId: 'SPEC-A', startQuantity: 2, priceCents: 1000 }],
-    ]);
+    // 一次调用提交全量规格：目标规格新价，其余保持当前价；amountOnSale 原样带回，不再有「恢复起批价」第二步。
+    expect(captured).toEqual([{
+      productId: '9001',
+      entries: [
+        { specId: 'SPEC-A', amountOnSale: 11, priceCents: 1500 },
+        { specId: 'SPEC-B', amountOnSale: 22, priceCents: 2000 },
+      ],
+    }]);
     // 多阶梯商品拒绝
     const multi = new Platform1688SyncService({
       database,
@@ -342,13 +356,30 @@ describe('批量改价护栏与审计', () => {
       sourceFactory: () => ({
         async listOrders() { return { orders: [], total: 0 }; },
         async getLogistics() { return ''; },
-        async getProductPriceSummary() { return { skus: [{ specId: 'SPEC-A', priceCents: 1000 }], minOrderQuantity: 2, tierCount: 3 }; },
-        async updateProductPriceRange() { return { success: true, error: '' }; },
+        async getProductPriceSummary() { return { skus: [{ specId: 'SPEC-A', priceCents: 1000, amountOnSale: 11 }], minOrderQuantity: 2, tierCount: 3, quoteType: 1 }; },
+        async updateProductSkuPrices() { return { success: true, error: '' }; },
       }),
     });
     const result = await multi.batchPriceChange({ items: [{ skuRowId: a, newPriceCents: 1600 }], confirm: true, createdBy: 'admin' });
     expect(result.results[0].success).toBe(false);
     expect(result.results[0].error).toMatch(/多阶梯/);
+    // 非 SKU 规格报价（如 quoteType=2 区间报价）明确拒绝，不假装成功
+    let rangeWrites = 0;
+    const range = new Platform1688SyncService({
+      database,
+      repositories: createRepositories(database),
+      settingsRepository,
+      sourceFactory: () => ({
+        async listOrders() { return { orders: [], total: 0 }; },
+        async getLogistics() { return ''; },
+        async getProductPriceSummary() { return { skus: [{ specId: 'SPEC-A', priceCents: 1000, amountOnSale: 11 }], minOrderQuantity: 2, tierCount: 1, quoteType: 2 }; },
+        async updateProductSkuPrices() { rangeWrites += 1; return { success: true, error: '' }; },
+      }),
+    });
+    const rangeResult = await range.batchPriceChange({ items: [{ skuRowId: a, newPriceCents: 1700 }], confirm: true, createdBy: 'admin' });
+    expect(rangeResult.results[0].success).toBe(false);
+    expect(rangeResult.results[0].error).toMatch(/SKU 规格报价/);
+    expect(rangeWrites).toBe(0);
   });
 
   it('调价原因写入审计；演练模式不调平台写接口但更新本地价', async () => {
@@ -367,8 +398,8 @@ describe('批量改价护栏与审计', () => {
       sourceFactory: () => ({
         async listOrders() { return { orders: [], total: 0 }; },
         async getLogistics() { return ''; },
-        async getProductPriceSummary() { return { skus: [{ specId: 'SPEC-A', priceCents: 1000 }], minOrderQuantity: 2, tierCount: 1 }; },
-        async updateProductPriceRange() { writes += 1; return { success: true, error: '' }; },
+        async getProductPriceSummary() { return { skus: [{ specId: 'SPEC-A', priceCents: 1000, amountOnSale: 11 }], minOrderQuantity: 2, tierCount: 1, quoteType: 1 }; },
+        async updateProductSkuPrices() { writes += 1; return { success: true, error: '' }; },
       }),
     });
     const result = await service.batchPriceChange({ items: [{ skuRowId: a, newPriceCents: 1200 }], confirm: true, createdBy: 'admin', note: '清库存' });
@@ -384,9 +415,11 @@ describe('批量改价护栏与审计', () => {
     expect(history[0]).toMatchObject({ new_price_cents: 1200, note: '清库存' });
   });
 
-  it('真实客户端 + 假传输层：取报价与回写都走 Platform1688Client 的绑定方法（不丢 this）', async () => {
-    // 回归：方法曾被直接取出当函数调用，Platform1688Client 内部 this.call 丢失，
+  it('真实客户端 + 假传输层：绑定方法不丢 this，且按 quoteType=1 走 sku_price 全量 skuPrice', async () => {
+    // 回归一：方法曾被直接取出当函数调用，Platform1688Client 内部 this.call 丢失，
     // 线上报 Cannot read properties of undefined (reading 'call')；mock 源没有 this，只有真实客户端能抓到。
+    // 回归二：sku_price_range + productPriceRange 对 SKU 规格报价商品（quoteType=1）返回 success
+    // 但价格纹丝不动（2026-12-14 假成功）；必须用 sku_price + skuPrice[{specId, amountOnSale, price}]。
     const database = freshDatabase();
     const settingsRepository = new SettingsRepository(database);
     settingsRepository.savePlatform1688Settings({ appKey: 'key', appSecret: 'secret', enabled: true });
@@ -397,9 +430,14 @@ describe('批量改价护栏与审计', () => {
     const transport = async (url: string): Promise<unknown> => {
       calls.push(url);
       if (url.includes('alibaba.product.get')) {
-        return { productInfo: { saleInfo: { minOrderQuantity: 2, priceRanges: [{ startQuantity: 2 }] }, skuInfos: [{ specId: 'SPEC-1', price: 100.5 }] } };
+        return {
+          productInfo: {
+            saleInfo: { quoteType: 1, minOrderQuantity: 2, priceRanges: [{ startQuantity: 2 }] },
+            skuInfos: [{ specId: 'SPEC-1', price: 100.5, amountOnSale: 33 }],
+          },
+        };
       }
-      if (url.includes('alibaba.product.price.update')) return { success: true };
+      if (url.includes('alibaba.product.price.update')) return { productId: 965606647942, success: true };
       return {};
     };
     const service = new Platform1688SyncService({
@@ -408,10 +446,24 @@ describe('批量改价护栏与审计', () => {
       settingsRepository,
       sourceFactory: () => new Platform1688Client({ appKey: 'key', appSecret: 'secret', accessToken: 'token' }, transport),
     });
+    const summary = await service.getPriceSummary('965606647942');
+    expect(summary).toMatchObject({
+      ok: true,
+      quoteType: 1,
+      tierCount: 1,
+      minOrderQuantity: 2,
+      skus: [{ specId: 'SPEC-1', priceCents: 10050, amountOnSale: 33 }],
+    });
     const result = await service.batchPriceChange({ items: [{ skuRowId: row, newPriceCents: 10200 }], confirm: true, createdBy: 'admin' });
     expect(result.results).toEqual([{ skuRowId: row, success: true, error: '' }]);
-    // 第一步改目标规格，第二步用原最低档恢复起批价。
-    expect(calls.filter((url) => url.includes('alibaba.product.price.update')).length).toBe(2);
+    const updateUrls = calls.filter((url) => url.includes('alibaba.product.price.update'));
+    expect(updateUrls.length).toBe(1);
+    const updateUrl = new URL(updateUrls[0]);
+    expect(updateUrl.searchParams.get('modifyType')).toBe('sku_price');
+    expect(JSON.parse(updateUrl.searchParams.get('skuPrice') ?? '[]')).toEqual([
+      { specId: 'SPEC-1', amountOnSale: 33, price: 102 },
+    ]);
+    expect(updateUrl.searchParams.get('productPriceRange')).toBeNull();
     expect(database.prepare('SELECT price_cents FROM platform_product_skus WHERE id = ?').get(row)).toEqual({ price_cents: 10200 });
   });
 });

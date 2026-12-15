@@ -222,45 +222,63 @@ export class Platform1688Client {
   }
 
   /**
-   * 读取商品当前报价结构（改价前快照用）：各规格当前价、起批量、阶梯数。
+   * 读取商品当前报价结构（改价前快照用）：各规格价格与可售数量、起批量、阶梯数、报价类型。
+   * quoteType：0=普通报价、1=SKU规格报价、2/3=SKU区间报价；本店商品是 1，改价走 sku_price。
    * 阶梯数 >1 的商品不允许批量改价（整表替换会压平阶梯）。
    */
-  async getProductPriceSummary(productId: string): Promise<{ skus: Array<{ specId: string; priceCents: number }>; minOrderQuantity: number; tierCount: number }> {
+  async getProductPriceSummary(productId: string): Promise<{
+    skus: Array<{ specId: string; priceCents: number; amountOnSale: number }>;
+    minOrderQuantity: number;
+    tierCount: number;
+    quoteType: number;
+  }> {
     const result = await this.call('alibaba.product.get', { productID: productId, webSite: '1688' }, 'com.alibaba.product');
     const info = (result.productInfo ?? result) as Record<string, unknown>;
     const saleInfo = (info.saleInfo ?? {}) as Record<string, unknown>;
     const ranges = Array.isArray(saleInfo.priceRanges) ? saleInfo.priceRanges as Array<Record<string, unknown>> : [];
     const skus = (Array.isArray(info.skuInfos) ? info.skuInfos as Array<Record<string, unknown>> : [])
-      .map((sku) => ({ specId: String(sku.specId ?? '').trim(), priceCents: toCents(sku.price) }))
+      .map((sku) => ({
+        specId: String(sku.specId ?? '').trim(),
+        priceCents: toCents(sku.price),
+        amountOnSale: Math.max(0, Math.trunc(Number(sku.amountOnSale ?? 0) || 0)),
+      }))
       .filter((sku) => sku.specId);
     return {
       skus,
       minOrderQuantity: Math.max(1, Math.trunc(Number(saleInfo.minOrderQuantity ?? 1) || 1)),
       tierCount: ranges.length,
+      quoteType: Math.trunc(Number(saleInfo.quoteType ?? -1)),
     };
   }
 
   /**
-   * 回写商品规格售价（alibaba.product.price.update，「单独修改商品价格」）。
-   * 实测语义（2026-12-10）：本店商品为 sku 阶梯价，modifyType=sku_price_range，
-   * productPriceRange=[{specId, startQuantity, price}] 为**整表替换**——
-   * 必须带上该商品全部规格的当前价，只改目标规格，否则会顶掉其它规格/阶梯。
+   * 回写规格售价（alibaba.product.price.update，「单独修改商品价格」）。
+   * 官方参数表（2026-12-15 核对）：modifyType 必须匹配商品报价类型——
+   * sku_price=SKU规格报价（quoteType=1），传 skuPrice[{specId, amountOnSale, price}]；
+   * sku_price_range=SKU阶梯价，传 productPriceRange[{startQuantity, price}]（模型里没有 specId）；
+   * none_sku_price/none_sku_price_range=无规格商品的单价/阶梯价。
+   * 本店商品是 SKU 规格报价：必须走 sku_price，全量带上该商品所有规格（目标规格新价、
+   * 其余当前价；amountOnSale 原样带回不动库存）。2026-12-14 曾用 sku_price_range 提交，
+   * specId 被忽略、接口仍返回 success，价格纹丝不动——不要再改回区间类型。
    */
-  async updateProductPriceRange(input: {
+  async updateProductSkuPrices(input: {
     productId: string;
-    entries: Array<{ specId: string; startQuantity: number; priceCents: number }>;
+    entries: Array<{ specId: string; amountOnSale: number; priceCents: number }>;
   }): Promise<{ success: boolean; error: string }> {
     const result = await this.call('alibaba.product.price.update', {
       productId: input.productId,
-      modifyType: 'sku_price_range',
-      productPriceRange: JSON.stringify(input.entries.map((entry) => ({
+      modifyType: 'sku_price',
+      skuPrice: JSON.stringify(input.entries.map((entry) => ({
         specId: entry.specId,
-        startQuantity: entry.startQuantity,
+        amountOnSale: Math.max(0, Math.trunc(entry.amountOnSale)),
         price: Number((entry.priceCents / 100).toFixed(2)),
       }))),
     }, 'com.alibaba.product');
     const success = result.success === true;
-    return { success, error: success ? '' : String(result.errorMsg ?? result.error_message ?? '平台返回失败') };
+    if (success) return { success, error: '' };
+    const message = String(result.errorMsg ?? result.error_message ?? '平台返回失败');
+    const code = result.errorCode != null ? `（${String(result.errorCode)}）` : '';
+    return { success, error: `${message}${code}` };
   }
 
   /** 拉取本店商品列表（alibaba.product.list.get，实测 2026-12-09），展开为 SKU 行。 */

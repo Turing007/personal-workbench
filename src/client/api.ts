@@ -2130,13 +2130,15 @@ export function listPlatform1688Products() {
   return request<PlatformProductSkuRow[]>('/api/platform/1688/products');
 }
 
-/** 改价弹窗顶部：商品当前起批量、阶梯数与各规格平台价（只读，读失败时 ok=false）。 */
+/** 改价弹窗顶部：商品当前起批量、阶梯数、报价类型与各规格平台价（只读，读失败时 ok=false）。 */
 export interface PlatformProductPriceSummary {
   ok: boolean;
   error: string;
   skus: Array<{ specId: string; priceCents: number }>;
   minOrderQuantity: number;
   tierCount: number;
+  /** 商品报价类型：1=SKU规格报价（可在线改价）；其它=不支持；-1=未知（读取失败）。 */
+  quoteType: number;
 }
 
 export function getPlatform1688PriceSummary(productId: string) {

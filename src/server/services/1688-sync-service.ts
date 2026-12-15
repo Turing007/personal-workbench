@@ -19,8 +19,16 @@ export interface PlatformOrderSource {
   listOrders(options?: ListOrdersOptions): Promise<{ orders: PlatformOrder[]; total: number }>;
   getLogistics(orderId: string): Promise<string>;
   listProducts?(options?: { pageNo?: number; pageSize?: number }): Promise<{ skus: PlatformProductSkuSource[]; total: number }>;
-  getProductPriceSummary?(productId: string): Promise<{ skus: Array<{ specId: string; priceCents: number }>; minOrderQuantity: number; tierCount: number }>;
-  updateProductPriceRange?(input: { productId: string; entries: Array<{ specId: string; startQuantity: number; priceCents: number }> }): Promise<{ success: boolean; error: string }>;
+  getProductPriceSummary?(productId: string): Promise<{
+    skus: Array<{ specId: string; priceCents: number; amountOnSale: number }>;
+    minOrderQuantity: number;
+    tierCount: number;
+    quoteType: number;
+  }>;
+  updateProductSkuPrices?(input: {
+    productId: string;
+    entries: Array<{ specId: string; amountOnSale: number; priceCents: number }>;
+  }): Promise<{ success: boolean; error: string }>;
 }
 
 export interface SyncServiceOptions {
@@ -219,8 +227,9 @@ export class Platform1688SyncService {
   }
 
   /**
-   * 批量回写 1688 规格售价。护栏：必须显式 confirm；改价前旧价落审计表；
-   * 逐条提交、单条失败不中断其余；成功才更新本地价。
+   * 批量回写 1688 规格售价。护栏：必须显式 confirm；改价前旧价落审计表。
+   * 按商品一次提交全量 skuPrice（modifyType=sku_price，amountOnSale 原样带回不动库存），
+   * 只支持 SKU 规格报价（quoteType=1）；失败不中断其余；成功才更新本地价。
    */
   async batchPriceChange(input: {
     items: Array<{ skuRowId: number; newPriceCents: number }>;
@@ -237,15 +246,15 @@ export class Platform1688SyncService {
     const dryRun = this.options.priceDryRun === true;
     // 必须绑定到 source：Platform1688Client 的方法内部用 this.call 发请求，
     // 直接取出来当函数调用会丢 this（线上实测报 Cannot read properties of undefined (reading 'call')）。
-    const updatePriceRange = source.updateProductPriceRange?.bind(source);
+    const updateSkuPrices = source.updateProductSkuPrices?.bind(source);
     const getPriceSummary = source.getProductPriceSummary?.bind(source);
-    if (!dryRun && (!updatePriceRange || !getPriceSummary)) throw new Error('当前来源不支持改价');
+    if (!dryRun && (!updateSkuPrices || !getPriceSummary)) throw new Error('当前来源不支持改价');
     // 演练模式不会走到下面，但类型上仍需收窄成非空。
-    if (!updatePriceRange || !getPriceSummary) return { batchId: `B${Date.now()}`, dryRun, results: [] };
+    if (!updateSkuPrices || !getPriceSummary) return { batchId: `B${Date.now()}`, dryRun, results: [] };
     const note = (input.note ?? '').trim().slice(0, 200);
     const batchId = `B${Date.now()}`;
     const results: Array<{ skuRowId: number; success: boolean; error: string }> = [];
-    // 按商品分组：productPriceRange 为整表替换，必须整组提交以保留其它规格当前价。
+    // 按商品分组：sku_price 提交该商品全部规格（目标规格新价、其余当前价）。
     const byProduct = new Map<string, Array<{ row: { id: number; product_id: string; spec_id: string; price_cents: number | null }; newPriceCents: number; auditId: number }>>();
     for (const item of input.items) {
       const row = this.repo.getSkuRow(item.skuRowId);
@@ -283,56 +292,71 @@ export class Platform1688SyncService {
       return { batchId, dryRun, results };
     }
     for (const [productId, group] of byProduct) {
-      let summary: { skus: Array<{ specId: string; priceCents: number }>; minOrderQuantity: number; tierCount: number };
+      const failAll = (message: string) => {
+        for (const entry of group) {
+          this.repo.finishPriceChange(entry.auditId, 'failed', message);
+          results.push({ skuRowId: entry.row.id, success: false, error: message });
+        }
+      };
+      let summary: {
+        skus: Array<{ specId: string; priceCents: number; amountOnSale: number }>;
+        minOrderQuantity: number;
+        tierCount: number;
+        quoteType: number;
+      };
       try {
         summary = await getPriceSummary(productId);
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        for (const entry of group) {
-          this.repo.finishPriceChange(entry.auditId, 'failed', message);
-          results.push({ skuRowId: entry.row.id, success: false, error: message });
-        }
+        failAll(error instanceof Error ? error.message : String(error));
+        continue;
+      }
+      if (summary.quoteType !== 1) {
+        failAll(`该商品不是 SKU 规格报价（quoteType=${summary.quoteType}），暂不支持在线改价，请到 1688 后台修改`);
         continue;
       }
       if (summary.tierCount > 1) {
-        for (const entry of group) {
-          const message = '多阶梯商品暂不支持批量改价（整表替换会压平阶梯）';
+        failAll('多阶梯商品暂不支持批量改价（整表替换会压平阶梯）');
+        continue;
+      }
+      if (!summary.skus.length) {
+        failAll('平台未返回该商品的规格报价，请先同步 1688 商品后重试');
+        continue;
+      }
+      const platformSkus = new Map(summary.skus.map((sku) => [sku.specId, sku]));
+      const applicable: typeof group = [];
+      for (const entry of group) {
+        if (platformSkus.has(entry.row.spec_id)) {
+          applicable.push(entry);
+        } else {
+          const message = '平台未找到该规格的报价，请先同步 1688 商品后重试';
           this.repo.finishPriceChange(entry.auditId, 'failed', message);
           results.push({ skuRowId: entry.row.id, success: false, error: message });
         }
-        continue;
       }
-      // 实测语义：单规格条目只改该规格价，但会顶掉商品级起批价；
-      // 故逐目标规格写完后，立即用原最低档恢复起批价（两步法，已无变化验证）。
-      const cheapest = summary.skus.reduce((a, b) => (b.priceCents < a.priceCents ? b : a), summary.skus[0]);
-      for (const entry of group) {
-        let outcome: { success: boolean; error: string };
-        try {
-          outcome = await updatePriceRange({
-            productId,
-            entries: [{ specId: entry.row.spec_id, startQuantity: summary.minOrderQuantity, priceCents: entry.newPriceCents }],
-          });
-        } catch (error) {
-          outcome = { success: false, error: error instanceof Error ? error.message : String(error) };
-        }
-        if (outcome.success) {
+      if (!applicable.length) continue;
+      const targets = new Map(applicable.map((entry) => [entry.row.spec_id, entry.newPriceCents]));
+      // 全量 SKU：目标规格用新价，其它保持当前价；amountOnSale 原样带回，不改动可售库存。
+      const entries = summary.skus.map((sku) => ({
+        specId: sku.specId,
+        amountOnSale: sku.amountOnSale,
+        priceCents: targets.get(sku.specId) ?? sku.priceCents,
+      }));
+      let outcome: { success: boolean; error: string };
+      try {
+        outcome = await updateSkuPrices({ productId, entries });
+      } catch (error) {
+        outcome = { success: false, error: error instanceof Error ? error.message : String(error) };
+      }
+      if (outcome.success) {
+        for (const entry of applicable) {
           this.repo.updateSkuLocalPrice(entry.row.id, entry.newPriceCents);
           this.repo.finishPriceChange(entry.auditId, 'success', '');
           results.push({ skuRowId: entry.row.id, success: true, error: '' });
-        } else {
+        }
+      } else {
+        for (const entry of applicable) {
           this.repo.finishPriceChange(entry.auditId, 'failed', outcome.error);
           results.push({ skuRowId: entry.row.id, success: false, error: outcome.error });
-        }
-      }
-      // 恢复商品级起批价为改价前的最低档，避免展示价被顶掉。
-      if (cheapest) {
-        try {
-          await updatePriceRange({
-            productId,
-            entries: [{ specId: cheapest.specId, startQuantity: summary.minOrderQuantity, priceCents: cheapest.priceCents }],
-          });
-        } catch {
-          // 恢复失败不推翻已成功的改价；留待人工核对（审计表有旧价）。
         }
       }
     }
@@ -348,25 +372,27 @@ export class Platform1688SyncService {
   }
 
   /**
-   * 读取商品当前报价结构（只读），供改价弹窗显示起批量与阶梯数。
-   * 读失败不抛错：弹窗仍可编辑，提交时服务端还会再校验一次阶梯。
+   * 读取商品当前报价结构（只读），供改价弹窗显示起批量、阶梯数与报价类型。
+   * 读失败不抛错：弹窗仍可编辑，提交时服务端还会再校验一次。
+   * quoteType：1=SKU规格报价（可在线改价）；其它值不支持；-1=未知（读取失败）。
    */
   async getPriceSummary(productId: string): Promise<{
     ok: boolean;
     error: string;
-    skus: Array<{ specId: string; priceCents: number }>;
+    skus: Array<{ specId: string; priceCents: number; amountOnSale: number }>;
     minOrderQuantity: number;
     tierCount: number;
+    quoteType: number;
   }> {
     const settings = this.options.settingsRepository.getPlatform1688Settings();
-    if (!settings.appKey || !settings.appSecret) return { ok: false, error: '未配置 1688 凭据', skus: [], minOrderQuantity: 1, tierCount: 0 };
+    if (!settings.appKey || !settings.appSecret) return { ok: false, error: '未配置 1688 凭据', skus: [], minOrderQuantity: 1, tierCount: 0, quoteType: -1 };
     const source = this.buildSource();
-    if (!source.getProductPriceSummary) return { ok: false, error: '当前来源不支持读取报价', skus: [], minOrderQuantity: 1, tierCount: 0 };
+    if (!source.getProductPriceSummary) return { ok: false, error: '当前来源不支持读取报价', skus: [], minOrderQuantity: 1, tierCount: 0, quoteType: -1 };
     try {
       const summary = await source.getProductPriceSummary(productId);
       return { ok: true, error: '', ...summary };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error), skus: [], minOrderQuantity: 1, tierCount: 0 };
+      return { ok: false, error: error instanceof Error ? error.message : String(error), skus: [], minOrderQuantity: 1, tierCount: 0, quoteType: -1 };
     }
   }
 
