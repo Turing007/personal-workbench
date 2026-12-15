@@ -696,6 +696,8 @@ export interface ApiMergeCandidate {
   received_cents?: number;
   item_count: number;
   total_quantity: number;
+  /** 剩余待发数量（订单数量 - 已发数量）；发货中候选用于显示待发尾数。 */
+  remaining_quantity?: number;
   total_boxes: number;
 }
 

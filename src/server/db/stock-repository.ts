@@ -4,7 +4,7 @@ import { withTransaction } from './connection.js';
 export interface StockPreparationRow extends Record<string, unknown> {
   order_id: number;
   order_item_id: number;
-  /** 订单原数量；待备数量按 quantity - confirmed_quantity 计算。 */
+  /** 剩余待发数量（订单原数量 - 已发数量）；待备数量再按 quantity - confirmed_quantity 计算。 */
   quantity: number;
   confirmed_quantity: number;
   item_name: string;
@@ -25,13 +25,14 @@ export class StockRepository {
   constructor(private readonly database: DatabaseSync) {}
 
   /**
-   * 待备货订单里仍有剩余数量的明细（含未关联客户产品/系统产品的行）。
-   * 已备数量从订单原数量里扣掉后为 0 的行不再出现；订单本身仍留在待备货，直到全部产品备齐。
+   * 待备货订单里仍有剩余待备数量的明细（含未关联客户产品/系统产品的行）。
+   * 口径：待备基数 = 订单数量 - 已发数量；备货表显示再扣已确认备货数量。
+   * 已备数量从基数里扣掉后为 0 的行不再出现；订单本身仍留在待备货，直到全部产品备齐。
    */
   listPendingStockItems(date?: string, channel?: string): StockPreparationRow[] {
     const clauses = [
       "o.status = 'pending_stock'",
-      'oi.quantity - COALESCE(oi.stock_confirmed_quantity, 0) > 0',
+      'oi.quantity - COALESCE(oi.shipped_quantity, 0) - COALESCE(oi.stock_confirmed_quantity, 0) > 0',
       // 行级「需备货」开关：有库存直发的行跳过备货。
       'COALESCE(oi.needs_stock, 1) = 1',
       // 平台单只有待付款/待发货才备货；取消/关闭/已完成/已发货等状态只显示不备货。
@@ -50,7 +51,7 @@ export class StockRepository {
       SELECT
         o.id AS order_id,
         oi.id AS order_item_id,
-        oi.quantity AS quantity,
+        MAX(oi.quantity - COALESCE(oi.shipped_quantity, 0), 0) AS quantity,
         COALESCE(oi.stock_confirmed_quantity, 0) AS confirmed_quantity,
         oi.name AS item_name,
         oi.specification AS item_specification,
@@ -73,8 +74,8 @@ export class StockRepository {
   }
 
   /**
-   * 备货确认可分配的订单行：只取待备货、需备货、还有剩余数量的行，
-   * 按下单时间从早到晚排序（补录单按补录的下单时间）。
+   * 备货确认可分配的订单行：只取待备货、需备货、还有剩余待备数量的行，
+   * 数量口径同样按「订单数量 - 已发数量」；按下单时间从早到晚排序（补录单按补录的下单时间）。
    */
   listConfirmableRows(orderItemIds: number[], specification?: string): Array<{
     order_item_id: number;
@@ -93,7 +94,8 @@ export class StockRepository {
       parameters.push(specification);
     }
     return this.database.prepare(`
-      SELECT oi.id AS order_item_id, oi.order_id, oi.quantity,
+      SELECT oi.id AS order_item_id, oi.order_id,
+        MAX(oi.quantity - COALESCE(oi.shipped_quantity, 0), 0) AS quantity,
         COALESCE(oi.stock_confirmed_quantity, 0) AS confirmed_quantity,
         oi.specification AS item_specification
       FROM order_items oi
@@ -101,7 +103,7 @@ export class StockRepository {
       WHERE oi.id IN (${placeholders})
         AND o.status = 'pending_stock'
         AND COALESCE(oi.needs_stock, 1) = 1
-        AND oi.quantity - COALESCE(oi.stock_confirmed_quantity, 0) > 0
+        AND oi.quantity - COALESCE(oi.shipped_quantity, 0) - COALESCE(oi.stock_confirmed_quantity, 0) > 0
         ${specClause}
       ORDER BY o.ordered_at, o.id, oi.sort_order, oi.id
     `).all(...parameters) as Array<{
@@ -148,7 +150,8 @@ export class StockRepository {
     if (!valid.length) return [];
     const placeholders = valid.map(() => '?').join(',');
     return this.database.prepare(`
-      SELECT id, order_id, quantity,
+      SELECT id, order_id,
+        MAX(quantity - COALESCE(shipped_quantity, 0), 0) AS quantity,
         COALESCE(stock_confirmed_quantity, 0) AS confirmed_quantity,
         stock_confirmed_at
       FROM order_items WHERE id IN (${placeholders})
@@ -192,7 +195,7 @@ export class StockRepository {
         LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
         LEFT JOIN products p ON p.id = COALESCE(cp.system_product_id, oi.product_id)
         WHERE oi.id IN (${placeholders})
-          AND oi.quantity - COALESCE(oi.stock_confirmed_quantity, 0) > 0
+          AND oi.quantity - COALESCE(oi.shipped_quantity, 0) - COALESCE(oi.stock_confirmed_quantity, 0) > 0
           AND o.status = 'pending_stock'
       `).all(...ids) as Array<{ cp_id: number | null; product_id: number | null }>;
       const customerProductIds = [...new Set(rows.map((row) => row.cp_id))].filter((id): id is number => id != null);
@@ -215,11 +218,15 @@ export class StockRepository {
     });
   }
 
-  /** 订单所有产品行的已备数量是否都达到订单数量；没有产品行的订单不算备齐。 */
+  /**
+   * 订单所有产品行的已备数量是否都达到剩余待备基数（订单数量 - 已发数量）；
+   * 已全部发完或数量为 0 的行视为无需备货；没有产品行的订单不算备齐。
+   */
   isOrderFullyConfirmed(orderId: number): boolean {
     const row = this.database.prepare(`
       SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN quantity <= 0 OR COALESCE(stock_confirmed_quantity, 0) >= quantity THEN 1 ELSE 0 END), 0) AS confirmed
+        COALESCE(SUM(CASE WHEN quantity - COALESCE(shipped_quantity, 0) <= 0
+          OR COALESCE(stock_confirmed_quantity, 0) >= quantity - COALESCE(shipped_quantity, 0) THEN 1 ELSE 0 END), 0) AS confirmed
       FROM order_items WHERE order_id = ?
     `).get(orderId) as { total?: unknown; confirmed?: unknown } | undefined;
     const total = Number(row?.total ?? 0);

@@ -135,7 +135,7 @@ export default function OrderMergeModal({ open, order, presetOrders, onClose, on
         <Merge size={15} />
         <span>{childMode
           ? `只能合并同一主单下的子单。合并后产品回到主单，子单归档；财务和单号仍挂主单 ${order.orderNo}。`
-          : '只能合并同客户、同渠道、同收件信息的未发货订单。合并后产品、金额和箱唛都由主单承载，所有相关订单回到待备货，标贴会冲销后重新扣减。'}</span>
+          : '只能合并同客户、同渠道、同收件信息的未发货或发货中订单。合并后产品、金额和箱唛都由主单承载，所有相关订单回到待备货，已发货记录改挂主单，箱唛按剩余待发数量重出，标贴会冲销后重新扣减。'}</span>
       </div>
       {loading ? <div className="table-state">正在查找可合并订单…</div> : !canMerge ? <>
         <div className="order-merge-blocked">{reason || '当前订单不能合并'}</div>
@@ -176,7 +176,7 @@ export default function OrderMergeModal({ open, order, presetOrders, onClose, on
                   {childMode && <span className="split-child-badge">{childBadge(candidate.split_child_index)}</span>}
                   <span className="badge badge-neutral">{ORDER_STATUS_LABELS_WITH_DRAFT[candidate.status] ?? candidate.status}</span>
                 </strong>
-                <span>{candidate.customer_name || '临时客户'} · {candidate.recipient_name || '未填收件人'} · {candidate.ordered_at?.slice(0, 10)} · {candidate.item_count} 行 / {candidate.total_quantity} 件</span>
+                <span>{candidate.customer_name || '临时客户'} · {candidate.recipient_name || '未填收件人'} · {candidate.ordered_at?.slice(0, 10)} · {candidate.item_count} 行 / {candidate.status === 'shipping' && candidate.remaining_quantity != null ? `共 ${candidate.total_quantity} 件 · 待发 ${candidate.remaining_quantity} 件` : `${candidate.total_quantity} 件`}</span>
               </div>
               <div className="order-merge-money">
                 {childMode ? <>
@@ -195,7 +195,7 @@ export default function OrderMergeModal({ open, order, presetOrders, onClose, on
                 </label>}
             </div>;
           })}
-          {!candidates.length && <div className="table-state">{childMode ? '没有其他可合并子单；可单独把当前子单合并回主单。' : '没有找到同客户、同渠道、同收件信息的其他未发货订单。'}</div>}
+          {!candidates.length && <div className="table-state">{childMode ? '没有其他可合并子单；可单独把当前子单合并回主单。' : '没有找到同客户、同渠道、同收件信息的其他未发货或发货中订单。'}</div>}
         </div>
         <div className="order-split-summary">
           <div><span>{childMode ? '合并子单' : '合并订单'}</span><strong>{selectedCount} 张</strong></div>

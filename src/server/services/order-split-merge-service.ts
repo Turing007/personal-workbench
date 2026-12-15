@@ -35,8 +35,10 @@ const SPLIT_SOURCE_STATUSES = new Set([
   'ship_pending',
 ]);
 
-/** 合并只拒绝已归档、已取消、发货中和已发货；其余未发货状态允许重排。 */
-const MERGE_REJECTED_STATUSES = new Set(['merged', 'merged_back', 'split', 'cancelled', 'shipping', 'shipped']);
+/** 合并只拒绝已归档、已取消和已发货；发货中（已部分发货，仍有尾数）可合并后重走备货/打包。 */
+const MERGE_REJECTED_STATUSES = new Set(['merged', 'merged_back', 'split', 'cancelled', 'shipped']);
+/** 子单并回主单仍不接受发货中的子单/主单（有发货记录，主单不能变发货中）。 */
+const MERGE_CHILD_REJECTED_STATUSES = new Set([...MERGE_REJECTED_STATUSES, 'shipping']);
 
 type OrderDetail = Record<string, unknown>;
 type OrderItemRow = Record<string, unknown>;
@@ -103,6 +105,9 @@ function itemInput(row: OrderItemRow, quantity: number): OrderItemInput {
     labelRequirement: text(row.label_requirement),
     isAccessory: numberValue(row.is_accessory) === 1,
     imageRelativePath: row.image_relative_path == null ? null : text(row.image_relative_path) || null,
+    platformSpecId: text(row.platform_spec_id),
+    platformProductId: text(row.platform_product_id),
+    needsStock: row.needs_stock == null ? true : numberValue(row.needs_stock) === 1,
   };
 }
 
@@ -260,7 +265,14 @@ export class OrderSplitMergeService {
           if (MERGE_REJECTED_STATUSES.has(status)) {
             throw new Error(`订单 ${text(detail.order_no)} 当前状态不能合并`);
           }
-          this.assertNoShipment(ids[index], itemsOf(detail), '合并');
+          if (status === 'shipping') {
+            // 发货中：允许已有发货记录，但必须是还有剩余尾数的部分发货单。
+            if (!itemsOf(detail).some((row) => numberValue(row.quantity) - numberValue(row.shipped_quantity) > 0)) {
+              throw new Error(`订单 ${text(detail.order_no)} 已全部发完，不能参与合并`);
+            }
+          } else {
+            this.assertNoShipment(ids[index], itemsOf(detail), '合并');
+          }
           if (detail.finance_master_order_id != null || detail.merged_into_order_id != null) {
             throw new Error(`订单 ${text(detail.order_no)} 已关联拆分/合并单，不能再合并`);
           }
@@ -281,11 +293,19 @@ export class OrderSplitMergeService {
         // 主单产品行在前，其余订单按传入顺序并入；各自价格、成本、备注和包装快照保持原样。
         const orderedDetails = [master, ...rows.filter((_, index) => ids[index] !== masterOrderId)];
         const mergedItems: OrderItemInput[] = [];
+        const oldRowsInOrder: OrderItemRow[] = [];
+        const shippedByOldItem = new Map<number, number>();
         for (const detail of orderedDetails) {
           for (const row of itemsOf(detail)) {
             mergedItems.push(itemInput(row, numberValue(row.quantity)));
+            oldRowsInOrder.push(row);
+            shippedByOldItem.set(Number(row.id), Math.max(0, numberValue(row.shipped_quantity)));
           }
         }
+        // updateOrder 会重建主单产品行；先抓取发货明细对应的旧行 id，合并后映射到新行。
+        const hasShipments = rows.some((detail, index) => text(detail.status) === 'shipping'
+          || this.repositories.hasOrderShipments(ids[index]));
+        const shipmentItemLinks = hasShipments ? this.repositories.listShipmentItemLinksForOrders(ids) : [];
         const shippingCents = rows.reduce((sum, detail) => sum + numberValue(detail.shipping_cents), 0);
         const mergedAmountCents = mergedItems.reduce<number>((sum, item) => sum + (item.amountCents ?? 0), 0) + shippingCents;
         const otherCostNotes = [...new Set(rows.map((detail) => text(detail.other_cost_note).trim()).filter(Boolean))];
@@ -293,7 +313,7 @@ export class OrderSplitMergeService {
         this.repositories.deleteStickerConsumeTransactions(ids);
         this.repositories.deleteCartonLabelsForOrders(ids);
 
-        this.repositories.updateOrder(masterOrderId, this.updatedHeaderInput(master, mergedItems, {
+        const updatedMaster = this.repositories.updateOrder(masterOrderId, this.updatedHeaderInput(master, mergedItems, {
           amountCents: mergedAmountCents,
           shippingCents,
           logisticsCostCents: sumNullableCents(rows.map((detail) => detail.logistics_cost_cents)),
@@ -301,7 +321,16 @@ export class OrderSplitMergeService {
           otherCostCents: sumNullableCents(rows.map((detail) => detail.other_cost_cents)),
           otherCostNote: otherCostNotes.join('；'),
           costConfirmed: rows.every((detail) => numberValue(detail.cost_confirmed) === 1),
-        }));
+        })) as OrderDetail | undefined;
+        if (!updatedMaster) throw new Error('主单不存在');
+        const newItems = itemsOf(updatedMaster);
+        if (newItems.length !== oldRowsInOrder.length) throw new Error('合并后产品行数量不一致');
+        const itemRemap = new Map<number, number>();
+        oldRowsInOrder.forEach((row, index) => itemRemap.set(Number(row.id), Number(newItems[index].id)));
+        // 发货记录改挂主单、明细行映射到新行；恢复各行已发数量并清空备货确认，主单回待备货重新确认剩余。
+        this.repositories.applyMergedShipments(masterOrderId, ids, itemRemap, shippedByOldItem, shipmentItemLinks);
+        // 箱唛按剩余待发数量重出（已发完的行不出；同产品/多产品尾箱在主单内自然合并）。
+        this.repositories.regenerateAutomaticLabelsForRemaining(masterOrderId);
         const mergedProductIds = new Set(mergedItems.flatMap((item) => item.customerProductId == null ? [] : [item.customerProductId]));
         const nonMasterContracts = rows
           .filter((detail) => Number(detail.id) !== masterOrderId)
@@ -349,7 +378,7 @@ export class OrderSplitMergeService {
     const childIds = children.map((detail) => Number(detail.id));
     children.forEach((detail) => {
       const status = text(detail.status);
-      if (MERGE_REJECTED_STATUSES.has(status)) throw new Error(`子单 ${text(detail.order_no)} 当前状态不能合并`);
+      if (MERGE_CHILD_REJECTED_STATUSES.has(status)) throw new Error(`子单 ${text(detail.order_no)} 当前状态不能合并`);
       this.assertNoShipment(Number(detail.id), itemsOf(detail), '合并');
       if (detail.merged_into_order_id != null) throw new Error(`子单 ${text(detail.order_no)} 已合并，不能再次合并`);
       if (Number(detail.split_from_order_id) !== masterId || Number(detail.finance_master_order_id) !== masterId) {
@@ -415,21 +444,35 @@ export class OrderSplitMergeService {
     const detail = this.getDetail(orderId);
     if (!detail) return undefined;
     const status = text(detail.status);
+    const splitChild = detail.split_from_order_id != null && detail.finance_master_order_id != null;
     let reason = '';
     if (isArchivedOrderStatus(status)) reason = '已归档的订单（合并/拆分/取消）不能参与新的合并';
-    else if (status === 'shipping') reason = '发货中的订单不能合并；请先撤销发货记录';
     else if (status === 'shipped') reason = '已发货订单不能合并';
-    else if (this.repositories.hasOrderShipments(orderId) || itemsOf(detail).some((row) => numberValue(row.shipped_quantity) > 0)) {
-      reason = '已有发货记录的订单不能合并';
-    } else if (detail.split_from_order_id != null && detail.finance_master_order_id != null) {
-      // 拆分子单只能和同一主单下的其他子单一起合并回主单。
-      if (detail.merged_into_order_id != null) reason = '该子单已合并，不能再次合并';
+    else if (splitChild) {
+      // 拆分子单只能和同一主单下的其他子单一起合并回主单；子单已有发货记录的不能并回。
+      if (status === 'shipping' || this.repositories.hasOrderShipments(orderId)
+        || itemsOf(detail).some((row) => numberValue(row.shipped_quantity) > 0)) {
+        reason = '发货中的订单不能合并；请先撤销发货记录';
+      } else if (detail.merged_into_order_id != null) {
+        reason = '该子单已合并，不能再次合并';
+      }
       return {
         orderId,
         canMerge: !reason,
         reason,
         candidates: reason ? [] : this.repositories.listSplitSiblingCandidates(orderId),
       };
+    } else if (status === 'shipping') {
+      // 发货中（已部分发货）允许和同客户同地址的其他订单合并，尾数在合并后主单内一起装箱。
+      if (!itemsOf(detail).some((row) => numberValue(row.quantity) - numberValue(row.shipped_quantity) > 0)) {
+        reason = '订单已全部发完，不能合并';
+      } else if (detail.finance_master_order_id != null || detail.merged_into_order_id != null) {
+        reason = '订单已关联拆分/合并单，不能再合并';
+      } else if (this.repositories.hasFinanceChildren(orderId)) {
+        reason = '订单已有拆分/合并单，不能再合并；请从主单操作';
+      }
+    } else if (this.repositories.hasOrderShipments(orderId) || itemsOf(detail).some((row) => numberValue(row.shipped_quantity) > 0)) {
+      reason = '已有发货记录的订单不能合并';
     } else if (detail.finance_master_order_id != null || detail.merged_into_order_id != null) {
       reason = '订单已关联拆分/合并单，不能再合并';
     } else if (this.repositories.hasFinanceChildren(orderId)) {

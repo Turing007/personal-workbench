@@ -183,7 +183,8 @@ export default function OrderDetailModal({
   const splitChildren = order.splitChildren ?? [];
   const splitChildCount = splitChildren.length || order.splitChildCount || 0;
   const canSplit = !archived && !shippingInProgress && order.status !== 'shipped' && order.status !== 'draft' && !hasShipments && !splitChild && order.items.length > 0;
-  const canMerge = !archived && !shippingInProgress && order.status !== 'shipped' && !hasShipments;
+  const canMerge = !archived && order.status !== 'shipped'
+    && (splitChild ? !shippingInProgress && !hasShipments : order.status === 'shipping' || !hasShipments);
   const currentOrderId = Number(order.id);
   const financeOnMaster = order.financeMasterOrderId != null && order.financeMasterOrderId !== currentOrderId;
   const relationLabel = (relatedId: number, fallback?: string | null) => fallback?.trim() || relatedOrders?.[String(relatedId)]?.orderNo || `#${relatedId}`;
@@ -346,7 +347,7 @@ export default function OrderDetailModal({
           {onEditOrder && !archived && !splitChild && <button type="button" onClick={() => onEditOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}>编辑订单</button>}
           {onCopyOrder && !archived && !quickOrder && order.items.length > 0 && <button type="button" title="复制为新订单，改单号即可重复下单" onClick={() => onCopyOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Copy size={14} />复制订单</button>}
           {onSplitOrder && canSplit && <button type="button" title="把全部产品自由分到两张以上子单" onClick={() => onSplitOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Scissors size={14} />拆分订单</button>}
-          {onMergeOrder && canMerge && <button type="button" title={splitChild ? '把同一主单下的子单合并回主单' : '合并同客户、同渠道、同收件信息的其他未发货订单'} onClick={() => onMergeOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Merge size={14} />{splitChild ? '合并子单' : '合并订单'}</button>}
+          {onMergeOrder && canMerge && <button type="button" title={splitChild ? '把同一主单下的子单合并回主单' : '合并同客户、同渠道、同收件信息的其他未发货或发货中订单（尾数合并后重走备货/打包）'} onClick={() => onMergeOrder(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--tone-border-cool)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-surface)', cursor: 'pointer', fontSize: 12 }}><Merge size={14} />{splitChild ? '合并子单' : '合并订单'}</button>}
           {onPromoteCustomer && !archived && !splitChild && order.customerId == null && order.customerName?.trim() && <button type="button" title="把临时客户转成正式客户档案，并挂接同名历史订单" onClick={() => onPromoteCustomer(order)} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', padding: '7px 11px', background: 'var(--color-accent-soft)', color: 'var(--tone-accent-text)', cursor: 'pointer', fontSize: 12 }}><UserRound size={14} />转正为客户</button>}
           {order.status === 'draft'
             ? onPublishOrder && (() => {

@@ -1878,9 +1878,19 @@ export class DatabaseRepositories {
     return count > 0 ? count : null;
   }
 
+  /** 整单发完剩余全部时，箱数要以合箱后的箱唛张数为准：逐行「数量÷装箱数」会把已合并的尾箱重新算成一箱，导致发货清单比实际多。 */
+  private cartonLabelTotalQuantity(database: DatabaseSync, orderId: number): number {
+    return Number((database.prepare(`
+      SELECT COALESCE(SUM(cli.total_count), 0) AS total
+      FROM carton_label_items cli JOIN carton_labels cl ON cl.id = cli.carton_label_id
+      WHERE cl.order_id = ?
+    `).get(orderId) as { total?: unknown } | undefined)?.total ?? 0);
+  }
+
   /**
-   * 整单首批发完时，箱数要以合箱后的箱唛张数为准：
-   * 逐行「数量÷装箱数」会把已合并的尾箱重新算成一箱，导致发货清单比实际多。
+   * 整单发完剩余全部时，箱数按合箱后的箱唛张数对齐：
+   * 首次发完直接按箱唛对齐；已有历史发货（发货中/合并后主单）时，只有箱唛合计数量等于当前剩余待发数量
+   * （合并后按尾数重出的箱唛）才对，避免用整单旧箱唛把尾数箱算错。
    * 每行至少保留 1 箱，从箱数最多的行开始往下压。
    */
   private alignBoxesToCartonLabels(
@@ -1889,9 +1899,15 @@ export class DatabaseRepositories {
     items: Array<{ boxes: number }>,
     previousShipments: number,
   ): void {
-    if (previousShipments > 0 || !items.length) return;
+    if (!items.length) return;
     const labelCount = this.cartonLabelCount(database, orderId);
     if (labelCount == null) return;
+    if (previousShipments > 0) {
+      const remaining = Number((database.prepare(
+        'SELECT COALESCE(SUM(quantity - shipped_quantity), 0) AS remaining FROM order_items WHERE order_id = ?',
+      ).get(orderId) as { remaining?: unknown } | undefined)?.remaining ?? 0);
+      if (remaining <= 0 || this.cartonLabelTotalQuantity(database, orderId) !== remaining) return;
+    }
     const target = Math.max(labelCount, items.length);
     let excess = items.reduce((sum, item) => sum + item.boxes, 0) - target;
     while (excess > 0) {
@@ -2265,6 +2281,48 @@ export class DatabaseRepositories {
     });
   }
 
+  /**
+   * 按剩余待发数量重出自动箱唛：已发完的行不出箱唛，尾数在同单内按 autoPack 合并尾箱。
+   * 合并已部分发货订单后主线回待备货，只打还要发的尾箱。
+   */
+  regenerateAutomaticLabelsForRemaining(orderId: number): void {
+    const timestamp = now();
+    withTransaction(this.database, (database) => {
+      const rows = database.prepare(`
+        SELECT oi.*, COALESCE((SELECT json_group_array(json_object(
+          'name', s.packaging_name, 'packCount', s.pack_count,
+          'outerLength', s.outer_length, 'outerWidth', s.outer_width, 'outerHeight', s.outer_height, 'outerWeight', s.outer_weight
+        )) FROM order_item_box_sizes s WHERE s.order_item_id = oi.id ORDER BY s.sort_order, s.id), '[]') AS box_json
+        FROM order_items oi WHERE oi.order_id = ? ORDER BY oi.sort_order, oi.id
+      `).all(orderId) as Array<Record<string, unknown>>;
+      const itemIds: number[] = [];
+      const inputs: OrderItemInput[] = [];
+      for (const row of rows) {
+        const quantity = Math.max(0, Math.trunc(Number(row.quantity ?? 0)) - Math.trunc(Number(row.shipped_quantity ?? 0)));
+        if (quantity <= 0) continue;
+        let packaging: PackagingInput[] = [];
+        try {
+          const parsed = JSON.parse(String(row.box_json ?? '[]'));
+          if (Array.isArray(parsed)) packaging = parsed as PackagingInput[];
+        } catch { packaging = []; }
+        itemIds.push(Number(row.id));
+        inputs.push({
+          name: String(row.name ?? ''),
+          sku: String(row.sku ?? ''),
+          specification: String(row.specification ?? ''),
+          packCount: Math.max(1, Math.trunc(Number(row.pack_count ?? 1))),
+          quantity,
+          isAccessory: Number(row.is_accessory ?? 0) === 1,
+          remark: String(row.remark ?? ''),
+          labelRequirement: String(row.label_requirement ?? ''),
+          packaging,
+        });
+      }
+      database.prepare('DELETE FROM carton_labels WHERE order_id = ?').run(orderId);
+      this.createAutomaticLabels(database, orderId, inputs, itemIds, timestamp);
+    });
+  }
+
   updateOrderItemPrices(
     orderId: number,
     entries: Array<{ itemId: number; unitPriceCents: number }>,
@@ -2306,7 +2364,7 @@ export class DatabaseRepositories {
       return this.getOrderDetail(orderId);
     });
   }
-  /** 合并候选：同客户、同渠道、同收件信息，且没有发货/拆合关联的未归档订单。 */
+  /** 合并候选：同客户、同渠道、同收件信息的订单；未发货的可选，发货中且还有剩余的可选（尾数可合并后重走备货）。 */
   listMergeCandidateOrders(orderId: number): Array<Record<string, unknown>> {
     const source = this.database.prepare(`
       SELECT customer_id, customer_name, channel, recipient_name, recipient_info
@@ -2318,12 +2376,17 @@ export class DatabaseRepositories {
     const values: SqlValue[] = [orderId];
     const conditions = [
       'o.id <> ?',
-      `o.status NOT IN ('merged', 'split', 'shipping', 'shipped')`,
+      `o.status NOT IN ('merged', 'merged_back', 'split', 'cancelled', 'shipped')`,
       'o.finance_master_order_id IS NULL',
       'o.merged_into_order_id IS NULL',
       'NOT EXISTS (SELECT 1 FROM orders child WHERE child.finance_master_order_id = o.id)',
-      'NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)',
-      'NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.shipped_quantity, 0) > 0)',
+      // 发货中：只列还有剩余待发数量的；其他状态：仍需没有发货记录与已发数量。
+      `((o.status = 'shipping' AND EXISTS (
+          SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND oi.quantity - COALESCE(oi.shipped_quantity, 0) > 0
+        ))
+        OR (o.status <> 'shipping'
+          AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)
+          AND NOT EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND COALESCE(oi.shipped_quantity, 0) > 0)))`,
       'COALESCE(o.channel, \'offline\') = ?',
       'TRIM(COALESCE(o.recipient_name, \'\')) = ?',
       'TRIM(COALESCE(o.recipient_info, \'\')) = ?',
@@ -2342,6 +2405,7 @@ export class DatabaseRepositories {
         f.receivable_cents, f.received_cents,
         (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
         COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_quantity,
+        COALESCE((SELECT SUM(MAX(oi.quantity - COALESCE(oi.shipped_quantity, 0), 0)) FROM order_items oi WHERE oi.order_id = o.id), 0) AS remaining_quantity,
         COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
       FROM orders o
       LEFT JOIN order_finance f ON f.order_id = o.id
@@ -2365,6 +2429,7 @@ export class DatabaseRepositories {
         f.receivable_cents, f.received_cents,
         (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
         COALESCE((SELECT SUM(oi.quantity) FROM order_items oi WHERE oi.order_id = o.id), 0) AS total_quantity,
+        COALESCE((SELECT SUM(MAX(oi.quantity - COALESCE(oi.shipped_quantity, 0), 0)) FROM order_items oi WHERE oi.order_id = o.id), 0) AS remaining_quantity,
         COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes
       FROM orders o
       LEFT JOIN order_finance f ON f.order_id = o.id
@@ -2879,7 +2944,7 @@ export class DatabaseRepositories {
       const packCount = Math.max(1, Number(item.pack_count ?? 1));
       return { item, quantity, packCount, boxes: Math.max(1, Math.ceil(quantity / packCount)) };
     }).filter((entry) => entry.quantity > 0);
-    // 旧版整单发货（含快递直达）也是首批发完：箱数按合箱后的箱唛张数对齐。
+    // 整单发货/快递直达同样发完剩余全部：箱数按合箱后的箱唛张数对齐。
     const shipmentsCount = Number((database.prepare('SELECT COUNT(*) AS count FROM shipments WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);
     this.alignBoxesToCartonLabels(database, orderId, pending, Math.max(0, shipmentsCount - 1));
     pending.forEach((entry, index) => {
@@ -3145,6 +3210,59 @@ export class DatabaseRepositories {
     return row !== undefined;
   }
 
+  /** 合并前抓取所选订单（含主单）发货明细对应的旧订单行 id，避免 updateOrder 重建主单行后关联丢失。 */
+  listShipmentItemLinksForOrders(orderIds: readonly number[]): Array<{ shipmentItemId: number; orderItemId: number | null }> {
+    if (!orderIds.length) return [];
+    const placeholders = orderIds.map(() => '?').join(', ');
+    return (this.database.prepare(`
+      SELECT si.id AS shipment_item_id, si.order_item_id
+      FROM shipment_items si JOIN shipments s ON s.id = si.shipment_id
+      WHERE s.order_id IN (${placeholders})
+    `).all(...orderIds) as Array<Record<string, unknown>>).map((row) => ({
+      shipmentItemId: Number(row.shipment_item_id),
+      orderItemId: row.order_item_id == null ? null : Number(row.order_item_id),
+    }));
+  }
+
+  /**
+   * 合并已部分发货订单：历史发货记录改挂主单，发货明细映射到主单重排后的新行，
+   * 恢复各行已发数量并清空备货确认（主单回待备货重新确认剩余数量）。
+   */
+  applyMergedShipments(
+    masterOrderId: number,
+    sourceOrderIds: readonly number[],
+    itemRemap: ReadonlyMap<number, number>,
+    shippedByOldItem: ReadonlyMap<number, number>,
+    shipmentItemLinks: ReadonlyArray<{ shipmentItemId: number; orderItemId: number | null }>,
+  ): void {
+    const timestamp = now();
+    withTransaction(this.database, (database) => {
+      for (const sourceId of sourceOrderIds) {
+        if (sourceId === masterOrderId) continue;
+        database.prepare('UPDATE shipments SET order_id = ? WHERE order_id = ?').run(masterOrderId, sourceId);
+        const batchRows = database.prepare('SELECT id, batch_id FROM shipment_batch_orders WHERE order_id = ?').all(sourceId) as Array<Record<string, unknown>>;
+        for (const row of batchRows) {
+          const existing = database.prepare('SELECT id FROM shipment_batch_orders WHERE batch_id = ? AND order_id = ?').get(Number(row.batch_id), masterOrderId);
+          if (existing) database.prepare('DELETE FROM shipment_batch_orders WHERE id = ?').run(Number(row.id));
+          else database.prepare('UPDATE shipment_batch_orders SET order_id = ? WHERE id = ?').run(masterOrderId, Number(row.id));
+        }
+      }
+      const updateLink = database.prepare('UPDATE shipment_items SET order_item_id = ? WHERE id = ?');
+      for (const link of shipmentItemLinks) {
+        const nextId = link.orderItemId == null ? undefined : itemRemap.get(link.orderItemId);
+        if (nextId != null) updateLink.run(nextId, link.shipmentItemId);
+      }
+      const updateItem = database.prepare(`
+        UPDATE order_items
+        SET shipped_quantity = ?, stock_confirmed_quantity = 0, stock_confirmed_at = NULL, updated_at = ?
+        WHERE id = ? AND order_id = ?
+      `);
+      for (const [oldItemId, newItemId] of itemRemap) {
+        updateItem.run(Math.max(0, Math.trunc(shippedByOldItem.get(oldItemId) ?? 0)), timestamp, newItemId, masterOrderId);
+      }
+    });
+  }
+
   /** 该订单是否进过供应商备货确认记录（确认记录只追加，回退状态也不会消失）。 */
   hasStockConfirmation(orderId: number): boolean {
     const row = this.database.prepare(`
@@ -3285,7 +3403,7 @@ export class DatabaseRepositories {
       });
     }
     if (!items.length) throw new Error(`订单 ${orderNo} 没有选择发货产品`);
-    // 本次把剩余数量全部发完、且是首批发货：箱数按合箱后的箱唛张数展示。
+    // 本次把剩余数量全部发完：箱数按合箱后的箱唛张数展示（合并后主单要求箱唛合计=剩余数量）。
     const selectedByItem = new Map(entries.map((entry) => [entry.orderItemId, entry.quantity]));
     const fullShipment = [...available.values()].every((item) => (
       Math.max(0, Number(item.quantity ?? 0) - Number(item.shipped_quantity ?? 0) - Number(selectedByItem.get(Number(item.id)) ?? 0)) === 0
@@ -3377,7 +3495,7 @@ export class DatabaseRepositories {
         });
         if (!selected.length) throw new Error(`订单 ${order.order_no} 没有选择发货产品`);
         const previousShipments = Number((database.prepare('SELECT COUNT(*) AS count FROM shipments WHERE order_id = ?').get(entry.orderId) as { count?: unknown } | undefined)?.count ?? 0);
-        // 首次整单发完：箱数按合箱后的箱唛张数对齐，避免尾箱合并后仍按逐行装箱数多算。
+        // 本次发完剩余全部：箱数按合箱后的箱唛张数对齐（合并重出的箱唛只含剩余数量），避免尾箱合并后仍按逐行装箱数多算。
         const remainingBefore = Number((database.prepare(
           'SELECT COALESCE(SUM(quantity - shipped_quantity), 0) AS remaining FROM order_items WHERE order_id = ?',
         ).get(entry.orderId) as { remaining?: unknown } | undefined)?.remaining ?? 0);
