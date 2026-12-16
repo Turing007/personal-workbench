@@ -893,9 +893,9 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
   // advance 只处理正式流程推进；草稿订单走 publishOrderDraft。
   const advance = async (order: OrderDraft, status: OrderStatus) => {
     if (status === 'draft' || isArchivedOrderStatus(status) || order.status === 'draft' || isArchivedOrderStatus(order.status)) return;
-    const enteringStock = (order.status === 'label_pending' && status === 'pending_stock') || (order.status === 'pending_stock' && status === 'stock_reported');
+    const enteringStock = (order.status === 'label_pending' && status === 'pending_stock') || (order.status === 'pending_stock' && status === 'pending_packing');
     if (enteringStock && !order.labelPrintedAt) {
-      const targetLabel = status === 'pending_stock' ? '待备货' : '已备货';
+      const targetLabel = status === 'pending_stock' ? '待备货' : '待打包';
       const proceed = window.confirm(`订单“${order.orderNo}”尚未打印箱唛，是否继续进入“${targetLabel}”？\n提示：打印箱唛仅作为提醒，不会阻止流程。`);
       if (!proceed) return;
     }
@@ -934,15 +934,15 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
     const actionLabels = { stock: '备货', pack: '打包', ship: '进入发货中' } as const;
     const plan = getBatchAdvancePlan(selected, action);
     if (!plan.targets.length) {
-      const reason = plan.skipped.length ? plan.skipped[0].reason : '当前状态不支持该操作';
+      const reason = plan.skipped[0]?.reason ?? '当前状态不支持该操作';
       notify(`所选订单没有可批量${actionLabels[action]}的订单（${reason}）`, 'error');
       return;
     }
     const unprintedCount = plan.targets.filter((target) => !target.order.labelPrintedAt).length;
     const lines: string[] = [];
-    if (action === 'stock') lines.push(`确定对 ${plan.targets.length} 单执行“批量备货”吗？`, '备货：待备货 → 已备货');
-    if (action === 'pack') lines.push(`确定对 ${plan.targets.length} 单执行“批量打包”吗？`, '打包：已备货/待打包 → 完成打包，推进到待发货');
-    if (action === 'ship') lines.push(`确定对 ${plan.targets.length} 单执行“进入发货中”吗？`, '进入后到「发货中」回填物流单号并确认发货。');
+    if (action === 'stock') lines.push(`确定对 ${plan.targets.length} 单执行“批量备货”吗？`, '备货：待备货 → 待打包（快递订单直接进入待发货）');
+    if (action === 'pack') lines.push(`确定对 ${plan.targets.length} 单执行“批量打包”吗？`, '打包：待打包 → 完成打包，推进到待发货');
+    if (action === 'ship') lines.push(`确定对 ${plan.targets.length} 单执行“进入发货中”吗？`, '进入后到「发货中」回填物流单号并确认发货；快递订单请在订单上直接点「确认发货」。');
     if (unprintedCount) lines.push(`注意：其中 ${unprintedCount} 单尚未打印箱唛（仅作提醒，不阻止流程）`);
     if (!window.confirm(lines.join('\n'))) return;
     // 只调一次批量接口：服务端整批一个事务，任何一单不合法都会整批回滚并返回逐单原因。

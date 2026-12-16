@@ -109,7 +109,7 @@ describe('备货按数量确认', () => {
       expect.objectContaining({ orderId: late, quantity: 1, advanced: false }),
     ]);
 
-    expect(orderStatus(database, early)).toBe('stock_reported');
+    expect(orderStatus(database, early)).toBe('pending_packing');
     expect(orderStatus(database, late)).toBe('pending_stock');
     expect(itemQuantities(database, early)).toEqual([{ quantity: 5, confirmed: 5 }]);
     expect(itemQuantities(database, late)).toEqual([{ quantity: 2, confirmed: 1 }]);
@@ -283,6 +283,6 @@ describe('备货按数量确认', () => {
     migrateDatabase(database);
 
     expect(database.prepare('SELECT stock_confirmed_quantity FROM order_items WHERE id = ?').get(itemId)?.stock_confirmed_quantity).toBe(4);
-    expect(String(database.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get()?.value)).toBe('76');
+    expect(String(database.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get()?.value)).toBe('77');
   });
 });

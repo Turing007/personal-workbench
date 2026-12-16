@@ -124,8 +124,7 @@ export default function DashboardPage({
     onClick: () => void;
   }> = [
     { label: '待备货', hint: '等待供应商备货', count: counts.pending_stock ?? 0, icon: PackageOpen, onClick: () => onOpenOrders('pending_stock', channelFilter) },
-    { label: '已备货', hint: '备货完成，等待开始打包', count: counts.stock_reported ?? 0, icon: PackageCheck, onClick: () => onOpenOrders('stock_reported', channelFilter) },
-    { label: '待打包', hint: '打包中，完成后进入待发货', count: counts.pending_packing ?? 0, icon: PackageCheck, onClick: () => onOpenOrders('pending_packing', channelFilter) },
+    { label: '待打包', hint: '备货完成，等待打包', count: counts.pending_packing ?? 0, icon: PackageCheck, onClick: () => onOpenOrders('pending_packing', channelFilter) },
     { label: '待发货', hint: '打包完成等待发出', count: counts.ship_pending ?? 0, icon: Truck, onClick: () => onOpenOrders('ship_pending', channelFilter) },
     { label: '发货中', hint: '已开始发货，待回填单号/确认', count: counts.shipping ?? 0, icon: Truck, onClick: () => onOpenOrders('shipping', channelFilter) },
     { label: '待审核水单', hint: '确认后计入已收', count: financeStats?.pendingProofCount ?? 0, icon: HandCoins, tone: 'warning', onClick: () => onOpenWaterSlips('pending', channelFilter) },

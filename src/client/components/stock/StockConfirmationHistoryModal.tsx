@@ -127,10 +127,10 @@ export default function StockConfirmationHistoryModal({ open, onClose, onNotify,
             <div className="stock-confirm-record-orders">
               {item.allocations.length
                 ? item.allocations.map((allocation) => <span key={`${allocation.orderId}-${allocation.orderItemId}`}>
-                  {allocation.orderNo || `订单 #${allocation.orderId}`} +{allocation.quantity} 件{allocation.advanced ? '（已转入已备货）' : '（仍待备货）'}
+                  {allocation.orderNo || `订单 #${allocation.orderId}`} +{allocation.quantity} 件{allocation.advanced ? '（已转入下一状态）' : '（仍待备货）'}
                 </span>)
                 : item.orders.map((order) => <span key={order.orderId}>
-                  {order.orderNo || `订单 #${order.orderId}`}{order.advanced ? '（已转入已备货）' : '（仍待备货）'}
+                  {order.orderNo || `订单 #${order.orderId}`}{order.advanced ? '（已转入下一状态）' : '（仍待备货）'}
                 </span>)}
               {!item.allocations.length && !item.orders.length && <span>未保存订单明细</span>}
             </div>
@@ -142,7 +142,7 @@ export default function StockConfirmationHistoryModal({ open, onClose, onNotify,
     <Modal open={Boolean(undoTarget)} title="撤销备货确认" onClose={undoing ? () => undefined : () => setUndoTarget(null)} width={440} compact>
       {undoTarget && <div style={{ display: 'grid', gap: 12, fontSize: 13, color: 'var(--color-text)' }}>
         <span>将撤销「<strong>{undoTarget.supplier}</strong>」这笔确认，把 <strong>{undoTarget.totalQuantity}</strong> 件已备数量从 {undoTarget.orders.length} 张订单退回。</span>
-        <span style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>只有涉及订单都还在待备货时才能撤销；已转入已备货或已发货的订单需先处理。</span>
+        <span style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>只有涉及订单都还在待备货时才能撤销；已推进或已发货的订单需先处理。</span>
         {undoError && <span style={{ color: 'var(--color-danger)' }}>{undoError}</span>}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button className="button button-secondary" type="button" disabled={undoing} onClick={() => setUndoTarget(null)}>取消</button>

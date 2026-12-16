@@ -11,7 +11,7 @@ test.beforeEach(async ({ context }) => {
   await injectSession(context, sessionCookie);
 });
 
-const STATUS_FILTERS = ['全部订单', '草稿', '待备货', '已备货', '待打包', '待发货', '发货中', '已发货'];
+const STATUS_FILTERS = ['全部订单', '草稿', '待备货', '待打包', '待发货', '发货中', '已发货'];
 
 // 从最窄的小屏一路覆盖到常见的中等尺寸：任何一档都必须收成两行，
 // 用 auto-fit 之类的自适应列数会在一窄机型上掉到三列、变成三行。

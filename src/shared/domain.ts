@@ -13,7 +13,6 @@ export function normalizeOrderChannel(value: unknown, fallback: OrderChannel = '
 export const ORDER_STATUS_SEQUENCE = [
   'label_pending',
   'pending_stock',
-  'stock_reported',
   'pending_packing',
   'ship_pending',
   'shipping',
@@ -34,7 +33,6 @@ export type AnyOrderStatus = OrderStatus | typeof ORDER_DRAFT_STATUS | 'merged' 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   label_pending: '待打印箱唛',
   pending_stock: '待备货',
-  stock_reported: '已备货',
   pending_packing: '待打包',
   ship_pending: '待发货',
   shipping: '发货中',
@@ -74,8 +72,7 @@ export type TransitionReason = 'manual' | 'rollback';
 /** 只开放可撤销的上一步业务动作，不按序号盲目回退；已发货可退回发货中（有发货记录时由服务端拦截）。 */
 const ROLLBACK_TARGETS: Partial<Record<OrderStatus, OrderStatus | 'draft'>> = {
   pending_stock: 'draft',
-  stock_reported: 'pending_stock',
-  pending_packing: 'stock_reported',
+  pending_packing: 'pending_stock',
   ship_pending: 'pending_packing',
   shipping: 'ship_pending',
   shipped: 'shipping',

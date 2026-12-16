@@ -3500,6 +3500,10 @@ export class DatabaseRepositories {
           'SELECT COALESCE(SUM(quantity - shipped_quantity), 0) AS remaining FROM order_items WHERE order_id = ?',
         ).get(entry.orderId) as { remaining?: unknown } | undefined)?.remaining ?? 0);
         const selectedQuantity = selected.reduce((sum, item) => sum + item.quantity, 0);
+        // 快递渠道确认发货直接完成，不进入发货中：必须一次发完剩余数量。
+        if (normalizeLogisticsMethod(order.logistics_method) === 'courier' && remainingBefore - selectedQuantity > 0) {
+          throw new Error(`快递订单 ${order.order_no} 确认发货需一次发完剩余数量，不进入发货中`);
+        }
         if (remainingBefore - selectedQuantity <= 0) {
           this.alignBoxesToCartonLabels(database, entry.orderId, selected, previousShipments);
         }

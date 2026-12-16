@@ -48,7 +48,7 @@ async function seedOrder(page: Page, options: SeedOrderOptions): Promise<{ id: n
 }
 
 async function advanceToShipping(page: Page, orderId: number) {
-  for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+  for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
     const advanced = await page.request.post(`/api/orders/${orderId}/status`, { data: { to } });
     expect(advanced.ok()).toBeTruthy();
   }
@@ -92,7 +92,7 @@ test.describe('发货中状态', () => {
     });
     try {
       for (const orderId of [online.id, offline.id]) {
-        for (const to of ['stock_reported', 'pending_packing', 'ship_pending']) {
+        for (const to of ['pending_packing', 'ship_pending']) {
           const advanced = await page.request.post(`/api/orders/${orderId}/status`, { data: { to } });
           expect(advanced.ok()).toBeTruthy();
         }
@@ -224,7 +224,7 @@ test.describe('发货中状态', () => {
           items: [{ name: `批量进入产品${index}`, sku: `BATCH-ENTER-${stamp}-${index}`, packCount: 10, quantity: 10 }],
         });
         orders.push(order);
-        for (const to of ['stock_reported', 'pending_packing', 'ship_pending']) {
+        for (const to of ['pending_packing', 'ship_pending']) {
           const advanced = await page.request.post(`/api/orders/${order.id}/status`, { data: { to } });
           expect(advanced.ok()).toBeTruthy();
         }

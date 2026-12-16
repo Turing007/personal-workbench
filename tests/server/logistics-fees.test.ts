@@ -127,7 +127,7 @@ describe('物流费用按包裹分摊', () => {
     expect(ranged.rows.map((row) => Number(row.id))).toEqual([Number(middle.id)]);
 
     // 状态多选筛选：只勾选未发货状态时，已发货订单不出现。
-    const unfinished = repositories.listOrders({ statuses: ['pending_stock', 'stock_reported', 'ship_pending'] });
+    const unfinished = repositories.listOrders({ statuses: ['pending_stock', 'pending_packing', 'ship_pending'] });
     expect(unfinished.rows.map((row) => Number(row.id)).sort()).toEqual([Number(early.id), Number(late.id)].sort());
     const shippedOnly = repositories.listOrders({ statuses: ['shipped'] });
     expect(shippedOnly.rows.map((row) => Number(row.id))).toEqual([Number(middle.id)]);

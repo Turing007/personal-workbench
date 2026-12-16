@@ -77,7 +77,7 @@ async function createShipPendingOrder(app: FastifyInstance, orderNo: string): Pr
   const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderPayload(orderNo) });
   expect(created.statusCode).toBe(201);
   const orderId = Number(created.json().data.id);
-  for (const to of ['stock_reported', 'pending_packing', 'ship_pending']) {
+  for (const to of ['pending_packing', 'ship_pending']) {
     const advanced = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } });
     expect(advanced.statusCode).toBe(200);
   }
@@ -170,7 +170,7 @@ describe('发货确认事务', () => {
     });
     expect(created.statusCode).toBe(201);
     const orderId = Number(created.json().data.id);
-    for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+    for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
       const advanced = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } });
       expect(advanced.statusCode).toBe(200);
     }
@@ -325,7 +325,7 @@ describe('发货确认事务', () => {
       },
     });
     const orderId = Number(created.json().data.id);
-    for (const to of ['stock_reported', 'pending_packing', 'ship_pending']) {
+    for (const to of ['pending_packing', 'ship_pending']) {
       const advanced = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } });
       expect(advanced.statusCode).toBe(200);
     }

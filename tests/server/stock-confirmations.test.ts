@@ -118,7 +118,7 @@ describe('供应商备货确认记录', () => {
       specs: [{ specification: '标准', quantity: 7 }],
     });
 
-    expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(exclusive.id)?.status).toBe('stock_reported');
+    expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(exclusive.id)?.status).toBe('pending_packing');
     expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(shared.id)?.status).toBe('pending_stock');
     // 甲供的产品已经逐行标记，乙供的产品还没标记。
     const markedRows = database.prepare(`
@@ -135,7 +135,7 @@ describe('供应商备货确认记录', () => {
     expect(afterGroups.map((group) => group.title)).toEqual(['乙供']);
     expect(afterGroups[0].items[0]).toMatchObject({ displayName: '乙款脚', quantity: 3 });
 
-    // 乙供是这单最后一家：确认后整单自动转入已备货，备货表清空。
+    // 乙供是这单最后一家：确认后整单自动转入待打包，备货表清空。
     const second = await authInject(app, {
       method: 'POST',
       url: '/api/stock/confirmations',
@@ -144,7 +144,7 @@ describe('供应商备货确认记录', () => {
     expect(second.statusCode).toBe(201);
     expect(second.json().data.advancedOrderIds).toEqual([shared.id]);
     expect(second.json().data.pendingOrderIds).toEqual([]);
-    expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(shared.id)?.status).toBe('stock_reported');
+    expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(shared.id)?.status).toBe('pending_packing');
     const empty = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08' });
     expect(empty.json().data.groups).toEqual([]);
 

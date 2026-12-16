@@ -88,7 +88,7 @@ test('手机端订单卡片：状态胶囊一键推进，刷新后仍保持新�
     // 新建订单落在「待备货」，胶囊上直接写出下一步动作，不用先勾选再找工具条
     const pill = card.locator('.status-action-pill');
     await expect(pill).toBeVisible();
-    // 用 aria-label 精确断言：'已备货' 是 '确认已备货' 的子串，用子串匹配会假通过
+    // 用 aria-label 精确断言，避免只匹配到子串
     await expect(pill).toHaveAttribute('aria-label', '待备货，一键确认已备货');
     // 胶囊只显示下一步动作，不再写「当前 → 下一步」。
     await expect(pill).toHaveText('确认已备货');
@@ -101,18 +101,18 @@ test('手机端订单卡片：状态胶囊一键推进，刷新后仍保持新�
     await pill.click();
 
     const advanced = page.locator('.order-card', { hasText: orderNo }).locator('.status-action-pill');
-    await expect(advanced).toHaveAttribute('aria-label', '已备货，一键开始打包');
-    await expect(advanced).toHaveText('开始打包');
+    await expect(advanced).toHaveAttribute('aria-label', '待打包，一键完成打包');
+    await expect(advanced).toHaveText('完成打包');
 
     // 刷新后重新进入模块：状态来自服务端，说明是真的落地了
     await page.reload();
     await navigateToOrders(page);
     const afterReload = page.locator('.order-card', { hasText: orderNo }).locator('.status-action-pill');
-    await expect(afterReload).toHaveAttribute('aria-label', '已备货，一键开始打包');
+    await expect(afterReload).toHaveAttribute('aria-label', '待打包，一键完成打包');
 
     const detail = await page.request.get(`/api/orders/${orderId}`);
     expect(detail.ok()).toBeTruthy();
-    expect((await detail.json()).data.status).toBe('stock_reported');
+    expect((await detail.json()).data.status).toBe('pending_packing');
   } finally {
     await page.request.delete(`/api/orders/${orderId}`);
     await page.request.delete(`/api/customers/${customer.id}`);
@@ -153,7 +153,7 @@ test('手机端订单卡片：无后续动作的订单仍是只读状态，不�
   try {
     // 走到「已发货」为止：状态机在终点没有下一步，胶囊必须退回只读徽章。
     // 服务端只允许按顺序逐步推进，所以这里逐级调接口而不是一步跳到底。
-    for (const step of [{ to: 'stock_reported' }, { to: 'pending_packing' }, { to: 'ship_pending' }]) {
+    for (const step of [{ to: 'pending_packing' }, { to: 'ship_pending' }]) {
       const advance = await page.request.post(`/api/orders/${orderId}/status`, { data: step });
       expect(advance.ok()).toBeTruthy();
     }

@@ -64,7 +64,7 @@ describe('贴标库存', () => {
   it('完成打包扣减、回退不返还、重复打包可跳过，打印入库与手动调整实时反映', async () => {
     const { customerProducts, app, product, service, customer, database } = await makeContext();
     const orderId = await createOrder(app, Number(product.id), 20, 'SO-STICKER-1', customer.id);
-    for (const to of ['stock_reported', 'pending_packing']) {
+    for (const to of ['pending_packing']) {
       expect((await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } })).statusCode).toBe(200);
     }
 

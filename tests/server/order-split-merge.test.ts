@@ -324,7 +324,7 @@ describe('订单拆分', () => {
     });
     expect(split.statusCode).toBe(201);
     const splitOrderId = split.json().data.splitOrderIds[0];
-    for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+    for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
       const advanced = await app.inject({ method: 'POST', url: `/api/orders/${splitOrderId}/status`, payload: { to } });
       expect(advanced.statusCode, to).toBe(200);
     }

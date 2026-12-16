@@ -45,7 +45,7 @@ async function seedOrder(page: Page, options: SeedOptions) {
 }
 
 async function advanceToShipping(page: Page, orderId: number) {
-  for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+  for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
     const response = await page.request.post(`/api/orders/${orderId}/status`, { data: { to } });
     expect(response.ok()).toBeTruthy();
   }

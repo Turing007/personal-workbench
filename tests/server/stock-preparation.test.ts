@@ -224,7 +224,7 @@ describe('备货表接口', () => {
     return Number(created.json().data.id);
   }
 
-  it('按下单日期生成供应商分组备货表，并支持标记已备货', async () => {
+  it('按下单日期生成供应商分组备货表，并支持标记备货完成', async () => {
     const { app } = await testApp();
     const { customerId, customerProductId } = await seedPreparationData(app);
     await createOrder(app, {
@@ -267,7 +267,7 @@ describe('备货表接口', () => {
     const marked = await authInject(app, {
       method: 'POST',
       url: `/api/orders/${secondOrderId}/status`,
-      payload: { to: 'stock_reported', reason: 'manual' },
+      payload: { to: 'pending_packing', reason: 'manual' },
     });
     expect(marked.statusCode).toBe(200);
     const afterMark = await authInject(app, { method: 'GET', url: '/api/stock/preparation?date=2026-09-08' });

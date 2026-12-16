@@ -30,7 +30,6 @@ export interface SplitOrderResult {
 const SPLIT_SOURCE_STATUSES = new Set([
   'label_pending',
   'pending_stock',
-  'stock_reported',
   'pending_packing',
   'ship_pending',
 ]);

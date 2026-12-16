@@ -9,8 +9,7 @@ export type OrderNextAction =
 const actions: Partial<Record<OrderStatus, OrderNextAction>> = {
   draft: { kind: 'publish', label: '发布订单' },
   label_pending: { kind: 'advance', label: '进入备货', target: 'pending_stock' },
-  pending_stock: { kind: 'advance', label: '确认已备货', target: 'stock_reported' },
-  stock_reported: { kind: 'advance', label: '开始打包', target: 'pending_packing' },
+  pending_stock: { kind: 'advance', label: '确认已备货', target: 'pending_packing' },
   pending_packing: { kind: 'advance', label: '完成打包', target: 'ship_pending' },
   ship_pending: { kind: 'advance', label: '发货', target: 'shipping' },
   shipping: { kind: 'shipping-view', label: '继续发货' },
@@ -49,7 +48,7 @@ export function isDraftOrder(order: Pick<OrderDraft, 'status'>): boolean {
 export type BatchAdvanceAction = 'stock' | 'pack' | 'ship';
 
 export type BatchAdvanceOrder = Pick<OrderDraft, 'id' | 'orderNo' | 'status' | 'trackingNo' | 'labelPrintedAt'>
-  & Partial<Pick<OrderDraft, 'amount' | 'financeSummary' | 'stickerConsumedCount'>>;
+  & Partial<Pick<OrderDraft, 'amount' | 'financeSummary' | 'stickerConsumedCount' | 'logisticsMethod'>>;
 
 export interface BatchAdvanceTarget {
   order: BatchAdvanceOrder;
@@ -64,9 +63,9 @@ export interface BatchAdvancePlan {
 
 /**
  * 批量操作分类：
- * - 备货：待备货 → 已备货
- * - 打包：已备货/待打包 → 完成打包推进到待发货（已备货订单会先经过待打包）
- * - 发货：待发货 → 发货中（只推进状态，单号和确认发货在发货中视图完成）
+ * - 备货：待备货 → 待打包（快递订单服务端会自动转到待发货）
+ * - 打包：待打包 → 完成打包推进到待发货
+ * - 发货：待发货（非快递）→ 发货中；快递订单在待发货直接点「确认发货」，批量跳过
  */
 export function getBatchAdvancePlan(
   selected: BatchAdvanceOrder[],
@@ -76,13 +75,15 @@ export function getBatchAdvancePlan(
   const skipped: Array<{ orderNo: string; reason: string }> = [];
   for (const order of selected) {
     if (action === 'stock' && order.status === 'pending_stock') {
-      targets.push({ order, steps: ['stock_reported'] });
-    } else if (action === 'pack' && order.status === 'stock_reported') {
-      targets.push({ order, steps: ['pending_packing', 'ship_pending'] });
+      targets.push({ order, steps: ['pending_packing'] });
     } else if (action === 'pack' && order.status === 'pending_packing') {
       targets.push({ order, steps: ['ship_pending'] });
     } else if (action === 'ship' && order.status === 'ship_pending') {
-      targets.push({ order, steps: ['shipping'] });
+      if (order.logisticsMethod === 'courier') {
+        skipped.push({ orderNo: order.orderNo, reason: '快递订单请在订单上直接点「确认发货」' });
+      } else {
+        targets.push({ order, steps: ['shipping'] });
+      }
     } else {
       skipped.push({ orderNo: order.orderNo, reason: '当前状态不支持该操作' });
     }

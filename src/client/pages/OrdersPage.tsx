@@ -242,7 +242,7 @@ function paymentGateReason(order: OrderDraft, target: OrderStatus): string {
       ? `先款后货：收齐定金 ¥${(requiredCents / 100).toFixed(2)}（已收 ¥${(receivedCents / 100).toFixed(2)}）才能发布`
       : `先款后货：收齐全款 ¥${(requiredCents / 100).toFixed(2)}（已收 ¥${(receivedCents / 100).toFixed(2)}）才能发布`;
   }
-  if (target === 'stock_reported' && receivedCents < receivableCents) {
+  if (target === 'pending_packing' && receivedCents < receivableCents) {
     return `先款后货：已收 ¥${(receivedCents / 100).toFixed(2)} / 应收 ¥${(receivableCents / 100).toFixed(2)}，收齐全款才能确认已备货`;
   }
   return '';
@@ -389,7 +389,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const relationFetches = useRef(new Set<number>());
   const [productsOrder, setProductsOrder] = useState<OrderDraft>();
   const [pricesOrder, setPricesOrder] = useState<OrderDraft>();
-  /** 订单行快速编辑：备货前改数量/备注（平台单另含报供规格）；已备货/待打包只改装箱数。 */
+  /** 订单行快速编辑：备货前改数量/备注（平台单另含报供规格）；待打包只改装箱数。 */
   const [quickItemTarget, setQuickItemTarget] = useState<{ order: OrderDraft; item: OrderDraft['items'][number] }>();
   const [quickSpec, setQuickSpec] = useState('');
   const [quickQty, setQuickQty] = useState('');
@@ -862,12 +862,12 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       setCancelBusy(false);
     }
   };
-  /** 订单行快速编辑：备货前（草稿/待箱唛/待备货）改数量/备注；已备货/待打包只改装箱数。 */
+  /** 订单行快速编辑：备货前（草稿/待箱唛/待备货）改数量/备注；待打包只改装箱数。 */
   const canQuickEditItems = (order: OrderDraft) => !order.quickOrder
     && (order.status === 'draft' || order.status === 'label_pending' || order.status === 'pending_stock'
-      || order.status === 'stock_reported' || order.status === 'pending_packing')
+      || order.status === 'pending_packing')
     && !order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
-  const isPackOnlyQuickEdit = (order: OrderDraft) => order.status === 'stock_reported' || order.status === 'pending_packing';
+  const isPackOnlyQuickEdit = (order: OrderDraft) => order.status === 'pending_packing';
   const openQuickItem = (item: OrderDraft['items'][number]) => {
     if (!productsOrder) return;
     setQuickItemTarget({ order: productsOrder, item });
@@ -1302,8 +1302,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       {selectedOrders.length > 0 && <div className="orders-bulk-bar" role="region" aria-label="批量操作">
         <span className="badge badge-accent">已选 {selectedOrders.length} 条</span>
         {selectedOrders.length >= 2 && <button type="button" className="button button-secondary button-sm" title="把所选同客户、同渠道、同收件信息的订单合并到一张主单" onClick={openBulkMerge}><Merge size={14} />合并订单</button>}
-        <button type="button" className="button button-secondary button-sm" title="将所选待备货订单标记为已备货" onClick={() => onBatchAdvance?.(selectedOrders, 'stock')}><PackageCheck size={14} />一键备货</button>
-        <button type="button" className="button button-secondary button-sm" title="将所选已备货/待打包订单完成打包，推进到待发货" onClick={() => onBatchAdvance?.(selectedOrders, 'pack')}><Package size={14} />一键打包</button>
+        <button type="button" className="button button-secondary button-sm" title="将所选待备货订单推进到待打包（快递订单会直接进入待发货）" onClick={() => onBatchAdvance?.(selectedOrders, 'stock')}><PackageCheck size={14} />一键备货</button>
+        <button type="button" className="button button-secondary button-sm" title="将所选待打包订单完成打包，推进到待发货" onClick={() => onBatchAdvance?.(selectedOrders, 'pack')}><Package size={14} />一键打包</button>
         <button type="button" className="button button-secondary button-sm" title="将所选待发货订单推进到发货中，之后在发货中回填单号并确认" onClick={() => onBatchAdvance?.(selectedOrders, 'ship')}><Truck size={14} />进入发货中</button>
         <button type="button" className="button button-secondary button-sm" onClick={bulkPrint}><Printer size={14} />批量打印箱唛</button>
         {allTags.length > 0 && <button type="button" className="button button-secondary button-sm" title="给所选订单追加标签（不覆盖已有标签）" onClick={() => { setBatchTagPick([]); setTagBatchOpen(true); }}><Tag size={14} />标签</button>}
@@ -1476,7 +1476,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>装箱数（每箱件数）</span>
             <input aria-label="装箱数" type="number" min={1} step={1} value={quickPackSize} onChange={(event) => setQuickPackSize(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
           </label>
-          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>已备货/待打包只可修改装箱数；保存后箱唛会按新装箱数重排（数量、规格、备注与金额不变）。</p>
+          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>待打包只可修改装箱数；保存后箱唛会按新装箱数重排（数量、规格、备注与金额不变）。</p>
         </> : <>
           {quickItemTarget?.order.platform && <label style={{ display: 'grid', gap: 6 }}>
             <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>报供规格（报给供应商的插脚口径）</span>

@@ -84,12 +84,12 @@ describe('先款后货', () => {
     const published = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/publish` });
     expect(published.statusCode).toBe(200);
 
-    const blockedStock = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to: 'stock_reported' } });
+    const blockedStock = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to: 'pending_packing' } });
     expect(blockedStock.statusCode).toBe(400);
     expect(blockedStock.json().error.message).toContain('收齐全款');
 
     receive(database, orderId, 70000);
-    const stocked = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to: 'stock_reported' } });
+    const stocked = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to: 'pending_packing' } });
     expect(stocked.statusCode).toBe(200);
     database.close();
   });
@@ -106,7 +106,7 @@ describe('账期与额度', () => {
     const secondId = Number(second.json().data.id);
 
     const advanceToShipping = async (orderId: number) => {
-      for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+      for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
         expect((await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } })).statusCode).toBe(200);
       }
     };

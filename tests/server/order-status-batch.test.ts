@@ -72,7 +72,7 @@ describe('订单批量状态推进', () => {
     const response = await authInject(app, {
       method: 'POST',
       url: '/api/orders/status/batch',
-      payload: { items: [{ id: first.orderId, to: 'stock_reported' }, { id: second.orderId, to: 'stock_reported' }] },
+      payload: { items: [{ id: first.orderId, to: 'pending_packing' }, { id: second.orderId, to: 'pending_packing' }] },
     });
 
     expect(response.statusCode).toBe(200);
@@ -80,11 +80,11 @@ describe('订单批量状态推进', () => {
     expect(data.updated).toBe(2);
     expect(data.unchanged).toBe(0);
     expect(data.items.map((item: { orderNo: string; to: string }) => [item.orderNo, item.to])).toEqual([
-      [first.orderNo, 'stock_reported'],
-      [second.orderNo, 'stock_reported'],
+      [first.orderNo, 'pending_packing'],
+      [second.orderNo, 'pending_packing'],
     ]);
-    expect(statusOf(database, first.orderId)).toBe('stock_reported');
-    expect(statusOf(database, second.orderId)).toBe('stock_reported');
+    expect(statusOf(database, first.orderId)).toBe('pending_packing');
+    expect(statusOf(database, second.orderId)).toBe('pending_packing');
     database.close();
   });
 
@@ -98,7 +98,7 @@ describe('订单批量状态推进', () => {
       url: '/api/orders/status/batch',
       payload: {
         ids: [movable.orderId, stuck.orderId],
-        to: 'stock_reported',
+        to: 'pending_packing',
       },
     });
 
@@ -119,7 +119,7 @@ describe('订单批量状态推进', () => {
     const response = await authInject(app, {
       method: 'POST',
       url: '/api/orders/status/batch',
-      payload: { items: [{ id: order.orderId, to: 'stock_reported' }, { id: 999_999, to: 'stock_reported' }] },
+      payload: { items: [{ id: order.orderId, to: 'pending_packing' }, { id: 999_999, to: 'pending_packing' }] },
     });
 
     expect(response.statusCode).toBe(409);
@@ -132,7 +132,7 @@ describe('订单批量状态推进', () => {
     const { database, app } = await setup();
     const first = await createOrderAt(app, database, 'pending_stock');
     const second = await createOrderAt(app, database, 'pending_stock');
-    const payload = { ids: [first.orderId, second.orderId], to: 'stock_reported' };
+    const payload = { ids: [first.orderId, second.orderId], to: 'pending_packing' };
 
     const initial = await authInject(app, { method: 'POST', url: '/api/orders/status/batch', payload });
     expect(initial.statusCode).toBe(200);
@@ -141,14 +141,14 @@ describe('订单批量状态推进', () => {
     expect(repeated.statusCode).toBe(200);
     expect(repeated.json().data.updated).toBe(0);
     expect(repeated.json().data.unchanged).toBe(2);
-    expect(statusOf(database, first.orderId)).toBe('stock_reported');
-    expect(statusOf(database, second.orderId)).toBe('stock_reported');
+    expect(statusOf(database, first.orderId)).toBe('pending_packing');
+    expect(statusOf(database, second.orderId)).toBe('pending_packing');
     database.close();
   });
 
-  it('一个请求里可以按顺序推进多步（打包：已备货 → 待打包 → 待发货）', async () => {
+  it('一个请求里可以按顺序推进多步（确认备货 → 待打包 → 待发货）', async () => {
     const { database, app } = await setup();
-    const order = await createOrderAt(app, database, 'stock_reported');
+    const order = await createOrderAt(app, database, 'pending_stock');
 
     const response = await authInject(app, {
       method: 'POST',
@@ -169,10 +169,10 @@ describe('订单批量状态推进', () => {
     const single = await authInject(app, {
       method: 'POST',
       url: `/api/orders/${order.orderId}/status`,
-      payload: { to: 'stock_reported' },
+      payload: { to: 'pending_packing' },
     });
     expect(single.statusCode).toBe(200);
-    expect(single.json().data.status).toBe('stock_reported');
+    expect(single.json().data.status).toBe('pending_packing');
 
     const empty = await authInject(app, { method: 'POST', url: '/api/orders/status/batch', payload: { items: [] } });
     expect(empty.statusCode).toBe(400);

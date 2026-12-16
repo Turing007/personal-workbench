@@ -111,7 +111,7 @@ function markPaid(database: DatabaseSync, orderId: number): void {
 }
 
 async function advanceToShipping(app: FastifyInstance, orderId: number): Promise<void> {
-  for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+  for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
     const response = await authInject(app, { method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } });
     expect(response.statusCode, to).toBe(200);
   }
@@ -222,7 +222,7 @@ describe('发货中（已部分发货）订单合并', () => {
     const labelItems = labels.flatMap((label) => label.items as Array<Record<string, unknown>>);
     expect(labelItems.reduce((sum, item) => sum + Number(item.total_count ?? item.totalCount ?? 0), 0)).toBe(8);
 
-    // 备货表按剩余待备数量显示（3 + 5 = 8），确认后推进到已备货。
+    // 备货表按剩余待备数量显示（3 + 5 = 8），确认后推进到待打包。
     const pending = await preparation(app);
     expect(preparationQuantities(pending)).toEqual([{ supplier: '甲供', name: 'A款扳手', quantity: 8 }]);
     const confirmed = await authInject(app, {
@@ -232,13 +232,13 @@ describe('发货中（已部分发货）订单合并', () => {
     });
     expect(confirmed.statusCode).toBe(201);
     expect(confirmed.json().data.advancedOrderIds).toEqual([orderA.id]);
-    expect(orderStatus(database, orderA.id)).toBe('stock_reported');
+    expect(orderStatus(database, orderA.id)).toBe('pending_packing');
     expect((await preparation(app)).orderCount).toBe(0);
     expect(database.prepare('SELECT stock_confirmed_quantity FROM order_items WHERE id = ?').get(Number(masterRowA.id))?.stock_confirmed_quantity).toBe(3);
     expect(database.prepare('SELECT stock_confirmed_quantity FROM order_items WHERE id = ?').get(Number(masterRowB.id))?.stock_confirmed_quantity).toBe(5);
 
     // 走完剩余流程：发完剩余 8 件时箱数按重出的箱唛 2 箱对齐（逐行算会是 1 + 2 = 3 箱）。
-    for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
+    for (const to of ['ship_pending', 'shipping']) {
       const advanced = await authInject(app, { method: 'POST', url: `/api/orders/${orderA.id}/status`, payload: { to } });
       expect(advanced.statusCode, to).toBe(200);
     }

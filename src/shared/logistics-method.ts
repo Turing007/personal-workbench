@@ -39,7 +39,7 @@ export function allowsEmptyTracking(method: unknown): boolean {
 }
 
 /**
- * 订单「渠道」二值视图：快递 = courier（备货完成即完成，不走打包/发货）；
+ * 订单「渠道」二值视图：快递 = courier（确认备货直接待发货、确认发货直接完成）；
  * 其余物流方式（平台物流/自提/线下物流）都归「物流」，走完整流程。
  */
 export type DeliveryChannel = 'express' | 'logistics';

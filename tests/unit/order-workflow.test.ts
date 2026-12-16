@@ -3,12 +3,12 @@ import { getBatchAdvancePlan, getOrderNextAction, getOrderRollbackAction, isDraf
 import type { OrderStatus } from '../../src/client/components/OrderForm';
 
 describe('订单下一步动作', () => {
-  it('为备货、打包和发货状态提供明确动作', () => {
-    expect(getOrderNextAction('pending_stock')).toEqual({ kind: 'advance', label: '确认已备货', target: 'stock_reported' });
-    expect(getOrderNextAction('stock_reported')).toEqual({ kind: 'advance', label: '开始打包', target: 'pending_packing' });
+  it('为备货、打包和发货状态提供明确动作（确认备货后直接待打包）', () => {
+    expect(getOrderNextAction('pending_stock')).toEqual({ kind: 'advance', label: '确认已备货', target: 'pending_packing' });
     expect(getOrderNextAction('pending_packing')).toEqual({ kind: 'advance', label: '完成打包', target: 'ship_pending' });
     expect(getOrderNextAction('ship_pending')).toEqual({ kind: 'advance', label: '发货', target: 'shipping' });
     expect(getOrderNextAction('shipping')).toEqual({ kind: 'shipping-view', label: '继续发货' });
+    expect(getOrderNextAction('stock_reported' as OrderStatus)).toBeUndefined();
   });
 
   it('已发货订单没有下一步动作', () => {
@@ -28,8 +28,7 @@ describe('订单下一步动作', () => {
 
 describe('订单状态回退动作', () => {
   it('只给可撤销的业务节点提供回退入口', () => {
-    expect(getOrderRollbackAction('stock_reported')).toEqual({ label: '回退到待备货', target: 'pending_stock' });
-    expect(getOrderRollbackAction('pending_packing')).toEqual({ label: '回退到已备货', target: 'stock_reported' });
+    expect(getOrderRollbackAction('pending_packing')).toEqual({ label: '回退到待备货', target: 'pending_stock' });
     expect(getOrderRollbackAction('ship_pending')).toEqual({ label: '回退到待打包', target: 'pending_packing' });
     expect(getOrderRollbackAction('shipping')).toEqual({ label: '回退到待发货', target: 'ship_pending' });
     expect(getOrderRollbackAction('shipped')).toEqual({ label: '退回发货中', target: 'shipping' });
@@ -39,8 +38,8 @@ describe('订单状态回退动作', () => {
 });
 
 describe('订单批量操作分类', () => {
-  function order(orderNo: string, status: OrderStatus, trackingNo = '') {
-    return { orderNo, status, trackingNo };
+  function order(orderNo: string, status: OrderStatus, trackingNo = '', logisticsMethod = 'offline') {
+    return { orderNo, status, trackingNo, logisticsMethod };
   }
 
   function run(action: BatchAdvanceAction, orders: BatchAdvanceOrder[]) {
@@ -50,36 +49,37 @@ describe('订单批量操作分类', () => {
   it('一键备货只作用于待备货订单，其余跳过', () => {
     const plan = run('stock', [
       order('SO-1', 'pending_stock'),
-      order('SO-2', 'stock_reported'),
+      order('SO-2', 'pending_packing'),
       order('SO-3', 'shipped'),
     ]);
-    expect(plan.targets.map((target) => [target.order.orderNo, target.steps])).toEqual([['SO-1', ['stock_reported']]]);
+    expect(plan.targets.map((target) => [target.order.orderNo, target.steps])).toEqual([['SO-1', ['pending_packing']]]);
     expect(plan.skipped.map((item) => item.orderNo)).toEqual(['SO-2', 'SO-3']);
   });
 
-  it('一键打包把已备货订单经过待打包推进到待发货', () => {
+  it('一键打包把待打包订单推进到待发货', () => {
     const plan = run('pack', [
-      order('SO-1', 'stock_reported'),
-      order('SO-2', 'pending_packing'),
+      order('SO-1', 'pending_packing'),
+      order('SO-2', 'ship_pending'),
     ]);
     expect(plan.targets.map((target) => [target.order.orderNo, target.steps])).toEqual([
-      ['SO-1', ['pending_packing', 'ship_pending']],
-      ['SO-2', ['ship_pending']],
+      ['SO-1', ['ship_pending']],
     ]);
-    expect(plan.skipped).toEqual([]);
+    expect(plan.skipped.map((item) => item.orderNo)).toEqual(['SO-2']);
   });
 
-  it('一键发货只把待发货推进到发货中，不要求单号和收款', () => {
+  it('一键发货把非快递的待发货推进到发货中，快递订单跳过待逐单确认发货', () => {
     const plan = run('ship', [
-      order('SO-1', 'ship_pending', 'SF123'),
-      order('SO-2', 'ship_pending'),
+      order('SO-1', 'ship_pending', 'SF123', 'offline'),
+      order('SO-2', 'ship_pending', '', 'courier'),
       order('SO-3', 'pending_packing'),
     ]);
     expect(plan.targets.map((target) => [target.order.orderNo, target.steps])).toEqual([
       ['SO-1', ['shipping']],
-      ['SO-2', ['shipping']],
     ]);
-    expect(plan.skipped).toEqual([{ orderNo: 'SO-3', reason: '当前状态不支持该操作' }]);
+    expect(plan.skipped).toEqual([
+      { orderNo: 'SO-2', reason: '快递订单请在订单上直接点「确认发货」' },
+      { orderNo: 'SO-3', reason: '当前状态不支持该操作' },
+    ]);
   });
 
   it('一键发货不受未收款和缺单号影响，统一进入发货中再处理', () => {

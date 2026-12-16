@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 76;
+const CURRENT_SCHEMA_VERSION = 77;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2251,6 +2251,15 @@ function migrateVersionSeventySix(database: DatabaseSync, now: string, preflight
   upsertSetting(database, 'schema_version', '76', now);
 }
 
+/**
+ * 删除「已备货」状态：确认备货后直接进入待打包。
+ * 存量已备货订单迁到待打包，保持后续打包/发货流程不变。
+ */
+function migrateVersionSeventySeven(database: DatabaseSync, now: string): void {
+  database.exec("UPDATE orders SET status = 'pending_packing' WHERE status = 'stock_reported'");
+  upsertSetting(database, 'schema_version', '77', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2536,6 +2545,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventyFour(transactionDatabase, now, preflight);
     migrateVersionSeventyFive(transactionDatabase, now);
     migrateVersionSeventySix(transactionDatabase, now, preflight);
+    migrateVersionSeventySeven(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

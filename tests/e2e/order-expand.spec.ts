@@ -435,7 +435,7 @@ test('订单列表显示附件备注、隐藏物流单号，并可回退误点�
       multipart: { file: { name: attachmentName, mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64') } },
     });
     expect(attachment.ok()).toBeTruthy();
-    for (const to of ['stock_reported', 'pending_packing', 'ship_pending']) {
+    for (const to of ['pending_packing', 'ship_pending']) {
       const advanced = await page.request.post(`/api/orders/${orderId}/status`, { data: { to } });
       expect(advanced.ok()).toBeTruthy();
     }
@@ -513,7 +513,7 @@ test('已发货订单需在详情里撤销发货记录，退回发货中', async
   const orderId = await seedOrder(page, orderNo);
   let proofId: number | undefined;
   try {
-    for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+    for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
       const advanced = await page.request.post(`/api/orders/${orderId}/status`, { data: { to } });
       expect(advanced.ok()).toBeTruthy();
     }

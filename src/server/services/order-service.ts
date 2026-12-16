@@ -33,14 +33,15 @@ const STATUS_ALIASES: Record<string, OrderStatus | 'draft' | 'cancelled'> = {
   已取消: 'cancelled',
   label_pending: 'label_pending',
   pending_stock: 'pending_stock',
-  stock_reported: 'stock_reported',
+  // 旧客户端/旧链接仍可能传已备货状态：兼容映射到待打包。
+  stock_reported: 'pending_packing',
   pending_packing: 'pending_packing',
   ship_pending: 'ship_pending',
   shipping: 'shipping',
   shipped: 'shipped',
   待打印箱唛: 'label_pending',
   待备货: 'pending_stock',
-  已备货: 'stock_reported',
+  已备货: 'pending_packing',
   待打包: 'pending_packing',
   待发货: 'ship_pending',
   发货中: 'shipping',
@@ -483,10 +484,10 @@ export class OrderService {
     if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单不支持');
     const status = String(detail.status ?? '');
     const preStock = status === 'draft' || status === 'label_pending' || status === 'pending_stock';
-    // 已备货/待打包只放开装箱数（重新分箱）；数量/规格/备注仍然锁定。
-    const packOnlyStatus = status === 'stock_reported' || status === 'pending_packing';
+    // 待打包只放开装箱数（重新分箱）；数量/规格/备注仍然锁定。
+    const packOnlyStatus = status === 'pending_packing';
     if (!preStock && !packOnlyStatus) {
-      throw new Error('只有备货前、已备货或待打包的订单可以修改产品行（已发货/已归档不可改）');
+      throw new Error('只有备货前或待打包的订单可以修改产品行（已发货/已归档不可改）');
     }
     if (this.repositories.hasOrderShipments(orderId)) throw new Error('订单已有发货记录，不能修改产品');
     const items = Array.isArray(detail.items) ? detail.items as Array<Record<string, unknown>> : [];
@@ -500,7 +501,7 @@ export class OrderService {
     const packChanged = packSize !== undefined && packSize !== currentPackSize;
 
     if (packOnlyStatus) {
-      // 已备货/待打包：只允许改装箱数，数量/规格/备注必须保持原样。
+      // 待打包：只允许改装箱数，数量/规格/备注必须保持原样。
       const quantity = Math.trunc(Number(input.quantity ?? item.quantity));
       const remark = String(input.remark ?? item.remark ?? '').trim().slice(0, 200);
       const specification = String(input.specification ?? item.specification ?? '').trim().slice(0, 60);
@@ -509,7 +510,7 @@ export class OrderService {
       if (quantity !== Math.trunc(Number(item.quantity ?? 0))
         || remark !== currentRemark
         || (String(detail.platform ?? '').trim() && specification !== currentSpecification)) {
-        throw new Error('已备货/待打包状态只能修改装箱数');
+        throw new Error('待打包状态只能修改装箱数');
       }
       if (packChanged) return this.repositories.updateOrderItemPackSize(orderId, itemId, packSize);
       return this.repositories.getOrderDetail(orderId);
@@ -776,8 +777,8 @@ export class OrderService {
     if (reason === 'rollback' && this.repositories.hasOrderShipments(orderId)) {
       throw new Error('订单已有发货记录，不能回退状态；请先在订单详情中撤销发货记录');
     }
-    // 先款后货：收齐全款才能确认已备货。
-    if (to === 'stock_reported' && normalizePaymentPolicy(order.payment_policy) === 'prepay') {
+    // 先款后货：收齐全款才能确认备货（待备货 → 待打包）。
+    if (to === 'pending_packing' && normalizePaymentPolicy(order.payment_policy) === 'prepay') {
       const finance = this.repositories.getOrderFinanceSummary(orderId);
       const receivableCents = Number(finance?.receivable_cents ?? order.amount_cents ?? 0);
       const receivedCents = Number(finance?.received_cents ?? 0);
@@ -800,25 +801,27 @@ export class OrderService {
       }
     }
 
+    // 快递渠道确认发货直接完成，不经过发货中。
+    if (to === 'shipping' && reason === 'manual' && normalizeLogisticsMethod(order.logistics_method) === 'courier') {
+      throw new Error('快递订单不进入发货中，请在待发货直接确认发货');
+    }
     const deductStickers = to === 'ship_pending' && options.deductStickers !== false;
     const changed = this.repositories.transitionOrderStatus(orderId, from, to, nextTrackingNo, deductStickers);
     if (!changed) return undefined;
-    // 快递渠道：备货完成即视为完成，自动走过打包/待发货并确认发货（空单号，快递月结）。
-    // 失败（如收款/标贴异常）不阻断备货结果，订单停在「已备货」等人工处理。
-    if (to === 'stock_reported' && reason === 'manual' && normalizeLogisticsMethod(order.logistics_method) === 'courier') {
-      this.completeCourierAfterStock(orderId);
+    // 快递渠道：确认备货后直接进入待发货（跳过待打包）；确认发货由待发货上的「确认发货」直接完成。
+    // 失败（如标贴异常）不阻断备货结果，订单停在待打包等人工处理。
+    if (to === 'pending_packing' && reason === 'manual' && normalizeLogisticsMethod(order.logistics_method) === 'courier') {
+      this.advanceCourierToShipPending(orderId);
     }
     return this.repositories.getOrderDetail(orderId);
   }
 
-  /** 快递单备货完成后自动完成到已发货；任何一步不满足护栏就停住，不抛错。 */
-  private completeCourierAfterStock(orderId: number): void {
+  /** 快递单确认备货后直接到待发货；任何一步不满足护栏就停住，不抛错。 */
+  private advanceCourierToShipPending(orderId: number): void {
     try {
-      this.transition(orderId, 'pending_packing', 'manual');
       this.transition(orderId, 'ship_pending', 'manual');
-      this.repositories.confirmShipmentDirect([{ orderId, trackingNo: '' }]);
     } catch {
-      // 停在当前可人工处理的状态（通常是已备货），不把异常抛回备货确认流程。
+      // 停在待打包（通常标贴或规则异常），人工处理后点「完成打包」即可。
     }
   }
 
@@ -873,7 +876,7 @@ export class OrderService {
       const updated = this.transition(item.id, step, reason, undefined, options);
       if (!updated) throw new Error('订单状态已被其他操作修改，请刷新后重试');
       applied.push(step);
-      current = step;
+      current = normalizeOrderStatus((updated as Record<string, unknown>).status);
     }
     return { id: item.id, orderNo, from, to: current, applied, unchanged: applied.length === 0 };
   }

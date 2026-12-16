@@ -730,7 +730,7 @@ describe('按客户维护的产品 API', () => {
     });
     expect(batchRejected.statusCode).toBe(409);
 
-    database.prepare("UPDATE orders SET status = 'stock_reported' WHERE id = ?").run(orderId);
+    database.prepare("UPDATE orders SET status = 'pending_packing' WHERE id = ?").run(orderId);
     database.prepare('DELETE FROM sticker_transactions WHERE customer_product_id = ?').run(stickerId);
     expect((await authInject(app, { method: 'DELETE', url: `/api/customer-products/${pendingId}` })).statusCode).toBe(200);
     expect((await authInject(app, { method: 'DELETE', url: `/api/customer-products/${stickerId}` })).statusCode).toBe(200);

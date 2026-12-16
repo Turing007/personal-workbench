@@ -227,7 +227,7 @@ describe('订单号基础设施', () => {
     });
     const orderId = Number(created.json().data.id);
 
-    for (const to of ['stock_reported', 'pending_packing', 'ship_pending']) {
+    for (const to of ['pending_packing', 'ship_pending']) {
       const advanced = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } });
       expect(advanced.statusCode).toBe(200);
     }
@@ -247,7 +247,7 @@ describe('订单号基础设施', () => {
     const jumpBack = await app.inject({
       method: 'POST',
       url: `/api/orders/${orderId}/status`,
-      payload: { to: 'stock_reported', reason: 'rollback' },
+      payload: { to: 'pending_stock', reason: 'rollback' },
     });
     expect(jumpBack.statusCode).toBe(400);
 
@@ -292,7 +292,7 @@ describe('订单号基础设施', () => {
       payload: orderInput({ items: [{ name: '收款校验产品', sku: 'VT-PAY', specification: '标准', packagingName: '彩盒包装', packCount: 10, quantity: 10, unitPriceCents: 1000 }] }),
     });
     const orderId = Number(created.json().data.id);
-    for (const to of ['stock_reported', 'pending_packing', 'ship_pending', 'shipping']) {
+    for (const to of ['pending_packing', 'ship_pending', 'shipping']) {
       const advanced = await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } });
       expect(advanced.statusCode).toBe(200);
     }

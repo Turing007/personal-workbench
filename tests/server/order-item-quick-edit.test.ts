@@ -92,11 +92,11 @@ describe('平台订单行快速编辑（备货口径）', () => {
     expect(Number(finance.outstanding_cents)).toBe(13000);
   });
 
-  it('已备货或已有备货确认记录时拒绝修改（确认口径不跟着变）', () => {
+  it('待打包或已有备货确认记录时拒绝修改数量/规格（确认口径不跟着变）', () => {
     const database = freshDatabase();
     const service = new OrderService({ repositories: createRepositories(database) });
     const { orderId, itemId } = seedPlatformOrder(database);
-    createRepositories(database).updateOrderStatus(orderId, 'stock_reported');
+    createRepositories(database).updateOrderStatus(orderId, 'pending_packing');
     expect(() => service.updateOrderItemQuick(orderId, itemId, { specification: '牧田脚', quantity: 1 })).toThrow('只能修改装箱数');
 
     // 状态即使回退到待备货，只要备货确认记录还在就仍然拒绝。
@@ -140,15 +140,15 @@ describe('平台订单行快速编辑（备货口径）', () => {
   });
 });
 
-describe('已备货/待打包快速编辑装箱数', () => {
-  it('已备货状态可改装箱数：箱规与箱唛按新装箱数重排；数量/备注仍锁定', () => {
+describe('待打包快速编辑装箱数', () => {
+  it('待打包可改装箱数：箱规与箱唛按新装箱数重排；数量/备注仍锁定', () => {
     const database = freshDatabase();
     const repositories = createRepositories(database);
     const service = new OrderService({ repositories });
     const { orderId, itemId } = seedPlatformOrder(database);
     const labelsBefore = Number((database.prepare('SELECT COUNT(*) AS n FROM carton_labels WHERE order_id = ?').get(orderId) as { n: number }).n);
     expect(labelsBefore).toBe(4);
-    repositories.updateOrderStatus(orderId, 'stock_reported');
+    repositories.updateOrderStatus(orderId, 'pending_packing');
 
     // 只改装箱数：4 件 / 每箱 2 件 → 2 箱
     const updated = service.updateOrderItemQuick(orderId, itemId, { packSize: 2 }) as Record<string, unknown>;
@@ -157,13 +157,11 @@ describe('已备货/待打包快速编辑装箱数', () => {
     expect(Number(items[0].quantity)).toBe(4);
     expect(Number((database.prepare('SELECT pack_count FROM order_item_box_sizes WHERE order_item_id = ?').get(itemId) as { pack_count: number }).pack_count)).toBe(2);
     expect(Number((database.prepare('SELECT COUNT(*) AS n FROM carton_labels WHERE order_id = ?').get(orderId) as { n: number }).n)).toBe(2);
-    expect(String(updated.status)).toBe('stock_reported');
+    expect(String(updated.status)).toBe('pending_packing');
 
-    // 已备货后再改数量/备注：拒绝
+    // 待打包后再改数量/备注：拒绝
     expect(() => service.updateOrderItemQuick(orderId, itemId, { quantity: 3, packSize: 2 })).toThrow('只能修改装箱数');
     expect(() => service.updateOrderItemQuick(orderId, itemId, { remark: '改备注', packSize: 2 })).toThrow('只能修改装箱数');
-    // 待打包同样放开
-    repositories.updateOrderStatus(orderId, 'pending_packing');
     const again = service.updateOrderItemQuick(orderId, itemId, { packSize: 4 }) as Record<string, unknown>;
     expect(Number((again.items as Array<Record<string, unknown>>)[0].pack_count)).toBe(4);
     expect(Number((database.prepare('SELECT COUNT(*) AS n FROM carton_labels WHERE order_id = ?').get(orderId) as { n: number }).n)).toBe(1);

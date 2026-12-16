@@ -23,7 +23,6 @@ const definitions: Array<Omit<StatusCardItem, 'count'>> = [
   { key: 'all', label: '全部订单', tone: 'var(--color-accent)', toneSoft: 'var(--color-accent-soft)' },
   { key: 'draft', label: '草稿', tone: 'var(--status-draft)', toneSoft: 'var(--status-draft-soft)' },
   { key: 'pending_stock', label: '待备货', tone: 'var(--status-pending-stock)', toneSoft: 'var(--status-pending-stock-soft)' },
-  { key: 'stock_reported', label: '已备货', tone: 'var(--status-stock-reported)', toneSoft: 'var(--status-stock-reported-soft)' },
   { key: 'pending_packing', label: '待打包', tone: 'var(--status-pending-packing)', toneSoft: 'var(--status-pending-packing-soft)' },
   { key: 'ship_pending', label: '待发货', tone: 'var(--color-danger-strong)', toneSoft: 'var(--color-danger-soft)' },
   { key: 'shipping', label: '发货中', tone: 'var(--status-shipping)', toneSoft: 'var(--status-shipping-soft)' },

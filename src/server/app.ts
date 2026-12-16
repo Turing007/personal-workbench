@@ -266,7 +266,7 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
   await registerStockRoutes(app, {
     service: new StockPreparationService(new StockRepository(options.database), {
       confirmations: new StockConfirmationRepository(options.database),
-      advanceOrder: (orderId) => { orderService.transition(orderId, 'stock_reported', 'manual'); },
+      advanceOrder: (orderId) => { orderService.transition(orderId, 'pending_packing', 'manual'); },
       orderNumber: (orderId) => String(options.database.prepare(`
         SELECT COALESCE((SELECT master.order_no FROM orders master WHERE master.id = o.split_from_order_id), o.order_no) AS order_no
         FROM orders o WHERE o.id = ?

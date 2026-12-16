@@ -134,9 +134,9 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       });
       const specText = specification ? `${specification} ` : '';
       const parts = [`已确认「${item.displayName}」${specText}${quantity} 件`];
-      if (result.advancedOrderIds.length) parts.push(`${result.advancedOrderIds.length} 张订单整单备齐，已转入已备货`);
+      if (result.advancedOrderIds.length) parts.push(`${result.advancedOrderIds.length} 张订单整单备齐，已转入待打包（快递转入待发货）`);
       if (result.pendingOrderIds.length) parts.push(`${result.pendingOrderIds.length} 张订单部分备货，留在待备货`);
-      if (result.failedOrderIds.length) parts.push(`${result.failedOrderIds.length} 张已备齐但未能转入已备货，请到订单页处理`);
+      if (result.failedOrderIds.length) parts.push(`${result.failedOrderIds.length} 张已备齐但未能转入下一状态，请到订单页处理`);
       onNotify?.(parts.join('；'), result.failedOrderIds.length ? 'error' : 'success');
       await load();
       return true;
@@ -152,10 +152,10 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     setConfirmMarkOpen(false);
     // 只调一次批量接口：服务端整批一个事务，不会出现一部分单子已备货、一部分没动。
     try {
-      await advanceOrderStatusBatch(orderIds.map((orderId) => ({ id: orderId, to: 'stock_reported' })));
-      onNotify?.(`已把 ${orderIds.length} 张订单标记为已备货`, 'success');
+      await advanceOrderStatusBatch(orderIds.map((orderId) => ({ id: orderId, to: 'pending_packing' })));
+      onNotify?.(`已把 ${orderIds.length} 张订单标记为备货完成，转入待打包（快递转入待发货）`, 'success');
     } catch (error) {
-      onNotify?.((error as { message?: string }).message ?? '标记已备货失败，请重试', 'error');
+      onNotify?.((error as { message?: string }).message ?? '标记备货完成失败，请重试', 'error');
     } finally {
       setMarking(false);
     }
@@ -174,10 +174,10 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
         supplier: supplierTitle,
         note: confirmNote.trim(),
       });
-      const parts = [`已确认「${supplierTitle}」：${result.confirmation.itemCount} 项产品标记为已备货`];
-      if (result.advancedOrderIds.length) parts.push(`${result.advancedOrderIds.length} 张订单整单备齐，已转入已备货`);
+      const parts = [`已确认「${supplierTitle}」：${result.confirmation.itemCount} 项产品备货完成`];
+      if (result.advancedOrderIds.length) parts.push(`${result.advancedOrderIds.length} 张订单整单备齐，已转入待打包（快递转入待发货）`);
       if (result.pendingOrderIds.length) parts.push(`${result.pendingOrderIds.length} 张订单还涉及其他供应商，待其余产品备齐后自动转入`);
-      if (result.failedOrderIds.length) parts.push(`${result.failedOrderIds.length} 张已备齐但未能转入已备货，请到订单页处理`);
+      if (result.failedOrderIds.length) parts.push(`${result.failedOrderIds.length} 张已备齐但未能转入下一状态，请到订单页处理`);
       onNotify?.(parts.join('；'), result.failedOrderIds.length ? 'error' : 'success');
     } catch (error) {
       onNotify?.(errorText(error, '确认备货失败'), 'error');
@@ -193,7 +193,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       <div className="stock-heading-copy">
         <span className="page-breadcrumb">履约 / 备货</span>
         <strong className="page-title">备货工作台</strong>
-        <span className="page-subtitle">按供应商生成备货卡片；按规格填数量确认会按下单时间优先分配到订单，整单备齐自动转入已备货。点产品名可改报供名称，卡头「确认备货」= 全部备齐</span>
+        <span className="page-subtitle">按供应商生成备货卡片；按规格填数量确认会按下单时间优先分配到订单，整单备齐自动转入待打包（快递转入待发货）。点产品名可改报供名称，卡头「确认备货」= 全部备齐</span>
       </div>
     </div>
     <section className="table-panel stock-panel">
@@ -223,7 +223,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
         <div className="stock-action-row">
           <button className="button button-secondary" type="button" onClick={() => setHistoryOpen(true)}><History size={14} />确认记录</button>
           <button className="button button-secondary" type="button" disabled={!groups.length || !preparation} onClick={() => { if (preparation) void copyStockText(buildCopyAllText(preparation, groups)); }}><Copy size={14} />复制全部</button>
-          <button className="button button-primary" type="button" disabled={marking || !orderIds.length} onClick={() => setConfirmMarkOpen(true)}><PackageOpen size={14} />标记已备货</button>
+          <button className="button button-primary" type="button" disabled={marking || !orderIds.length} onClick={() => setConfirmMarkOpen(true)}><PackageOpen size={14} />标记备货完成</button>
         </div>
       </div>
       {warningGroups.length > 0 && <div className="stock-warning-bar" role="status">
@@ -250,9 +250,9 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       </div>
     </section>
 
-    <Modal open={confirmMarkOpen} title="标记已备货" onClose={() => setConfirmMarkOpen(false)} width={420} compact>
+    <Modal open={confirmMarkOpen} title="标记备货完成" onClose={() => setConfirmMarkOpen(false)} width={420} compact>
       <div style={{ display: 'grid', gap: 12, fontSize: 13, color: 'var(--color-text)' }}>
-        <span>将把当前范围内的 <strong>{orderIds.length}</strong> 张待备货订单推进到「已备货」，订单会离开备货表。确认继续？</span>
+        <span>将把当前范围内的 <strong>{orderIds.length}</strong> 张待备货订单标记为备货完成并推进到下一环节（待打包，快递为待发货），订单会离开备货表。确认继续？</span>
         {warningGroups.length > 0 && <span style={{ color: 'var(--color-warning-text)' }}>
           当前还有 {warningGroups.reduce((sum, group) => sum + group.items.length, 0)} 项未关联产品或未填供应商，相关订单可能尚未报给供应商。请确认已线下处理后再继续。
         </span>}
@@ -269,8 +269,8 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
     <Modal open={Boolean(confirmSupplier)} title="确认备货" onClose={() => setConfirmSupplier(null)} width={460} compact>
       <div style={{ display: 'grid', gap: 12, fontSize: 13, color: 'var(--color-text)' }}>
         <span>确认供应商「<strong>{confirmSupplier?.title}</strong>」的备货已完成？</span>
-        <span>本次会把这个供应商的产品标记为已备货；其中 <strong>{supplierPlan.advanceOrderIds.length}</strong> 张只涉及该供应商的订单会整单转入「已备货」并离开备货表。</span>
-        {supplierPlan.pendingOrderIds.length > 0 && <span style={{ color: 'var(--color-warning-text)' }}>另有 {supplierPlan.pendingOrderIds.length} 张订单还涉及其他供应商或待补全分组：本次只标记该供应商的产品，订单留在备货表，等其余产品备齐后自动转入已备货。</span>}
+        <span>本次会把这个供应商的产品标记为备货完成；其中 <strong>{supplierPlan.advanceOrderIds.length}</strong> 张只涉及该供应商的订单会整单转入待打包（快递为待发货）并离开备货表。</span>
+        {supplierPlan.pendingOrderIds.length > 0 && <span style={{ color: 'var(--color-warning-text)' }}>另有 {supplierPlan.pendingOrderIds.length} 张订单还涉及其他供应商或待补全分组：本次只确认该供应商的产品，订单留在备货表，等其余产品备齐后自动转入。</span>}
         <label style={{ display: 'grid', gap: 5, fontSize: 12, color: 'var(--color-text-secondary)' }}>
           备注（可选）
           <input
