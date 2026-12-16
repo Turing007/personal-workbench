@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Calculator, CircleAlert, PencilLine } from 'lucide-react';
 import {
   ORDER_ITEM_COST_FIELDS,
@@ -58,6 +58,31 @@ function CostInput({ label, value, onChange }: {
   />;
 }
 
+/** 电池数量输入：编辑中允许临时空值（不把旧值弹回），输入数字即时生效，失焦收成规范值，空值失焦回到原值。 */
+function BatteryCountInput({ value, onChange }: {
+  value: number | undefined;
+  onChange: (count: number) => void;
+}) {
+  const parsed = Number(value);
+  const current = Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 1;
+  const [draft, setDraft] = useState<string | null>(null);
+  return <input
+    type="text"
+    inputMode="numeric"
+    aria-label="电池数量"
+    title="电池数量（0 表示无电池）"
+    value={draft ?? String(current)}
+    onChange={(event) => {
+      const next = event.target.value;
+      if (next !== '' && !/^\d+$/.test(next)) return;
+      setDraft(next);
+      if (next !== '') onChange(Math.max(0, Math.trunc(Number(next))));
+    }}
+    onBlur={() => setDraft(null)}
+    placeholder="0"
+  />;
+}
+
 export function OrderItemCostEditor({
   item,
   onChange,
@@ -71,6 +96,14 @@ export function OrderItemCostEditor({
     quantity: item.quantity,
     unitPriceCents: item.unitPriceCents ?? 0,
   });
+  const costField = (field: OrderItemCostField) => <label key={field}>
+    <span>{COST_LABELS[field]}</span>
+    <CostInput
+      label={`${COST_LABELS[field]}单件成本`}
+      value={item[field]}
+      onChange={(cents) => onChange({ [field]: cents } as Partial<OrderItemDraft>)}
+    />
+  </label>;
   return <details className="order-item-cost-editor" open={!item.costConfirmed}>
     <summary>
       <span className="order-cost-summary-title"><Calculator size={13} />成本核算</span>
@@ -81,20 +114,20 @@ export function OrderItemCostEditor({
       </span>
     </summary>
     <div className="order-item-cost-body">
-      <p className="order-cost-hint">以下都是每件成本。电池成本按单节填，会按订单行的电池数量乘算；包装如果按箱采购，可先除以装箱数再填。未填项按 0 计入。</p>
+      <p className="order-cost-hint">以下都是每件成本。电池成本按单节填，会按电池后的数量乘算（数量 0 表示无电池）；包装如果按箱采购，可先除以装箱数再填。未填项按 0 计入。</p>
       <div className="order-item-cost-grid">
-        {ORDER_ITEM_COST_FIELDS.map((field) => {
-          const batteryCount = Math.max(1, Math.trunc(item.batteryCount ?? 1));
-          const label = field === 'batteryCostCents' && batteryCount > 1 ? `电池 ×${batteryCount}` : COST_LABELS[field];
-          return <label key={field}>
-            <span>{label}</span>
-            <CostInput
-              label={`${COST_LABELS[field]}单件成本`}
-              value={item[field]}
-              onChange={(cents) => onChange({ [field]: cents } as Partial<OrderItemDraft>)}
-            />
-          </label>;
-        })}
+        {ORDER_ITEM_COST_FIELDS.map((field) => field === 'batteryCostCents'
+          ? <Fragment key={field}>
+            {costField(field)}
+            <label key="battery-count" className="order-item-cost-count">
+              <span>数量</span>
+              <BatteryCountInput
+                value={item.batteryCount}
+                onChange={(count) => onChange({ batteryCount: count })}
+              />
+            </label>
+          </Fragment>
+          : costField(field))}
       </div>
       <div className="order-item-cost-footer">
         <label className="order-cost-confirm">

@@ -6197,15 +6197,15 @@ select {
 .order-cost-state.is-confirmed { background: var(--color-success-soft); color: var(--color-success); }
 .order-item-cost-body { display: grid; gap: 8px; padding: 0 9px 9px; }
 .order-cost-hint { margin: 0; color: var(--color-text-muted); font-size: 10.5px; line-height: 1.5; }
-.order-item-cost-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.order-item-cost-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 76px minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
 .order-item-cost-grid label { display: grid; gap: 3px; min-width: 0; color: var(--color-text-secondary); font-size: 10.5px; }
 .order-item-cost-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; color: var(--color-text-secondary); font-size: 10.5px; }
 .order-item-cost-footer b { color: var(--color-text); font-variant-numeric: tabular-nums; }
 
 @media (max-width: 900px) {
   .order-profit-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .order-level-cost-grid,
-  .order-item-cost-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .order-level-cost-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .order-item-cost-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px; }
 }
 
 /* ===== 财务列表：手机端卡片视图 ===== */
