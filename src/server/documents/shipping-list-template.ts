@@ -28,7 +28,7 @@ function renderShipment(shipment: ShipmentRecord, companyName: string, logoDataU
     <td>${escapeHtml(item.specification || '—')}</td>
     <td class="number">${item.quantity}</td>
     <td class="number">${item.remainingAfter}</td>
-    <td class="number">${item.boxes}</td>
+    <td class="number">${item.boxes > 0 ? item.boxes : '—'}</td>
     <td>${escapeHtml(item.remark || '')}</td>
   </tr>`).join('');
   return `<section class="sheet">

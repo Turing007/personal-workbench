@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  boxesForOrderSelection,
   boxesForQuantity,
   buildShippingSheetLine,
   getOrderFulfillmentProgress,
@@ -95,5 +96,31 @@ describe('发货表行', () => {
   it('单订单只显示自身箱数，0 箱不发一行', () => {
     expect(buildShippingSheetLine({ recipientName: '张三', entries: [{ boxes: 2 }] })).toBe('2箱 张三');
     expect(buildShippingSheetLine({ recipientName: '张三', entries: [{ boxes: 0 }] })).toBe('');
+  });
+});
+
+describe('订单本次发货箱数（箱唛优先）', () => {
+  const mergedItems = [
+    { quantity: 3, shippedQuantity: 0, packSize: 8 },
+    { quantity: 3, shippedQuantity: 0, packSize: 8 },
+    { quantity: 2, shippedQuantity: 0, packSize: 8 },
+  ];
+
+  it('多行合装在一张箱唛里：发完剩余全部时按箱唛张数计箱', () => {
+    const entries = mergedItems.map((item) => ({ item, quantity: item.quantity }));
+    expect(boxesForOrderSelection(entries, { labelBoxes: 1, labelTotalQuantity: 8 })).toBe(1);
+  });
+
+  it('部分发货或箱唛与剩余数量对不上时仍逐行折算', () => {
+    const partial = [{ item: mergedItems[0], quantity: 2 }, { item: mergedItems[1], quantity: 3 }, { item: mergedItems[2], quantity: 2 }];
+    expect(boxesForOrderSelection(partial, { labelBoxes: 1, labelTotalQuantity: 8 })).toBe(3);
+    const full = mergedItems.map((item) => ({ item, quantity: item.quantity }));
+    expect(boxesForOrderSelection(full, { labelBoxes: 1, labelTotalQuantity: 5 })).toBe(3);
+    expect(boxesForOrderSelection(full, {})).toBe(3);
+  });
+
+  it('未选择数量时返回 0 箱', () => {
+    const entries = mergedItems.map((item) => ({ item, quantity: 0 }));
+    expect(boxesForOrderSelection(entries, { labelBoxes: 1, labelTotalQuantity: 8 })).toBe(0);
   });
 });

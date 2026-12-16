@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { isOrderPaymentCleared } from '../../../shared/finance';
-import { boxesForQuantity, remainingQuantity, type PartialShipmentEntryInput } from '../../../shared/shipping';
+import { boxesForOrderSelection, remainingQuantity, type PartialShipmentEntryInput } from '../../../shared/shipping';
 import { normalizePaymentPolicy } from '../../../shared/payment-policy';
 import { allowsEmptyTracking } from '../../../shared/logistics-method';
 import type { OrderDraft, OrderItemDraft } from '../OrderForm';
@@ -41,7 +41,13 @@ export function useShippingDraft({ order, onConfirmShipping, onSaveTracking, onR
     .map((item) => ({ item, quantity: Math.min(remainingQuantity(item), Math.max(0, Math.trunc(Number(quantities[item.id] ?? 0) || 0))) }))
     .filter((entry) => entry.quantity > 0);
   const totalQuantity = selections.reduce((sum, entry) => sum + entry.quantity, 0);
-  const totalBoxes = selections.reduce((sum, entry) => sum + boxesForQuantity(entry.quantity, entry.item.packSize), 0);
+  const totalBoxes = boxesForOrderSelection(
+    remainingItems.map((item) => ({
+      item,
+      quantity: Math.min(remainingQuantity(item), Math.max(0, Math.trunc(Number(quantities[item.id] ?? 0) || 0))),
+    })),
+    { labelBoxes: order.totalBoxes, labelTotalQuantity: order.labelTotalQuantity },
+  );
   const skipTracking = allowsEmptyTracking(order.logisticsMethod);
   const reason = !selections.length
     ? '本次未选数量'

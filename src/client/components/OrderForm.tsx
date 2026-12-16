@@ -192,6 +192,8 @@ export interface OrderDraft {
   labels?: Array<Record<string, unknown>>;
   deletedContractIds?: string[];
   totalBoxes?: number;
+  /** 当前箱唛合计数量（用于判断箱唛是否覆盖整单剩余数量，覆盖时箱数按箱唛张数计）。 */
+  labelTotalQuantity?: number;
   status?: OrderStatus;
   labelPrintedAt?: string;
   /** 创建人用户名（服务端留痕，详情展示用）。 */

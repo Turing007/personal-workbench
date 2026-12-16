@@ -30,7 +30,7 @@ import RefundEditor from '../components/finance/RefundEditor';
 import { OrderCostEditor, OrderItemCostEditor, OrderProfitSummaryCard } from '../components/orders/OrderProfitEditor';
 import { badgeClass, errorText, money } from '../components/finance/finance-format';
 import { calculateOrderProfit } from '../../shared/order-profit';
-import { boxesForQuantity, buildShippingSheetLine, getOrderFulfillmentProgress, groupShippingOrders, remainingQuantity, type PartialShipmentEntryInput } from '../../shared/shipping';
+import { boxesForOrderSelection, buildShippingSheetLine, getOrderFulfillmentProgress, groupShippingOrders, remainingQuantity, type PartialShipmentEntryInput } from '../../shared/shipping';
 import { formatDateTime } from '../../shared/formatters';
 import { depositCents, normalizePaymentPolicy } from '../../shared/payment-policy';
 import type { Company } from '../../shared/companies';
@@ -662,10 +662,13 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       const entries = group.orders.map((order) => {
         const quantities = shippingQuantities[orderKey(order)]
           ?? Object.fromEntries(order.items.map((item) => [item.id, remainingQuantity(item)]));
-        const boxes = order.items.reduce((sum, item) => {
-          const quantity = Math.min(remainingQuantity(item), Math.max(0, Math.trunc(Number(quantities[item.id] ?? 0) || 0)));
-          return sum + boxesForQuantity(quantity, item.packSize);
-        }, 0);
+        const boxes = boxesForOrderSelection(
+          order.items.map((item) => ({
+            item,
+            quantity: Math.min(remainingQuantity(item), Math.max(0, Math.trunc(Number(quantities[item.id] ?? 0) || 0))),
+          })),
+          { labelBoxes: order.totalBoxes, labelTotalQuantity: order.labelTotalQuantity },
+        );
         return { boxes };
       }).filter((entry) => entry.boxes > 0);
       if (!entries.length) return '';

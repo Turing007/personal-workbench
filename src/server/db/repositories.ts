@@ -1888,10 +1888,9 @@ export class DatabaseRepositories {
   }
 
   /**
-   * 整单发完剩余全部时，箱数按合箱后的箱唛张数对齐：
+   * 整单发完剩余全部时，箱数要以箱唛张数为准（合箱后的真实箱数；一张箱唛可含多行产品，其余行分摊 0 箱）。
    * 首次发完直接按箱唛对齐；已有历史发货（发货中/合并后主单）时，只有箱唛合计数量等于当前剩余待发数量
    * （合并后按尾数重出的箱唛）才对，避免用整单旧箱唛把尾数箱算错。
-   * 每行至少保留 1 箱，从箱数最多的行开始往下压。
    */
   private alignBoxesToCartonLabels(
     database: DatabaseSync,
@@ -1908,12 +1907,18 @@ export class DatabaseRepositories {
       ).get(orderId) as { remaining?: unknown } | undefined)?.remaining ?? 0);
       if (remaining <= 0 || this.cartonLabelTotalQuantity(database, orderId) !== remaining) return;
     }
-    const target = Math.max(labelCount, items.length);
+    const target = labelCount;
     let excess = items.reduce((sum, item) => sum + item.boxes, 0) - target;
     while (excess > 0) {
       let index = -1;
-      let maxBoxes = 1;
-      items.forEach((item, i) => { if (item.boxes > maxBoxes) { maxBoxes = item.boxes; index = i; } });
+      let maxBoxes = 0;
+      // 从后往前挑箱数最多的行往下压，优先让前面的行保留箱数；允许压到 0（与其它行共用一张箱唛）。
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        if (items[i].boxes > maxBoxes) {
+          maxBoxes = items[i].boxes;
+          index = i;
+        }
+      }
       if (index < 0) break;
       items[index].boxes -= 1;
       excess -= 1;
@@ -2151,6 +2156,7 @@ export class DatabaseRepositories {
           (SELECT COALESCE(json_group_array(json_object('id', t.id, 'name', t.name, 'color', t.color)), '[]') FROM order_tag_links l JOIN order_tags t ON t.id = l.tag_id WHERE l.order_id = o.id) AS tags_json,
           COALESCE(o.label_printed_at, (SELECT MAX(ph.printed_at) FROM print_histories ph JOIN print_history_labels phl ON phl.print_history_id = ph.id WHERE phl.order_id = o.id)) AS label_printed_at,
           COALESCE((SELECT SUM(cli.total_count) FROM carton_labels cl JOIN carton_label_items cli ON cli.carton_label_id = cl.id WHERE cl.order_id = o.id), 0) AS total_quantity,
+          COALESCE((SELECT SUM(cli.total_count) FROM carton_labels cl JOIN carton_label_items cli ON cli.carton_label_id = cl.id WHERE cl.order_id = o.id), 0) AS label_total_quantity,
           COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes,
           (SELECT COUNT(*) FROM sticker_transactions st WHERE st.order_id = o.id AND st.kind = 'consume') AS sticker_consumed_count,
           (SELECT json_group_array(json_object('customerProductId', cp.id, 'name', cp.name, 'file', COALESCE((SELECT cpa.relative_path FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), cp.sticker_file_relative_path), 'fileName', COALESCE((SELECT cpa.original_name FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), ''), 'remaining', COALESCE((SELECT SUM(st.quantity) FROM sticker_transactions st WHERE st.customer_product_id = cp.id), 0), 'required', oi.quantity))
@@ -2524,6 +2530,7 @@ export class DatabaseRepositories {
         (SELECT m.order_no FROM orders m WHERE m.id = o.merged_into_order_id) AS merged_into_order_no,
         (SELECT COUNT(*) FROM orders child WHERE child.split_from_order_id = o.id) AS split_child_count,
         COALESCE((SELECT MAX(cl.total_boxes) FROM carton_labels cl WHERE cl.order_id = o.id), 0) AS total_boxes,
+        COALESCE((SELECT SUM(cli.total_count) FROM carton_labels cl JOIN carton_label_items cli ON cli.carton_label_id = cl.id WHERE cl.order_id = o.id), 0) AS label_total_quantity,
         (SELECT COUNT(*) FROM sticker_transactions st WHERE st.order_id = o.id AND st.kind = 'consume') AS sticker_consumed_count,
         (SELECT json_group_array(json_object('customerProductId', cp.id, 'name', cp.name, 'file', COALESCE((SELECT cpa.relative_path FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), cp.sticker_file_relative_path), 'fileName', COALESCE((SELECT cpa.original_name FROM customer_product_attachments cpa WHERE cpa.customer_product_id = cp.id AND cpa.category = 'label' AND lower(cpa.original_name) LIKE '%.pdf' ORDER BY cpa.created_at DESC, cpa.id DESC LIMIT 1), ''), 'remaining', COALESCE((SELECT SUM(st.quantity) FROM sticker_transactions st WHERE st.customer_product_id = cp.id), 0), 'required', oi.quantity))
           FROM order_items oi JOIN customer_products cp ON cp.id = oi.customer_product_id
@@ -3302,7 +3309,7 @@ export class DatabaseRepositories {
         specification: String(item.specification ?? ''),
         packCount: Math.max(1, Number(item.pack_count ?? 1)),
         quantity: Math.max(1, Number(item.quantity ?? 1)),
-        boxes: Math.max(1, Number(item.boxes ?? 1)),
+        boxes: Math.max(0, Number(item.boxes ?? 1)),
         remainingAfter: Math.max(0, Number(item.remaining_after ?? 0)),
         remark: String(item.remark ?? ''),
         sortOrder: Number(item.sort_order ?? 0),

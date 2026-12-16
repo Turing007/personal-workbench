@@ -89,6 +89,37 @@ export function boxesForQuantity(quantity: number, packSize: number): number {
   return Math.max(1, Math.ceil(count / Math.max(1, Math.trunc(Number(packSize) || 1))));
 }
 
+export interface ShippingBoxEntry {
+  item: { quantity: number; shippedQuantity?: number | null; packSize?: number | string | null };
+  quantity: number;
+}
+
+/**
+ * 订单本次发货箱数：本次发完剩余全部、且箱唛合计数量等于剩余数量时，按箱唛张数计箱（合箱后的真实箱数）；
+ * 部分发货或箱唛与剩余数量对不上时，按本次数量逐行折算。
+ */
+export function boxesForOrderSelection(
+  entries: readonly ShippingBoxEntry[],
+  options: { labelBoxes?: number | null; labelTotalQuantity?: number | null } = {},
+): number {
+  const naive = entries.reduce(
+    (sum, entry) => sum + boxesForQuantity(entry.quantity, Number(entry.item.packSize ?? 1) || 1),
+    0,
+  );
+  if (naive <= 0) return 0;
+  const remainingTotal = entries.reduce((sum, entry) => sum + remainingQuantity(entry.item), 0);
+  const selectedTotal = entries.reduce(
+    (sum, entry) => sum + Math.max(0, Math.trunc(Number(entry.quantity) || 0)),
+    0,
+  );
+  const labelBoxes = Math.max(0, Math.trunc(Number(options.labelBoxes ?? 0) || 0));
+  const labelTotalQuantity = Math.max(0, Math.trunc(Number(options.labelTotalQuantity ?? 0) || 0));
+  if (remainingTotal > 0 && selectedTotal === remainingTotal && labelBoxes > 0 && labelTotalQuantity === remainingTotal) {
+    return labelBoxes;
+  }
+  return naive;
+}
+
 /** 收件地址归一化：去掉所有空白，避免多打一个空格就拆成两个地址。 */
 export function normalizeRecipientKey(value: unknown): string {
   return String(value ?? '').replace(/\s+/g, '');

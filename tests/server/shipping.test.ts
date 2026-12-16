@@ -11,6 +11,7 @@ import { CustomerProductRepository } from '../../src/server/db/customer-product-
 import { registerOrderRoutes } from '../../src/server/routes/orders';
 import { registerShippingRoutes } from '../../src/server/routes/shipping';
 import { renderShippingListHtml } from '../../src/server/documents/shipping-list-template';
+import { LabelService } from '../../src/server/services/label-service';
 
 const directories: string[] = [];
 const apps: FastifyInstance[] = [];
@@ -376,8 +377,7 @@ describe('发货确认事务', () => {
     database.close();
   });
 
-  it('同地址合并发货：多单同一单号、同一批次，分别生成发货记录', async () => {
-    const { database, app } = await makeContext();
+  it('同地址合并发货：多单同一单号、同一批次，分别生成发货记录', async () => {    const { database, app } = await makeContext();
     const firstOrderId = await createShipPendingOrder(app, 'SO-MERGE-1');
     const secondOrderId = await createShipPendingOrder(app, 'SO-MERGE-2');
     for (const orderId of [firstOrderId, secondOrderId]) {
@@ -411,6 +411,68 @@ describe('发货确认事务', () => {
       ]);
     expect(database.prepare('SELECT status FROM orders WHERE id IN (?, ?) ORDER BY id').all(firstOrderId, secondOrderId))
       .toEqual([{ status: 'shipped' }, { status: 'shipped' }]);
+    database.close();
+  });
+
+  it('多行合装在一张箱唛里：发货清单与发货记录按箱唛张数计箱', async () => {
+    const { database, repositories, app, pdfCalls } = await makeContext();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      payload: {
+        ...orderPayload('SO-MERGED-BOX-1'),
+        items: [
+          { name: '大音箱', sku: 'BOX-1', specification: '得伟脚', packagingName: '彩盒', packCount: 8, quantity: 3, unitPriceCents: 1000 },
+          { name: '大音箱', sku: 'BOX-1', specification: '米沃奇脚', packagingName: '彩盒', packCount: 8, quantity: 3, unitPriceCents: 1000 },
+          { name: '大音箱', sku: 'BOX-1', specification: '牧田脚', packagingName: '彩盒', packCount: 8, quantity: 2, unitPriceCents: 1000 },
+        ],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const orderId = Number(created.json().data.id);
+    for (const to of ['pending_packing', 'ship_pending']) {
+      expect((await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to } })).statusCode).toBe(200);
+    }
+    markPaid(database, orderId);
+    expect((await app.inject({ method: 'POST', url: `/api/orders/${orderId}/status`, payload: { to: 'shipping' } })).statusCode).toBe(200);
+
+    const detail = await app.inject({ method: 'GET', url: `/api/orders/${orderId}/detail` });
+    const items = detail.json().data.items as Array<{ id: number; quantity: number }>;
+    const labels = detail.json().data.labels as Array<{ id: number }>;
+    expect(labels).toHaveLength(3);
+    // 手动把 3 张尾箱箱唛合成 1 张（一张箱唛含 3 行产品）。
+    const labelService = new LabelService({ repositories });
+    const merged = labelService.mergeLabels(orderId, labels.map((label) => label.id));
+    expect(merged).toBeTruthy();
+
+    const listed = await app.inject({ method: 'GET', url: `/api/orders?q=${encodeURIComponent('SO-MERGED-BOX-1')}&pageSize=10` });
+    const row = (listed.json().data.rows as Array<Record<string, unknown>>).find((entry) => Number(entry.id) === orderId);
+    expect(row).toMatchObject({ total_boxes: 1, label_total_quantity: 8 });
+
+    const entries = items.map((item) => ({ orderItemId: item.id, quantity: item.quantity }));
+    const preview = await app.inject({
+      method: 'POST',
+      url: `/api/shipping/orders/${orderId}/list-preview`,
+      payload: { trackingNo: 'SF-MERGED-BOX', items: entries },
+    });
+    expect(preview.statusCode, preview.body).toBe(200);
+    expect(pdfCalls.at(-1)).toContain('本次合计箱数：<strong>1</strong>');
+    expect(pdfCalls.at(-1)).toContain('<td class="number">—</td>');
+
+    const confirmed = await app.inject({
+      method: 'POST',
+      url: '/api/shipping/partial',
+      payload: { orders: [{ orderId, trackingNo: 'SF-MERGED-BOX', items: entries }] },
+    });
+    expect(confirmed.statusCode, JSON.stringify(confirmed.json())).toBe(201);
+    const shipment = confirmed.json().data.shipments[0] as { totalBoxes: number; items: Array<{ boxes: number }> };
+    expect(shipment.totalBoxes).toBe(1);
+    expect(shipment.items.map((item) => item.boxes)).toEqual([1, 0, 0]);
+    const stored = database.prepare('SELECT total_boxes FROM shipments WHERE order_id = ?').get(orderId) as Record<string, unknown>;
+    expect(Number(stored.total_boxes)).toBe(1);
+    const storedBoxes = database.prepare('SELECT SUM(boxes) AS boxes FROM shipment_items WHERE shipment_id IN (SELECT id FROM shipments WHERE order_id = ?)').get(orderId) as Record<string, unknown>;
+    expect(Number(storedBoxes.boxes)).toBe(1);
+    expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(orderId)).toEqual({ status: 'shipped' });
     database.close();
   });
 });

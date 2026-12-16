@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 77;
+const CURRENT_SCHEMA_VERSION = 78;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2260,6 +2260,42 @@ function migrateVersionSeventySeven(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '77', now);
 }
 
+/**
+ * 发货明细行箱数允许 0：一张箱唛可合装多行产品，合箱后只有一行计箱数，其余行记 0。
+ * 需重建表放开旧的 boxes > 0 约束。
+ */
+function migrateVersionSeventyEight(database: DatabaseSync, now: string): void {
+  const shipmentItemsSql = String((database.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'shipment_items'",
+  ).get() as { sql?: unknown } | undefined)?.sql ?? '');
+  if (/boxes[^,)]*>\s*0/i.test(shipmentItemsSql)) {
+    database.exec(`
+      CREATE TABLE shipment_items_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        shipment_id INTEGER NOT NULL REFERENCES shipments(id) ON DELETE CASCADE,
+        order_item_id INTEGER REFERENCES order_items(id) ON DELETE SET NULL,
+        name TEXT NOT NULL,
+        sku TEXT NOT NULL DEFAULT '',
+        specification TEXT NOT NULL DEFAULT '',
+        pack_count INTEGER NOT NULL CHECK (pack_count > 0),
+        quantity INTEGER NOT NULL CHECK (quantity > 0),
+        boxes INTEGER NOT NULL CHECK (boxes >= 0),
+        remaining_after INTEGER NOT NULL DEFAULT 0 CHECK (remaining_after >= 0),
+        remark TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO shipment_items_new (id, shipment_id, order_item_id, name, sku, specification, pack_count, quantity, boxes, remaining_after, remark, sort_order, created_at)
+        SELECT id, shipment_id, order_item_id, name, sku, specification, pack_count, quantity, boxes, remaining_after, remark, sort_order, created_at FROM shipment_items;
+      DROP TABLE shipment_items;
+      ALTER TABLE shipment_items_new RENAME TO shipment_items;
+      CREATE INDEX IF NOT EXISTS idx_shipment_items_shipment ON shipment_items(shipment_id, sort_order, id);
+      CREATE INDEX IF NOT EXISTS idx_shipment_items_order_item ON shipment_items(order_item_id);
+    `);
+  }
+  upsertSetting(database, 'schema_version', '78', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2546,6 +2582,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventyFive(transactionDatabase, now);
     migrateVersionSeventySix(transactionDatabase, now, preflight);
     migrateVersionSeventySeven(transactionDatabase, now);
+    migrateVersionSeventyEight(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)
