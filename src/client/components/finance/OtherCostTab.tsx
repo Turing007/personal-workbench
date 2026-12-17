@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Download, FileText, Paperclip, RefreshCw, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Eye, FileText, Paperclip, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import Modal from '../Modal';
 import SearchInput from '../SearchInput';
@@ -7,6 +7,7 @@ import type { OtherExpense, OtherExpenseAttachment } from '../../../shared/other
 import { currentMonth } from '../../../shared/finance';
 import { money } from './finance-format';
 import { dateInputValue } from '../../../shared/date-input';
+import AttachmentPreviewModal, { type AttachmentPreviewTarget } from './AttachmentPreviewModal';
 
 const PAGE_SIZE = 30;
 const MAX_ATTACHMENTS = 9;
@@ -76,6 +77,7 @@ export default function OtherCostTab({ onNotify }: OtherCostTabProps) {
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [form, setForm] = useState<ExpenseFormState>();
+  const [preview, setPreview] = useState<AttachmentPreviewTarget>();
   const [saving, setSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -156,6 +158,14 @@ export default function OtherCostTab({ onNotify }: OtherCostTabProps) {
     }
   };
 
+  const openAttachmentPreview = (attachments: OtherExpenseAttachment[], attachmentId: number) => {
+    const index = attachments.findIndex((item) => item.id === attachmentId);
+    setPreview({
+      items: attachments.map((item) => ({ id: item.id, name: item.originalName, url: item.url, mimeType: item.mimeType, size: item.size })),
+      index: index >= 0 ? index : 0,
+    });
+  };
+
   return <div className="other-cost-view">
     <div className="page-toolbar finance-toolbar other-cost-toolbar">
       <SearchInput value={queryInput} onChange={setQueryInput} placeholder="搜索费用名称 / 付款人 / 订单号 / 备注" />
@@ -227,6 +237,7 @@ export default function OtherCostTab({ onNotify }: OtherCostTabProps) {
             {form.kept.map((attachment) => <div className="other-cost-attachment" key={`kept-${attachment.id}`}>
               {isImage(attachment) ? <img src={attachment.url} alt={attachment.originalName} /> : <FileText size={18} />}
               <span title={attachment.originalName}>{attachment.originalName}</span>
+              <button type="button" title="预览附件" onClick={() => openAttachmentPreview(form.kept, attachment.id)}><Eye size={13} /></button>
               <a href={attachment.url} download={attachment.originalName} title="下载"><Download size={13} /></a>
               <button type="button" title="移除附件" onClick={() => setForm({ ...form, kept: form.kept.filter((item) => item.id !== attachment.id) })}><X size={13} /></button>
             </div>)}
@@ -245,5 +256,6 @@ export default function OtherCostTab({ onNotify }: OtherCostTabProps) {
         </div>
       </div>}
     </Modal>
+    <AttachmentPreviewModal target={preview} onChange={setPreview} onClose={() => setPreview(undefined)} />
   </div>;
 }

@@ -1,5 +1,6 @@
-import { AlertTriangle, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardPaste, ExternalLink, RefreshCw, Search, Upload, Wallet, X } from 'lucide-react';
+import { AlertTriangle, Building2, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ClipboardPaste, ExternalLink, Eye, RefreshCw, Search, Upload, Wallet, X } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
   approveFinanceProof,
   deleteFinanceProof,
@@ -18,6 +19,7 @@ import {
   type PaymentProofStatus,
 } from '../../shared/finance';
 import { badgeClass, errorText, money } from '../components/finance/finance-format';
+import AttachmentPreviewModal, { type AttachmentPreviewTarget } from '../components/finance/AttachmentPreviewModal';
 import { thumbUrl } from '../image-urls';
 import { useFileDrop } from '../use-file-drop';
 import { useIsNarrow } from '../use-is-narrow';
@@ -83,6 +85,7 @@ export default function WaterSlipPage({ onNotify, onOpenOrder, onOpenFinance, in
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [busyProofId, setBusyProofId] = useState<number>();
+  const [preview, setPreview] = useState<AttachmentPreviewTarget>();
   const narrow = useIsNarrow();
   const amountRef = useRef<HTMLInputElement | null>(null);
 
@@ -259,6 +262,25 @@ export default function WaterSlipPage({ onNotify, onOpenOrder, onOpenFinance, in
     : [...new Set([...ids, ...selectableProofs.map((proof) => proof.id)])]);
   const toggleProofExpanded = (id: number) => setExpandedProofIds((ids) => ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
 
+  const openProofPreview = (proof: FinanceProofListRow) => {
+    const index = proofs.findIndex((item) => item.id === proof.id);
+    setPreview({
+      items: proofs.map((item) => ({ id: item.id, name: item.originalName, url: item.url ?? '', mimeType: item.mimeType, size: item.size })),
+      index: index >= 0 ? index : 0,
+    });
+  };
+
+  const openPendingPreview = () => {
+    if (!file || !fileUrl) return;
+    setPreview({ items: [{ id: 'pending', name: file.name, url: fileUrl, mimeType: file.type, size: file.size }], index: 0 });
+  };
+
+  const previewOnClick = (run: () => void) => (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    run();
+  };
+
   // 列表刷新或状态变化后，已入账/已作废的水单自动退出勾选，避免批量操作出现无效行。
   useEffect(() => {
     setSelectedProofIds((ids) => {
@@ -412,7 +434,7 @@ export default function WaterSlipPage({ onNotify, onOpenOrder, onOpenFinance, in
 
       {selectedOrder && <div className="water-slip-upload">
         <div className="water-slip-file-zone">
-          {file && fileUrl ? <a href={fileUrl} target="_blank" rel="noreferrer" className="water-slip-file-preview"><img src={fileUrl} alt={file.name} /></a> : <div className="water-slip-file-placeholder"><Upload size={22} /><span>选择水单图片</span><small>也可以直接 Ctrl+V 粘贴截图</small></div>}
+          {file && fileUrl ? <a href={fileUrl} target="_blank" rel="noreferrer" className="water-slip-file-preview" title="预览待上传水单" onClick={previewOnClick(openPendingPreview)}><img src={fileUrl} alt={file.name} /></a> : <div className="water-slip-file-placeholder"><Upload size={22} /><span>选择水单图片</span><small>也可以直接 Ctrl+V 粘贴截图</small></div>}
           <div className="water-slip-file-actions">
             <label className="button button-secondary"><Upload size={14} />{file ? '重新选择' : '选择图片'}<input type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(event) => setProofFile(event.target.files?.[0])} /></label>
             {file && <button className="button button-ghost" type="button" onClick={() => setProofFile(undefined)}>移除</button>}
@@ -481,7 +503,7 @@ export default function WaterSlipPage({ onNotify, onOpenOrder, onOpenFinance, in
                 <td><span className={badgeClass(proof.status)}>{proofStatusLabels[proof.status]}</span></td>
                 <td><ProofActions proof={proof} busy={busyProofId === proof.id} onAct={act} onOpenFinance={openProofFinance} compact /></td>
               </tr>
-              {expanded && <tr className="water-proof-expand-row"><td colSpan={9}><WaterProofExpandPanel proof={proof} busy={busyProofId === proof.id} onAct={act} onOpenFinance={openProofFinance} /></td></tr>}
+              {expanded && <tr className="water-proof-expand-row"><td colSpan={9}><WaterProofExpandPanel proof={proof} busy={busyProofId === proof.id} onAct={act} onOpenFinance={openProofFinance} onPreview={openProofPreview} /></td></tr>}
             </Fragment>;
           })}</tbody>
         </table></div>}
@@ -495,7 +517,7 @@ export default function WaterSlipPage({ onNotify, onOpenOrder, onOpenFinance, in
               <div><strong>{proof.orderNo}</strong><span>{proof.customerName || '未填客户'} · {proof.companyName || '未分配公司'}</span><small>{proof.paymentDate || '未填日期'} · {proof.amountCents == null ? '待补金额' : money(proof.amountCents)}</small></div>
               <span className={badgeClass(proof.status)}>{proofStatusLabels[proof.status]}</span>
             </div>
-            {expanded && <WaterProofExpandPanel proof={proof} busy={busyProofId === proof.id} onAct={act} onOpenFinance={openProofFinance} />}
+            {expanded && <WaterProofExpandPanel proof={proof} busy={busyProofId === proof.id} onAct={act} onOpenFinance={openProofFinance} onPreview={openProofPreview} />}
             <div className="water-slip-card-actions"><ProofActions proof={proof} busy={busyProofId === proof.id} onAct={act} onOpenFinance={openProofFinance} compact /></div>
           </article>;
         })}</div>}
@@ -507,14 +529,15 @@ export default function WaterSlipPage({ onNotify, onOpenOrder, onOpenFinance, in
         </div>}
       </> : <div className="table-state">没有符合条件的水单。收到客户水单后，在上方输入订单号保存。</div>}
     </section>
+    <AttachmentPreviewModal target={preview} onChange={setPreview} onClose={() => setPreview(undefined)} />
   </div>;
 }
 
-function WaterProofExpandPanel({ proof, busy, onAct, onOpenFinance }: { proof: FinanceProofListRow; busy: boolean; onAct: (proof: FinanceProofListRow, action: 'approve' | 'reject' | 'void' | 'delete') => Promise<void>; onOpenFinance?: (orderId: number) => void }) {
+function WaterProofExpandPanel({ proof, busy, onAct, onOpenFinance, onPreview }: { proof: FinanceProofListRow; busy: boolean; onAct: (proof: FinanceProofListRow, action: 'approve' | 'reject' | 'void' | 'delete') => Promise<void>; onOpenFinance?: (orderId: number) => void; onPreview: (proof: FinanceProofListRow) => void }) {
   return <div className="water-proof-expand-panel">
-    <a className="water-proof-expand-preview" href={proof.url} target="_blank" rel="noreferrer" title="打开原始水单">
+    <a className="water-proof-expand-preview" href={proof.url} target="_blank" rel="noreferrer" title="预览水单大图" onClick={(event) => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); onPreview(proof); }}>
       <img src={thumbUrl(proof.url ?? '', 480)} alt={proof.originalName} loading="lazy" decoding="async" />
-      <span><ExternalLink size={12} />打开原图</span>
+      <span><Eye size={12} />预览大图</span>
     </a>
     <div className="water-proof-expand-info">
       <div><span>付款人</span><strong>{proof.payerName || '未填写'}</strong></div>

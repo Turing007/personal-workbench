@@ -1,5 +1,6 @@
 import { FileText, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
   createFinanceInvoice,
   deleteFinanceInvoiceFile,
@@ -16,6 +17,7 @@ import { INVOICE_NOT_REQUIRED_LABEL, PERSONAL_INVOICE_LABEL, isPersonalSettlemen
 import { INVOICE_STATUS_LABELS, type FinanceInvoice, type InvoiceStatus } from '../../../shared/finance';
 import { badgeClass, errorText, money } from './finance-format';
 import AttachmentNameEditor from '../AttachmentNameEditor';
+import AttachmentPreviewModal, { type AttachmentPreviewTarget } from './AttachmentPreviewModal';
 
 export interface InvoiceEditorProps {
   detail: ApiFinanceDetail;
@@ -38,6 +40,7 @@ export default function InvoiceEditor({ detail, customer, onRefresh, onNotify }:
   const [busy, setBusy] = useState(false);
   const [fileByInvoice, setFileByInvoice] = useState<Record<number, File>>({});
   const [draft, setDraft] = useState({ invoiceType: '电子普通发票', title: '', taxNo: '', recipientEmail: '', amount: '', taxRate: '13', tax: '' });
+  const [preview, setPreview] = useState<AttachmentPreviewTarget>();
   /** 记录已初始化开票资料的订单，避免客户列表刷新或用户手工修改后再次被覆盖 */
   const initializedOrder = useRef<number | null>(null);
   const invoices = detail.invoices;
@@ -111,6 +114,18 @@ export default function InvoiceEditor({ detail, customer, onRefresh, onNotify }:
   };
   const send = async (invoice: FinanceInvoice) => { setBusy(true); try { await sendFinanceInvoice(invoice.id); await onRefresh(); onNotify?.('发票已标记为已发送', 'success'); } catch (error) { onNotify?.(errorText(error, '发送发票失败'), 'error'); } finally { setBusy(false); } };
   const voidInvoice = async (invoice: FinanceInvoice) => { if (!window.confirm('作废发票后会保留历史记录，确定继续吗？')) return; setBusy(true); try { await voidFinanceInvoice(invoice.id, '财务人员手动作废'); await onRefresh(); onNotify?.('发票已作废', 'success'); } catch (error) { onNotify?.(errorText(error, '作废发票失败'), 'error'); } finally { setBusy(false); } };
+  const openFilesPreview = (invoice: FinanceInvoice, fileId: number) => {
+    const index = invoice.files.findIndex((item) => item.id === fileId);
+    setPreview({
+      items: invoice.files.map((item) => ({ id: item.id, name: item.originalName, url: item.url ?? '', mimeType: item.mimeType, size: item.size })),
+      index: index >= 0 ? index : 0,
+    });
+  };
+  const previewOnClick = (run: () => void) => (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    run();
+  };
 
   return <section className="finance-section">
     <div className="finance-section-heading"><div><strong>发票跟踪</strong><span>{personalInvoice ? '该订单标记为对私开普票，仅做标记，不生成发票记录' : personal ? '对私结算订单无需开票' : `开票公司：${companyName} · 按订单保存开票资料和发票文件`}</span></div><span className={personalInvoice ? 'badge badge-warning' : personal ? 'badge badge-neutral' : badgeClass(detail.finance.invoiceStatus)}>{personalInvoice ? PERSONAL_INVOICE_LABEL : personal ? INVOICE_NOT_REQUIRED_LABEL : INVOICE_STATUS_LABELS[detail.finance.invoiceStatus as InvoiceStatus]}</span></div>
@@ -123,7 +138,7 @@ export default function InvoiceEditor({ detail, customer, onRefresh, onNotify }:
       return <div className="finance-invoice-card" key={invoice.id}>
         <div className="finance-invoice-card-head"><strong>{invoice.invoiceType || '未选类型'} · {invoice.title || '未填写抬头'}</strong><span className={badgeClass(invoice.status)}>{INVOICE_STATUS_LABELS[invoice.status]}</span></div>
         <div className="finance-invoice-meta"><span>开票公司 {companyName}</span><span>金额 {money(invoice.amountCents)}</span><span>税号 {invoice.taxNo || '未填写'}</span><span>发票号 {invoice.invoiceNo || '未开具'}</span></div>
-        <div className="finance-invoice-files">{invoice.files.map((item) => <span key={item.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><a href={item.url} target="_blank" rel="noreferrer"><FileText size={14} /><AttachmentNameEditor scope="invoice_file" fileId={item.id} name={item.originalName} onNotify={onNotify} /></a>{editable && <button className="icon-button danger" type="button" title="删除发票文件" disabled={busy} onClick={() => void removeFile(item.id)}><Trash2 size={12} /></button>}</span>)}
+        <div className="finance-invoice-files">{invoice.files.map((item) => <span key={item.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><a href={item.url} target="_blank" rel="noreferrer" title="预览发票文件" onClick={previewOnClick(() => openFilesPreview(invoice, item.id))}><FileText size={14} /><AttachmentNameEditor scope="invoice_file" fileId={item.id} name={item.originalName} onNotify={onNotify} /></a>{editable && <button className="icon-button danger" type="button" title="删除发票文件" disabled={busy} onClick={() => void removeFile(item.id)}><Trash2 size={12} /></button>}</span>)}
           {editable && <><label className="finance-file-picker compact"><Upload size={13} />{pendingFile ? pendingFile.name : '上传发票'}<input type="file" accept=".pdf,image/png,image/jpeg,image/webp" onChange={(event) => setFileByInvoice((current) => ({ ...current, [invoice.id]: event.target.files?.[0] ?? current[invoice.id] }))} /></label>{pendingFile && <button className="button button-ghost" type="button" disabled={busy} onClick={() => void upload(invoice)}>保存文件</button>}</>}
         </div>
         <div className="finance-invoice-actions">
@@ -134,5 +149,6 @@ export default function InvoiceEditor({ detail, customer, onRefresh, onNotify }:
         </div>
       </div>;
     }) : <div className="finance-empty">暂无发票记录，可在上方创建开票申请。</div>}</div>
+    <AttachmentPreviewModal target={preview} onChange={setPreview} onClose={() => setPreview(undefined)} />
   </section>;
 }

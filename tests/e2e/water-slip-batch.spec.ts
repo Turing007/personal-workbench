@@ -134,7 +134,7 @@ test('水单手机卡片可展开查看付款信息，批量条不横向溢出',
     await expect(panel).toBeVisible();
     await expect(panel).toContainText('付款人');
     await expect(panel).toContainText('批量付款人');
-    await expect(panel).toContainText('打开原图');
+    await expect(panel).toContainText('预览大图');
     await card.locator('.water-slip-card-check').check();
     await expect(page.locator('.water-slip-bulk-bar')).toContainText('已选 1 张');
     const overflow = await page.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);

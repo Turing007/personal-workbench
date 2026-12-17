@@ -1,5 +1,6 @@
 import { Check, ClipboardPaste, Pencil, Plus, ReceiptText, Save, Trash2, Upload, X } from 'lucide-react';
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
   addFinanceOnlineReceipt,
   approveFinanceProof,
@@ -16,6 +17,7 @@ import { dateInputValue } from '../../../shared/date-input';
 import { badgeClass, errorText, money } from './finance-format';
 import { thumbUrl } from '../../image-urls';
 import AttachmentNameEditor from '../AttachmentNameEditor';
+import AttachmentPreviewModal, { type AttachmentPreviewTarget } from './AttachmentPreviewModal';
 
 export interface PaymentProofEditorProps {
   detail: ApiFinanceDetail;
@@ -80,6 +82,7 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
   const [rejectNote, setRejectNote] = useState('');
   const [voidNote, setVoidNote] = useState('财务人员手动作废');
   const [payeeName, setPayeeName] = useState('');
+  const [preview, setPreview] = useState<AttachmentPreviewTarget>();
 
   const activeProof = action ? detail.proofs.find((proof) => proof.id === action.id) : undefined;
   const closeAction = () => setAction(undefined);
@@ -268,13 +271,32 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
     void run(() => voidFinanceProof(proof.id, voidNote.trim() || '财务人员手动作废'), '水单已作废，对应收款已冲销');
   };
 
+  const openProofPreview = (proofId: number) => {
+    const index = detail.proofs.findIndex((item) => item.id === proofId);
+    setPreview({
+      items: detail.proofs.map((item) => ({ id: item.id, name: item.originalName, url: item.url, mimeType: item.mimeType, size: item.size })),
+      index: index >= 0 ? index : 0,
+    });
+  };
+
+  const openPendingPreview = () => {
+    if (!file || !fileUrl) return;
+    setPreview({ items: [{ id: 'pending', name: file.name, url: fileUrl, mimeType: file.type, size: file.size }], index: 0 });
+  };
+
+  const previewOnClick = (run: () => void) => (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    run();
+  };
+
   return <section className="finance-section">
     {!isOnlineOrder && <>
     <div className="finance-section-heading"><div><strong>客户水单</strong><span>收款公司：{String(detail.order.company_name ?? '') || '未分配公司'} · 上传凭证不等于到账，每笔水单单独审核通过后才计入已收</span></div><span className="finance-section-count">{detail.proofs.length} 张</span></div>
     <div className={`finance-proof-upload${isOrderModal ? ' is-order-modal' : ''}`}>
       <div className="finance-proof-source">
         <div className="finance-proof-source-row">
-          {file && fileUrl ? <a href={fileUrl} target="_blank" rel="noreferrer" className="finance-proof-thumb" title="查看待上传水单原图"><img src={fileUrl} alt={file.name} /></a> : null}
+          {file && fileUrl ? <a href={fileUrl} target="_blank" rel="noreferrer" className="finance-proof-thumb" title="预览待上传水单原图" onClick={previewOnClick(openPendingPreview)}><img src={fileUrl} alt={file.name} /></a> : null}
           <label className="finance-file-picker"><Upload size={15} />{file ? file.name : '选择水单图片'}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => setProofFile(event.target.files?.[0])} /></label>
         </div>
         <span className="finance-proof-paste-hint"><ClipboardPaste size={13} />支持 Ctrl+V 粘贴截图</span>
@@ -287,7 +309,7 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
     </div>
     {(pasteHint || (file && !amount)) && <div style={{ color: 'var(--color-warning-text)', fontSize: 12, marginTop: 4 }}>{pasteHint || `已读取待上传水单图片，请填写付款金额后点击「${isOrderModal ? '保存水单' : '上传水单'}」`}</div>}
     <div className="finance-proof-list">{detail.proofs.length ? detail.proofs.map((proof) => <div className="finance-proof-row" key={proof.id}>
-      <a href={proof.url} target="_blank" rel="noreferrer" className="finance-proof-thumb"><img src={thumbUrl(proof.url, 240)} alt={proof.originalName} loading="lazy" decoding="async" /></a>
+      <a href={proof.url} target="_blank" rel="noreferrer" className="finance-proof-thumb" title="预览水单" onClick={previewOnClick(() => openProofPreview(proof.id))}><img src={thumbUrl(proof.url, 240)} alt={proof.originalName} loading="lazy" decoding="async" /></a>
       <div className="finance-proof-main"><strong><AttachmentNameEditor scope="payment_proof" fileId={proof.id} name={proof.originalName} onNotify={onNotify} /></strong><span>{proof.paymentDate || '未填日期'} · {proof.amountCents == null ? '待补金额' : money(proof.amountCents)} · {proof.paymentMethod || '未填方式'}</span>{proof.payerName && <small>付款人：{proof.payerName}</small>}{!isOrderModal && proof.transactionNo && <small>流水号：{proof.transactionNo}</small>}{proof.note && <small>备注：{proof.note}</small>}{proof.reviewNote && <small className="finance-error-text">审核备注：{proof.reviewNote}</small>}</div>
       <span className={badgeClass(proof.status)}>{proofStatusLabel[proof.status]}</span>
       <div className="row-actions">
@@ -355,6 +377,7 @@ const PaymentProofEditor = forwardRef<PaymentProofEditorHandle, PaymentProofEdit
       <div className="finance-receipt-main"><strong>{money(receipt.amountCents)}</strong><span>{receipt.receivedAt} · {receipt.paymentMethod || '未填方式'}{receipt.payeeName ? ` · 收款人 ${receipt.payeeName}` : ''}{receipt.paymentProofId ? ` · 来自水单 #${receipt.paymentProofId}` : ' · 线上订单直接收款'}{receipt.note ? ` · ${receipt.note}` : ''}</span></div>
       {isOnlineOrder && receipt.paymentProofId == null && <button className="icon-button danger" type="button" title="作废线上收款并冲减已收" aria-label={`作废收款 ${money(receipt.amountCents)}`} disabled={directBusy} onClick={() => { void voidDirectReceipt(receipt); }}><Trash2 size={14} /></button>}
     </div>) : <div className="finance-empty">暂无收款记录。水单审核通过或线上订单直接录入收款后会在这里记账。</div>}</div>
+    <AttachmentPreviewModal target={preview} onChange={setPreview} onClose={() => setPreview(undefined)} />
   </section>;
 });
 
