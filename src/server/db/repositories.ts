@@ -1223,6 +1223,7 @@ export class DatabaseRepositories {
         machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
         packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path, unit_price_cents,
         stock_confirmed_quantity, stock_confirmed_at,
+        platform_product_id, platform_spec_id, needs_stock,
         customer_product_id AS stock_customer_product_id, product_id AS stock_product_id,
         COALESCE(needs_stock, 1) AS stock_needs_stock
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;

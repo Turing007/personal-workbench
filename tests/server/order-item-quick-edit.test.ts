@@ -177,4 +177,22 @@ describe('待打包快速编辑装箱数', () => {
     expect(Number(item.pack_count)).toBe(2);
     expect(Number((database.prepare('SELECT COUNT(*) AS n FROM carton_labels WHERE order_id = ?').get(orderId) as { n: number }).n)).toBe(1);
   });
+
+  it('整单编辑重建产品行时保留平台商品与规格 ID（客户端不带这两个字段）', () => {
+    const database = freshDatabase();
+    const repositories = createRepositories(database);
+    const { orderId } = seedPlatformOrder(database);
+    repositories.updateOrder(orderId, {
+      orderNo: 'P-QUICK-1',
+      orderedAt: '2026-12-10',
+      customerName: '平台客户',
+      recipientName: '平台收件人',
+      amountCents: 31200,
+      channel: 'online',
+      paymentPolicy: 'before_ship',
+      items: [{ name: '振动器', specification: '牧田脚', remark: '改行备注', quantity: 1, packCount: 1, unitPriceCents: 7800, amountCents: 7800, needsStock: true }],
+    });
+    const row = database.prepare('SELECT platform_product_id, platform_spec_id, needs_stock FROM order_items WHERE order_id = ?').get(orderId) as Record<string, unknown>;
+    expect(row).toEqual({ platform_product_id: '986140471292', platform_spec_id: 'SPEC-Q', needs_stock: 1 });
+  });
 });
