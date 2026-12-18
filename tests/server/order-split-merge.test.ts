@@ -473,6 +473,48 @@ describe('订单拆分', () => {
     database.close();
   });
 
+  it('合并两张订单后财务详情成本不重复计算', async () => {
+    const { app, database } = await makeContext();
+    const first = await createOrder(app, {
+      customerName: '合并成本客户',
+      items: [{ name: '产品成本A', sku: 'MC-A', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 2, unitPriceCents: 1000 }],
+    });
+    const second = await createOrder(app, {
+      customerName: '合并成本客户',
+      items: [{ name: '产品成本B', sku: 'MC-B', specification: '标准', packagingName: '彩盒', packCount: 10, quantity: 3, unitPriceCents: 2000 }],
+    });
+    for (const [order, unitCostCents] of [[first, 100], [second, 200]] as const) {
+      const saved = await app.inject({
+        method: 'PATCH',
+        url: `/api/orders/${order.id}/costs`,
+        payload: {
+          logisticsCostCents: 0,
+          labelCostCents: 0,
+          otherCostCents: 0,
+          costConfirmed: true,
+          items: [{ id: Number(order.items[0].id), machineCostCents: unitCostCents, costConfirmed: true }],
+        },
+      });
+      expect(saved.statusCode).toBe(200);
+    }
+    const merged = await app.inject({
+      method: 'POST',
+      url: '/api/orders/merge',
+      payload: { orderIds: [first.id, second.id], masterOrderId: first.id },
+    });
+    expect(merged.statusCode).toBe(200);
+
+    // 主单并入两张订单共 2+3 件：成本 2×100 + 3×200 = 800，归档子单（merged）不能再算一遍。
+    const detail = await app.inject({ method: 'GET', url: `/api/finance/orders/${first.id}` });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().data.profit).toMatchObject({
+      costComplete: true,
+      totalCostCents: 800,
+      profitCents: 7200,
+    });
+    database.close();
+  });
+
   it('子单合并回主单后成本不重复计算', async () => {
     const { app, database } = await makeContext();
     const created = await createOrder(app, {

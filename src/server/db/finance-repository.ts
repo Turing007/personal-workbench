@@ -1053,11 +1053,11 @@ export class FinanceRepository {
     const finance = this.getOrderFinance(masterOrderId);
     if (!order || !finance) return undefined;
     const groupOrderIds = context.orderIds;
-    // 合并回主单的子单（merged_back）产品行已经并回主单，这里必须排除，否则成本会重复计算。
+    // 合并归档的子单（merged / merged_back）产品行已经并回主单，这里必须排除，否则成本会重复计算。
     const activeOrderIds = groupOrderIds.filter((id) => {
       if (id === masterOrderId) return true;
       const row = this.database.prepare('SELECT status FROM orders WHERE id = ?').get(id) as SqlRow | undefined;
-      return row?.status !== 'merged_back';
+      return row?.status !== 'merged' && row?.status !== 'merged_back';
     });
     const placeholders = activeOrderIds.map(() => '?').join(', ');
     const items = activeOrderIds.length
