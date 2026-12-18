@@ -331,7 +331,7 @@ export async function registerFinanceRoutes(app: FastifyInstance, options: Finan
 
   app.get('/api/finance/receipts/by-payee', async (request, reply) => safeRoute(() => {
     const query = request.query as Record<string, string | undefined>;
-    return sendSuccess(reply, { items: service.listPayeeBreakdown({ month: query.month, channel: parseChannel(query.channel), dateFrom: query.dateFrom, dateTo: query.dateTo }) });
+    return sendSuccess(reply, service.listPayeeBreakdown({ month: query.month, channel: parseChannel(query.channel), dateFrom: query.dateFrom, dateTo: query.dateTo, q: query.q }));
   }, reply));
 
   app.get('/api/finance/receipts/by-company', async (request, reply) => safeRoute(() => {

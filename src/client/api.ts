@@ -69,7 +69,7 @@ import type {
   FinanceReceipt,
   FinanceRefund,
   OrderFinanceSummary,
-  PayeeBreakdownRow,
+  PayeeBreakdownResult,
   PaymentProofRecord,
 } from '../shared/finance';
 import type {
@@ -1794,14 +1794,15 @@ export async function uploadFinanceProof(orderId: number | string, file: File, i
 
 export function updateFinanceProof(id: number, input: Record<string, unknown>) { return request<PaymentProofRecord & { url: string }>(`/api/finance/proofs/${id}`, { method: 'PUT', body: JSON.stringify(input) }); }
 export function approveFinanceProof(id: number, payeeName = '') { return request<ApiFinanceDetail>(`/api/finance/proofs/${id}/approve`, { method: 'POST', body: JSON.stringify({ payeeName }) }); }
-export function listReceivedByPayee(params: { month?: string; dateFrom?: string; dateTo?: string; channel?: OrderChannel } = {}) {
+export function listReceivedByPayee(params: { month?: string; dateFrom?: string; dateTo?: string; channel?: OrderChannel; q?: string } = {}) {
   const query = new URLSearchParams();
   if (params.month) query.set('month', params.month);
   if (params.dateFrom) query.set('dateFrom', params.dateFrom);
   if (params.dateTo) query.set('dateTo', params.dateTo);
   if (params.channel) query.set('channel', params.channel);
+  if (params.q?.trim()) query.set('q', params.q.trim());
   const suffix = query.toString();
-  return request<{ items: PayeeBreakdownRow[] }>(`/api/finance/receipts/by-payee${suffix ? `?${suffix}` : ''}`);
+  return request<PayeeBreakdownResult>(`/api/finance/receipts/by-payee${suffix ? `?${suffix}` : ''}`);
 }
 export function rejectFinanceProof(id: number, note: string) { return request<ApiFinanceDetail>(`/api/finance/proofs/${id}/reject`, { method: 'POST', body: JSON.stringify({ note }) }); }
 export function voidFinanceProof(id: number, note: string) { return request<ApiFinanceDetail>(`/api/finance/proofs/${id}/void`, { method: 'POST', body: JSON.stringify({ note }) }); }

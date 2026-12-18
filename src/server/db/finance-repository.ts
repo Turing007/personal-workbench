@@ -18,6 +18,7 @@ import {
   type FinanceReceipt,
   type FinanceRefund,
   type OrderFinanceSummary,
+  type PayeeBreakdownFilters,
   type PayeeBreakdownRow,
   ONLINE_RECEIPT_PAYEE,
   type PaymentProofRecord,
@@ -245,6 +246,38 @@ function mapInvoice(row: SqlRow, files: FinanceInvoiceFile[] = []): FinanceInvoi
   };
 }
 
+/** 按收款人汇总与财务列表共用筛选口径：主单未取消，日期/渠道/搜索词都过滤主单。 */
+function payeeBreakdownFilters(filters: PayeeBreakdownFilters): { conditions: string[]; values: Array<string | number> } {
+  const conditions = ["m.status <> 'cancelled'"];
+  const values: Array<string | number> = [];
+  const month = filters.month?.trim();
+  if (month) {
+    conditions.push('substr(m.ordered_at, 1, 7) = ?');
+    values.push(month);
+  }
+  const dateFrom = filters.dateFrom?.trim();
+  if (dateFrom) {
+    conditions.push('substr(m.ordered_at, 1, 10) >= ?');
+    values.push(dateFrom);
+  }
+  const dateTo = filters.dateTo?.trim();
+  if (dateTo) {
+    conditions.push('substr(m.ordered_at, 1, 10) <= ?');
+    values.push(dateTo);
+  }
+  if (filters.channel) {
+    conditions.push('m.channel = ?');
+    values.push(filters.channel);
+  }
+  const query = filters.q?.trim();
+  if (query) {
+    const like = `%${query}%`;
+    conditions.push('(m.order_no LIKE ? OR m.customer_name LIKE ? OR m.customer_contact_name LIKE ? OR m.customer_contact_phone LIKE ?)');
+    values.push(like, like, like, like);
+  }
+  return { conditions, values };
+}
+
 export class FinanceRepository {
   constructor(private readonly database: DatabaseSync) {}
 
@@ -446,6 +479,32 @@ export class FinanceRepository {
       ${where}
       ORDER BY f.updated_at DESC, f.id DESC LIMIT ? OFFSET ?
     `).all(...values, pageSize, (page - 1) * pageSize) as SqlRow[];
+    const payeesByOrder = new Map<number, PayeeBreakdownRow[]>();
+    if (rows.length) {
+      const orderIds = rows.map((row) => numberValue(row, 'order_id'));
+      const placeholders = orderIds.map(() => '?').join(', ');
+      const payeeRows = this.database.prepare(`
+        SELECT COALESCE(o.finance_master_order_id, o.id) AS master_id,
+          COALESCE(NULLIF(TRIM(fr.payee_name), ''), '未指定') AS payee_name,
+          COUNT(*) AS receipt_count,
+          COALESCE(SUM(fr.amount_cents), 0) AS amount_cents
+        FROM finance_receipts fr
+        JOIN orders o ON o.id = fr.order_id
+        WHERE COALESCE(o.finance_master_order_id, o.id) IN (${placeholders})
+        GROUP BY 1, 2
+        ORDER BY 1, amount_cents DESC, receipt_count DESC, MAX(fr.received_at) DESC, MAX(fr.id) DESC
+      `).all(...orderIds) as SqlRow[];
+      for (const row of payeeRows) {
+        const masterId = numberValue(row, 'master_id');
+        const list = payeesByOrder.get(masterId) ?? [];
+        list.push({
+          payeeName: stringValue(row, 'payee_name', '未指定'),
+          receiptCount: numberValue(row, 'receipt_count'),
+          amountCents: numberValue(row, 'amount_cents'),
+        });
+        payeesByOrder.set(masterId, list);
+      }
+    }
     const statsRows = this.database.prepare(`
       SELECT COALESCE(SUM(f.receivable_cents), 0) AS receivable_cents,
         COALESCE(SUM(f.received_cents), 0) AS received_cents,
@@ -477,14 +536,17 @@ export class FinanceRepository {
       costPendingOrderCount: numberValue(statsRows, 'cost_pending_order_count'),
     };
     return {
-      rows: rows.map((row): FinanceListRow => ({
-        orderId: numberValue(row, 'order_id'), orderNo: stringValue(row, 'order_no'), customerName: stringValue(row, 'customer_name'), orderDate: stringValue(row, 'order_date'),
-        receivableCents: numberValue(row, 'receivable_cents'), receivedCents: numberValue(row, 'received_cents'), outstandingCents: numberValue(row, 'outstanding_cents'), refundedCents: numberValue(row, 'refunded_cents'), overpaidCents: numberValue(row, 'overpaid_cents'),
-        paymentStatus: stringValue(row, 'payment_status') as FinanceListRow['paymentStatus'], proofStatus: stringValue(row, 'proof_status') as FinanceListRow['proofStatus'], invoiceStatus: stringValue(row, 'invoice_status') as FinanceListRow['invoiceStatus'], orderStatus: stringValue(row, 'order_status'), channel: stringValue(row, 'channel', 'offline'), settlementType: stringValue(row, 'settlement_type', 'corporate'), personalInvoice: Number(row.personal_invoice ?? 0) === 1, companyId: row.company_id == null ? null : numberValue(row, 'company_id'), companyName: stringValue(row, 'company_name'), payeeName: stringValue(row, 'payee_name'), updatedAt: stringValue(row, 'updated_at'),
-        costCents: row.cost_cents == null ? null : numberValue(row, 'cost_cents'),
-        profitCents: row.profit_cents == null ? null : numberValue(row, 'profit_cents'),
-        costComplete: numberValue(row, 'cost_complete') === 1,
-      })), total, page, pageSize, stats,
+      rows: rows.map((row): FinanceListRow => {
+        const orderId = numberValue(row, 'order_id');
+        return {
+          orderId, orderNo: stringValue(row, 'order_no'), customerName: stringValue(row, 'customer_name'), orderDate: stringValue(row, 'order_date'),
+          receivableCents: numberValue(row, 'receivable_cents'), receivedCents: numberValue(row, 'received_cents'), outstandingCents: numberValue(row, 'outstanding_cents'), refundedCents: numberValue(row, 'refunded_cents'), overpaidCents: numberValue(row, 'overpaid_cents'),
+          paymentStatus: stringValue(row, 'payment_status') as FinanceListRow['paymentStatus'], proofStatus: stringValue(row, 'proof_status') as FinanceListRow['proofStatus'], invoiceStatus: stringValue(row, 'invoice_status') as FinanceListRow['invoiceStatus'], orderStatus: stringValue(row, 'order_status'), channel: stringValue(row, 'channel', 'offline'), settlementType: stringValue(row, 'settlement_type', 'corporate'), personalInvoice: Number(row.personal_invoice ?? 0) === 1, companyId: row.company_id == null ? null : numberValue(row, 'company_id'), companyName: stringValue(row, 'company_name'), payeeName: stringValue(row, 'payee_name'), payees: payeesByOrder.get(orderId) ?? [], updatedAt: stringValue(row, 'updated_at'),
+          costCents: row.cost_cents == null ? null : numberValue(row, 'cost_cents'),
+          profitCents: row.profit_cents == null ? null : numberValue(row, 'profit_cents'),
+          costComplete: numberValue(row, 'cost_complete') === 1,
+        };
+      }), total, page, pageSize, stats,
     };
   }
 
@@ -664,54 +726,47 @@ export class FinanceRepository {
 
   /**
    * 按收款人汇总收款额。退款记录不填收款人，无法归属到人，
-   * 因此这里保持“收款合计”口径（净额请看公司汇总/订单财务）。
+   * 因此这里保持“收款合计”口径；筛选范围与财务列表一致（主单口径），退款额度另由 sumPayeeBreakdownRefunds 给出。
    */
-  listPayeeBreakdown(filters: { month?: string; channel?: string; dateFrom?: string; dateTo?: string } = {}): PayeeBreakdownRow[] {
-    const values: Array<string | number> = [ONLINE_RECEIPT_PAYEE];
-    // 与统计卡片的“已收金额”口径一致：按订单下单日期过滤，而不是实际收款日期。
-    const conditions: string[] = [];
-    const month = filters.month?.trim();
-    if (month) {
-      conditions.push('substr(o.ordered_at, 1, 7) = ?');
-      values.push(month);
-    }
-    const dateFrom = filters.dateFrom?.trim();
-    if (dateFrom) {
-      conditions.push('substr(o.ordered_at, 1, 10) >= ?');
-      values.push(dateFrom);
-    }
-    const dateTo = filters.dateTo?.trim();
-    if (dateTo) {
-      conditions.push('substr(o.ordered_at, 1, 10) <= ?');
-      values.push(dateTo);
-    }
-    if (filters.channel) {
-      conditions.push('o.channel = ?');
-      values.push(filters.channel);
-    }
-    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  listPayeeBreakdown(filters: PayeeBreakdownFilters = {}): PayeeBreakdownRow[] {
+    const { conditions, values } = payeeBreakdownFilters(filters);
+    const where = `WHERE ${conditions.join(' AND ')}`;
     // 收款人口径与列表一致：线上固定公司；对私取水单收款人；对公取公司。
     const rows = this.database.prepare(`
       SELECT CASE
-          WHEN o.channel = 'online' THEN ?
-          WHEN COALESCE(o.settlement_type, 'corporate') = 'personal'
-            THEN COALESCE(NULLIF(finance_receipts.payee_name, ''), '未指定')
-          ELSE COALESCE(NULLIF(c.full_name, ''), NULLIF(c.short_name, ''), NULLIF(finance_receipts.payee_name, ''), '未指定')
+          WHEN m.channel = 'online' THEN ?
+          WHEN COALESCE(m.settlement_type, 'corporate') = 'personal'
+            THEN COALESCE(NULLIF(TRIM(fr.payee_name), ''), '未指定')
+          ELSE COALESCE(NULLIF(c.full_name, ''), NULLIF(c.short_name, ''), NULLIF(fr.payee_name, ''), '未指定')
         END AS payee_name,
         COUNT(*) AS receipt_count,
-        COALESCE(SUM(finance_receipts.amount_cents), 0) AS amount_cents
-      FROM finance_receipts
-      JOIN orders o ON o.id = finance_receipts.order_id
-      LEFT JOIN companies c ON c.id = o.company_id
+        COALESCE(SUM(fr.amount_cents), 0) AS amount_cents
+      FROM finance_receipts fr
+      JOIN orders o ON o.id = fr.order_id
+      JOIN orders m ON m.id = COALESCE(o.finance_master_order_id, o.id)
+      LEFT JOIN companies c ON c.id = m.company_id
       ${where}
       GROUP BY 1
       ORDER BY amount_cents DESC, receipt_count DESC
-    `).all(...values) as SqlRow[];
+    `).all(ONLINE_RECEIPT_PAYEE, ...values) as SqlRow[];
     return rows.map((row) => ({
       payeeName: stringValue(row, 'payee_name', '未指定'),
       receiptCount: numberValue(row, 'receipt_count'),
       amountCents: numberValue(row, 'amount_cents'),
     }));
+  }
+
+  /** 与按收款人汇总同一筛选范围下的退款合计，用于弹层与顶部已收净额对平。 */
+  sumPayeeBreakdownRefunds(filters: PayeeBreakdownFilters = {}): number {
+    const { conditions, values } = payeeBreakdownFilters(filters);
+    const row = this.database.prepare(`
+      SELECT COALESCE(SUM(r.amount_cents), 0) AS total
+      FROM finance_refunds r
+      JOIN orders o ON o.id = r.order_id
+      JOIN orders m ON m.id = COALESCE(o.finance_master_order_id, o.id)
+      WHERE ${conditions.join(' AND ')}
+    `).get(...values) as SqlRow | undefined;
+    return numberValue(row ?? {}, 'total');
   }
 
   /** 财务台账“已收金额 → 按公司”，月份口径与台账一致（下单月份）；退款按负数冲减。 */

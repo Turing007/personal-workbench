@@ -11,6 +11,8 @@ import type {
   OrderFinanceSummary,
   PaymentProofRecord,
   PaymentProofStatus,
+  PayeeBreakdownFilters,
+  PayeeBreakdownResult,
   PayeeBreakdownRow,
 } from '../../shared/finance.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
@@ -138,8 +140,11 @@ export class FinanceService {
     return this.repository.list(filters);
   }
 
-  listPayeeBreakdown(filters: { month?: string; channel?: string; dateFrom?: string; dateTo?: string } = {}): PayeeBreakdownRow[] {
-    return this.repository.listPayeeBreakdown(filters);
+  listPayeeBreakdown(filters: PayeeBreakdownFilters = {}): PayeeBreakdownResult {
+    return {
+      items: this.repository.listPayeeBreakdown(filters),
+      refundedCents: this.repository.sumPayeeBreakdownRefunds(filters),
+    };
   }
 
   listProofs(filters: import('../../shared/finance.js').FinanceProofListFilters = {}) {

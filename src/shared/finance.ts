@@ -114,6 +114,21 @@ export interface PayeeBreakdownRow {
   amountCents: number;
 }
 
+/** 收款人拆分汇总：收款合计为水单/线上收款毛额，退款不归属到个人，单独返回抵减。 */
+export interface PayeeBreakdownResult {
+  items: PayeeBreakdownRow[];
+  refundedCents: number;
+}
+
+export interface PayeeBreakdownFilters {
+  month?: string;
+  channel?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  /** 财务列表搜索词：按主单订单号/客户等过滤，与财务列表口径一致。 */
+  q?: string;
+}
+
 export interface FinanceInvoiceFile {
   id: number;
   invoiceId: number;
@@ -205,6 +220,8 @@ export interface FinanceListRow {
   /** 订单渠道：online/offline，收款方展示用。 */
   channel: string;
   payeeName: string;
+  /** 订单财务组内按收款人拆分的收款合计（含被合并子单的收款，按金额降序）。 */
+  payees: PayeeBreakdownRow[];
   updatedAt: string;
   /** 订单成本完整时给出成本与毛利；否则为 null，UI 显示成本待补。 */
   costCents: number | null;

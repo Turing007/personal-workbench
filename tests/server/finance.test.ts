@@ -666,8 +666,64 @@ describe('财务列表收款方', () => {
     const personal = rows.find((row) => row.orderId === personalId);
     const corporate = rows.find((row) => row.orderId === corporateId);
     expect(personal?.payeeName).toBe('张三');
+    expect(personal?.payees).toEqual([{ payeeName: '张三', receiptCount: 1, amountCents: 10000 }]);
     expect(corporate?.companyName).toBe('测试公司全称');
     expect(corporate?.payeeName).toBe('李四');
+    await app.close();
+    database.close();
+  });
+
+  it('合并订单按收款人拆分展示，按收款人汇总跟随搜索筛选并单列退款', async () => {
+    const { database, app } = await setup();
+    const masterId = insertOrder(database, 20000);
+    const childId = insertOrder(database, 20000);
+    database.prepare("UPDATE orders SET settlement_type = 'personal' WHERE id IN (?, ?)").run(masterId, childId);
+    await uploadAndApprove(app, masterId, 10000, 'TX-PAYEE-M1', '2026-08-20', '高富耀');
+    await uploadAndApprove(app, childId, 10000, 'TX-PAYEE-M2', '2026-08-20', '张金赛');
+
+    // 模拟合并后的财务组：子单归档到主单，收款记录仍保留在各原订单。
+    database.prepare("UPDATE orders SET status = 'merged', merged_into_order_id = ?, finance_master_order_id = ? WHERE id = ?").run(masterId, masterId, childId);
+    database.prepare('UPDATE order_finance SET receivable_cents = 20000, received_cents = 20000, outstanding_cents = 0, payment_status = ?, proof_status = ? WHERE order_id = ?').run('paid', 'approved', masterId);
+    database.prepare("UPDATE order_finance SET receivable_cents = 0, received_cents = 0, outstanding_cents = 0, payment_status = 'unpaid' WHERE order_id = ?").run(childId);
+
+    const masterOrderNo = String((database.prepare('SELECT order_no FROM orders WHERE id = ?').get(masterId) as { order_no: string }).order_no);
+    const otherId = insertOrder(database, 5000);
+    database.prepare("UPDATE orders SET settlement_type = 'personal' WHERE id = ?").run(otherId);
+    await uploadAndApprove(app, otherId, 5000, 'TX-PAYEE-M3', '2026-08-20', '李四');
+
+    const filteredList = await authInject(app, { method: 'GET', url: `/api/finance/orders?q=${encodeURIComponent(masterOrderNo)}` });
+    expect(filteredList.statusCode).toBe(200);
+    const rows = filteredList.json().data.rows as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].orderId).toBe(masterId);
+    expect(rows[0].payees).toHaveLength(2);
+    expect(rows[0].payees).toEqual(expect.arrayContaining([
+      { payeeName: '高富耀', receiptCount: 1, amountCents: 10000 },
+      { payeeName: '张金赛', receiptCount: 1, amountCents: 10000 },
+    ]));
+    expect(filteredList.json().data.stats).toMatchObject({ receivedCents: 20000, refundedCents: 0 });
+
+    const refund = await authInject(app, { method: 'POST', url: `/api/finance/orders/${masterId}/refunds`, payload: { refundedAt: '2026-08-21', amountCents: 1500 } });
+    expect(refund.statusCode).toBe(201);
+
+    const filteredBreakdown = await authInject(app, { method: 'GET', url: `/api/finance/receipts/by-payee?q=${encodeURIComponent(masterOrderNo)}` });
+    expect(filteredBreakdown.statusCode).toBe(200);
+    expect(filteredBreakdown.json().data.items).toHaveLength(2);
+    expect(filteredBreakdown.json().data.items).toEqual(expect.arrayContaining([
+      { payeeName: '高富耀', receiptCount: 1, amountCents: 10000 },
+      { payeeName: '张金赛', receiptCount: 1, amountCents: 10000 },
+    ]));
+    expect(filteredBreakdown.json().data.refundedCents).toBe(1500);
+    expect(filteredBreakdown.json().data.items.some((item: { payeeName: string }) => item.payeeName === '李四')).toBe(false);
+
+    const filteredAfterRefund = await authInject(app, { method: 'GET', url: `/api/finance/orders?q=${encodeURIComponent(masterOrderNo)}` });
+    expect(filteredAfterRefund.json().data.stats).toMatchObject({ receivedCents: 18500, refundedCents: 1500 });
+    const netCents = filteredBreakdown.json().data.items.reduce((sum: number, item: { amountCents: number }) => sum + item.amountCents, 0) - filteredBreakdown.json().data.refundedCents;
+    expect(netCents).toBe(filteredAfterRefund.json().data.stats.receivedCents);
+
+    const allBreakdown = await authInject(app, { method: 'GET', url: '/api/finance/receipts/by-payee' });
+    expect(allBreakdown.json().data.items.some((item: { payeeName: string }) => item.payeeName === '李四')).toBe(true);
+    expect(allBreakdown.json().data.refundedCents).toBe(1500);
     await app.close();
     database.close();
   });
