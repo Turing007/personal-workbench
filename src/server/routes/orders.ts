@@ -311,6 +311,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean;
         remark: optionalText(item.remark, `${prefix}.remark`, '产品备注'),
         labelRequirement: optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '产品备注'),
         isAccessory: optionalBoolean(item.isAccessory),
+        needsStock: optionalBoolean(item.needsStock),
       };
     }),
   };

@@ -25,7 +25,7 @@ export interface StockPreparationItem {
   orderItemIds: number[];
 }
 
-export type StockPreparationGroupKind = 'supplier' | 'missing-supplier' | 'unlinked';
+export type StockPreparationGroupKind = 'supplier' | 'accessory' | 'missing-supplier' | 'unlinked';
 
 export interface StockPreparationGroup {
   kind: StockPreparationGroupKind;

@@ -79,7 +79,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
   useEffect(() => { void load(); }, [load]);
 
   const groups = useMemo(() => preparation?.groups ?? [], [preparation]);
-  const warningGroups = useMemo(() => groups.filter((group) => group.kind !== 'supplier'), [groups]);
+  const warningGroups = useMemo(() => groups.filter((group) => group.kind === 'unlinked' || group.kind === 'missing-supplier'), [groups]);
   const orderIds = useMemo(() => {
     const ids = new Set<number>();
     for (const group of groups) {
@@ -326,8 +326,9 @@ function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onCon
   systemProductCount: number;
   onNotify?: (message: string, tone?: 'success' | 'error' | 'info') => void;
 }) {
-  const warning = group.kind !== 'supplier';
-  const canRename = group.kind !== 'unlinked';
+  const warning = group.kind === 'missing-supplier' || group.kind === 'unlinked';
+  const canRename = group.kind === 'supplier' || group.kind === 'missing-supplier';
+  const canConfirm = group.kind !== 'unlinked';
   const [editingName, setEditingName] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const cancelRenameRef = useRef(false);
@@ -382,7 +383,7 @@ function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onCon
     if (next && next !== item.displayName) onRename(item, next);
   };
   const totalQuantity = group.items.reduce((sum, item) => sum + item.quantity, 0);
-  return <section className={`stock-group${warning ? ' stock-group-warning' : ''}`}>
+  return <section className={`stock-group${warning ? ' stock-group-warning' : ''}${group.kind === 'accessory' ? ' stock-group-accessory' : ''}`}>
     <div className="stock-group-head">
       <strong className="stock-group-title">{group.title}</strong>
       <span className="stock-group-count">{group.items.length} 项 · {totalQuantity} 件</span>
@@ -426,7 +427,7 @@ function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onCon
                 onClick={() => startRename(item)}
               >{item.displayName}</button>
               : <span className="stock-item-display">{item.displayName}</span>}
-          {canRename
+          {canConfirm
             ? (item.specs.length ? item.specs : [{ specification: '', quantity: item.quantity }]).map((spec, specIndex) => {
               const key = stockSpecKey(item, spec.specification);
               return <div className="stock-item-confirm-line" key={`${spec.specification}-${specIndex}`}>

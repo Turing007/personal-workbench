@@ -19,6 +19,8 @@ export interface StockPreparationRow extends Record<string, unknown> {
   platform: string;
   platform_product_id: string;
   platform_spec_id: string;
+  /** 随主机配件：归入单独的「配件」卡片，不混进供应商产品。 */
+  is_accessory: number;
 }
 
 export class StockRepository {
@@ -63,7 +65,8 @@ export class StockRepository {
         p.supplier AS product_supplier,
         COALESCE(o.platform, '') AS platform,
         COALESCE(oi.platform_product_id, '') AS platform_product_id,
-        COALESCE(oi.platform_spec_id, '') AS platform_spec_id
+        COALESCE(oi.platform_spec_id, '') AS platform_spec_id,
+        COALESCE(oi.is_accessory, 0) AS is_accessory
       FROM orders o
       JOIN order_items oi ON oi.order_id = o.id
       LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
@@ -220,12 +223,13 @@ export class StockRepository {
 
   /**
    * 订单所有产品行的已备数量是否都达到剩余待备基数（订单数量 - 已发数量）；
-   * 已全部发完或数量为 0 的行视为无需备货；没有产品行的订单不算备齐。
+   * 已全部发完、数量为 0 或不需要备货（需备货已取消）的行视为无需备货；没有产品行的订单不算备齐。
    */
   isOrderFullyConfirmed(orderId: number): boolean {
     const row = this.database.prepare(`
       SELECT COUNT(*) AS total,
-        COALESCE(SUM(CASE WHEN quantity - COALESCE(shipped_quantity, 0) <= 0
+        COALESCE(SUM(CASE WHEN COALESCE(needs_stock, 1) = 0
+          OR quantity - COALESCE(shipped_quantity, 0) <= 0
           OR COALESCE(stock_confirmed_quantity, 0) >= quantity - COALESCE(shipped_quantity, 0) THEN 1 ELSE 0 END), 0) AS confirmed
       FROM order_items WHERE order_id = ?
     `).get(orderId) as { total?: unknown; confirmed?: unknown } | undefined;

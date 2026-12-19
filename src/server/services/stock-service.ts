@@ -19,6 +19,7 @@ import { StockRepository, type StockPreparationRow } from '../db/stock-repositor
 
 export const UNLINKED_GROUP_TITLE = '未关联产品';
 export const MISSING_SUPPLIER_GROUP_TITLE = '未填供应商';
+export const ACCESSORY_GROUP_TITLE = '配件';
 
 export type StockPreparationErrorCode =
   | 'SUPPLIER_GROUP_NOT_FOUND'
@@ -96,7 +97,9 @@ export class StockPreparationService {
     const scope = input.date?.trim() && input.date.trim() !== 'all' ? input.date.trim() : 'all';
     const channel = input.channel ?? '';
     const preparation = this.loadPreparation(scope === 'all' ? null : scope, channel || undefined);
-    const group = preparation.groups.find((entry) => entry.kind === 'supplier' && entry.title === supplier);
+    const group = preparation.groups.find(
+      (entry) => (entry.kind === 'supplier' || entry.kind === 'accessory') && entry.title === supplier,
+    );
     if (!group) {
       throw new StockPreparationError('SUPPLIER_GROUP_NOT_FOUND', `「${supplier}」在当前备货范围没有待备货产品`);
     }
@@ -199,7 +202,7 @@ export class StockPreparationService {
     const channel = input.channel ?? '';
     const preparation = this.loadPreparation(scope === 'all' ? null : scope, channel || undefined);
     const group = preparation.groups.find(
-      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier') && entry.title === supplier,
+      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier' || entry.kind === 'accessory') && entry.title === supplier,
     );
     const item = group?.items.find((entry) => entry.displayName === displayName);
     if (!group || !item) {
@@ -352,7 +355,7 @@ export class StockPreparationService {
     const oldName = input.oldName.trim();
     const preparation = this.loadPreparation(date, input.channel || undefined);
     const group = preparation.groups.find(
-      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier') && entry.title === supplier,
+      (entry) => (entry.kind === 'supplier' || entry.kind === 'missing-supplier' || entry.kind === 'accessory') && entry.title === supplier,
     );
     const item = group?.items.find((entry) => entry.displayName === oldName);
     if (!item) {
@@ -414,10 +417,13 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
 
   for (const row of rows) {
     orderIds.add(Number(row.order_id));
+    const accessory = Number(row.is_accessory ?? 0) === 1;
     const linked = row.product_id != null;
     const supplier = linked ? String(row.product_supplier ?? '').trim() : '';
-    const kind: StockPreparationGroupKind = !linked ? 'unlinked' : supplier ? 'supplier' : 'missing-supplier';
-    const title = kind === 'unlinked' ? UNLINKED_GROUP_TITLE : kind === 'missing-supplier' ? MISSING_SUPPLIER_GROUP_TITLE : supplier;
+    const kind: StockPreparationGroupKind = accessory ? 'accessory' : !linked ? 'unlinked' : supplier ? 'supplier' : 'missing-supplier';
+    const title = kind === 'accessory'
+      ? ACCESSORY_GROUP_TITLE
+      : kind === 'unlinked' ? UNLINKED_GROUP_TITLE : kind === 'missing-supplier' ? MISSING_SUPPLIER_GROUP_TITLE : supplier;
     const groupKey = `${kind}\u0000${title}`;
     let group = groupsByKey.get(groupKey);
     if (!group) {
@@ -425,7 +431,10 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
       groupsByKey.set(groupKey, group);
     }
 
-    const displayName = pickDisplayName(row);
+    // 配件按订单行品名集中列在「配件」卡片里；其余按报供名称。
+    const displayName = kind === 'accessory'
+      ? (String(row.item_name ?? '').trim() || pickDisplayName(row))
+      : pickDisplayName(row);
     // 供应商分组内按品名合并（规格在括号里分行列出并累加）；未关联组保留按客户产品/手填行分开，便于逐条补关联。
     const itemKey = `${groupKey}\u0000${kind === 'unlinked'
       ? row.customer_product_id != null ? `cp${row.customer_product_id}` : `oi${row.order_item_id}`
@@ -468,9 +477,10 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
   const supplierGroups = groups
     .filter((group) => group.kind === 'supplier')
     .sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN'));
+  const accessoryGroups = groups.filter((group) => group.kind === 'accessory');
   const missingSupplierGroups = groups.filter((group) => group.kind === 'missing-supplier');
   const unlinkedGroups = groups.filter((group) => group.kind === 'unlinked');
-  const orderedGroups = [...supplierGroups, ...missingSupplierGroups, ...unlinkedGroups];
+  const orderedGroups = [...supplierGroups, ...accessoryGroups, ...missingSupplierGroups, ...unlinkedGroups];
 
   return {
     scope: date ?? 'all',

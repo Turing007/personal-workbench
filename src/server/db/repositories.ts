@@ -316,6 +316,7 @@ interface LabelSignatureItem {
   quantity: number;
   packSizes: number[];
   requirement: string;
+  isAccessory: boolean;
 }
 
 function effectivePackSizes(packaging: PackagingInput[] | undefined, packCount: number | undefined): number[] {
@@ -1387,18 +1388,30 @@ export class DatabaseRepositories {
           quantity: Math.trunc(Number(item.quantity ?? 1)),
           packSizes: sizes.length ? sizes : [Math.max(1, Math.trunc(Number(item.pack_count ?? 1)))],
           requirement: cartonLabelRequirement({ labelRequirement: String(item.label_requirement ?? ''), remark: String(item.remark ?? '') }),
+          isAccessory: Number(item.is_accessory ?? 0) === 1,
         };
       }));
-      const nextLabelSignature = labelSignature(String(input.orderDetail ?? ''), input.items.map((item) => ({
+      const nextLabelSignature = labelSignature(String(input.orderDetail ?? ''), input.items.map((item, index) => ({
         name: item.name,
         sku: item.sku ?? '',
         specification: item.specification ?? '',
         quantity: Math.trunc(item.quantity),
         packSizes: effectivePackSizes(item.packaging, item.packCount),
         requirement: cartonLabelRequirement({ labelRequirement: item.labelRequirement, remark: item.remark }),
+        isAccessory: item.isAccessory === undefined
+          ? Number(previousItems[index]?.is_accessory ?? 0) === 1
+          : Boolean(item.isAccessory),
       })));
       const labelCount = Number((database.prepare('SELECT COUNT(*) AS count FROM carton_labels WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);
-      const keepLabels = labelCount > 0 && previousLabelSignature === nextLabelSignature;
+      // 旧版本只在箱唛生成后改过配件标记：配件行仍单独占箱（box_count > 0），保存时按新标记重排一次。
+      const accessoryIds = previousItems.filter((item) => Number(item.is_accessory ?? 0) === 1).map((item) => Number(item.id));
+      const staleAccessoryLabels = accessoryIds.length > 0 && database.prepare(`
+        SELECT 1 AS found FROM carton_label_items cli
+        JOIN carton_labels cl ON cl.id = cli.carton_label_id
+        WHERE cl.order_id = ? AND cli.order_item_id IN (${accessoryIds.map(() => '?').join(', ')}) AND cli.box_count > 0
+        LIMIT 1
+      `).get(orderId, ...accessoryIds) !== undefined;
+      const keepLabels = labelCount > 0 && previousLabelSignature === nextLabelSignature && !staleAccessoryLabels;
       const savedLabelLinks = keepLabels
         ? database.prepare(
           `SELECT cli.id, cli.order_item_id FROM carton_label_items cli
