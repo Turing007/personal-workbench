@@ -12,9 +12,18 @@
 # 不要删除这个站点块，否则工作台下次部署后 dsh.vigortech.xyz 会 502。
 dsh.vigortech.xyz {
 	encode zstd gzip
-	reverse_proxy dsh-remote-server:8080 {
-		flush_interval -1
-		header_up X-Forwarded-For {remote_host}
+
+	# dsh-Go 网关盲中继（dsh-go-relay/1）。容器在 workbench_default 网络里，
+	# BASE_PATH=/dshgo-relay，所以只接 /dshgo-relay/* 这一个子路径。
+	handle /dshgo-relay/* {
+		reverse_proxy dsh-go-relay-gateway-relay-1:8787
+	}
+
+	handle {
+		reverse_proxy dsh-remote-server:8080 {
+			flush_interval -1
+			header_up X-Forwarded-For {remote_host}
+		}
 	}
 }
 
