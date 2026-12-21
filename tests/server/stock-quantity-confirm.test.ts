@@ -264,6 +264,106 @@ describe('备货按数量确认', () => {
     expect(afterUndo.statusCode).toBe(200);
   });
 
+  it('部分确认后拆单：旧确认记录封存不可撤销，拆出的子单重新确认不受影响', async () => {
+    const { app, database } = await testApp();
+    const productId = await createProduct(app, 'F款扳手', '己供');
+    const first = await createOrder(app, '2026-09-08T08:00:00.000Z', [
+      { name: 'F款扳手', productId, sku: '', specification: '牧田脚', quantity: 5, unitPriceCents: 1000 },
+      { name: 'F款扳手', productId, sku: '', specification: '30款', quantity: 2, unitPriceCents: 1000 },
+    ]);
+    const partial = await authInject(app, {
+      method: 'POST',
+      url: '/api/stock/item-confirm',
+      payload: { date: 'all', supplier: '己供', displayName: 'F款扳手', specification: '牧田脚', quantity: 2 },
+    });
+    expect(partial.statusCode).toBe(201);
+    const recordId = Number(partial.json().data.confirmation.id);
+
+    const detail = (await (await authInject(app, { method: 'GET', url: `/api/orders/${first}/detail` })).json()).data;
+    const [rowA, rowB] = detail.items as Array<Record<string, unknown>>;
+    const split = await authInject(app, {
+      method: 'POST',
+      url: `/api/orders/${first}/split`,
+      payload: { groups: [
+        { items: [{ orderItemId: rowA.id, quantity: 5 }] },
+        { items: [{ orderItemId: rowB.id, quantity: 2 }] },
+      ] },
+    });
+    expect(split.statusCode).toBe(201);
+
+    // 步骤 1 的确认记录：列表不可撤销、提交撤销被拒、订单行保持清零。
+    const listed = await authInject(app, { method: 'GET', url: '/api/stock/confirmations?limit=10' });
+    const oldRecord = (listed.json().data as Array<Record<string, unknown>>).find((entry) => Number(entry.id) === recordId);
+    expect(oldRecord).toMatchObject({ canUndo: false, undoneBy: 'system' });
+    expect(String(oldRecord?.undoneAt ?? '')).not.toBe('');
+    const undo = await authInject(app, { method: 'POST', url: `/api/stock/confirmations/${recordId}/undo` });
+    expect(undo.statusCode).toBe(409);
+
+    // 拆出的子单合计 7 件可重新确认；旧记录提交撤销仍被拒，新确认不被扣掉。
+    const reconfirm = await authInject(app, {
+      method: 'POST',
+      url: '/api/stock/confirmations',
+      payload: { date: 'all', supplier: '己供' },
+    });
+    expect(reconfirm.statusCode).toBe(201);
+    expect(reconfirm.json().data.confirmation.totalQuantity).toBe(7);
+    const rejected = await authInject(app, { method: 'POST', url: `/api/stock/confirmations/${recordId}/undo` });
+    expect(rejected.statusCode).toBe(409);
+    const after = await preparation(app);
+    expect(after.groups).toEqual([]);
+    const rows = database.prepare(
+      `SELECT oi.quantity, oi.stock_confirmed_quantity AS c FROM order_items oi JOIN orders o ON o.id = oi.order_id
+       WHERE o.status = 'pending_packing' ORDER BY oi.id`,
+    ).all() as Array<Record<string, number>>;
+    expect(rows.map((row) => [Number(row.quantity), Number(row.c)])).toEqual([[5, 5], [2, 2]]);
+  });
+
+  it('部分确认后合并：主单旧确认记录封存，合并后重新确认不受旧记录影响', async () => {
+    const { app, database } = await testApp();
+    const productId = await createProduct(app, 'G款扳手', '庚供');
+    const items = [{ name: 'G款扳手', productId, sku: '', specification: '牧田脚', quantity: 2, unitPriceCents: 1000 }];
+    const first = await createOrder(app, '2026-09-08T08:00:00.000Z', items);
+    const second = await createOrder(app, '2026-09-09T08:00:00.000Z', items);
+    // 两单同客户同地址才允许合并（临时客户按名称快照判断，收件信息都要有地址）。
+    database.prepare("UPDATE orders SET customer_name = '合并客户', recipient_info = '深圳市宝安区' WHERE id IN (?, ?)").run(first, second);
+    // 只确认 1 件：早单部分确认，两单都留在待备货。
+    const partial = await authInject(app, {
+      method: 'POST',
+      url: '/api/stock/item-confirm',
+      payload: { date: 'all', supplier: '庚供', displayName: 'G款扳手', specification: '牧田脚', quantity: 1 },
+    });
+    expect(partial.statusCode).toBe(201);
+    const recordId = Number(partial.json().data.confirmation.id);
+
+    const merged = await authInject(app, {
+      method: 'POST',
+      url: '/api/orders/merge',
+      payload: { orderIds: [first, second], masterOrderId: first },
+    });
+    expect(merged.statusCode, merged.body).toBe(200);
+    expect(merged.json().data.status).toBe('pending_stock');
+    expect(itemQuantities(database, first)).toEqual([{ quantity: 2, confirmed: 0 }, { quantity: 2, confirmed: 0 }]);
+
+    const listed = await authInject(app, { method: 'GET', url: '/api/stock/confirmations?limit=10' });
+    const oldRecord = (listed.json().data as Array<Record<string, unknown>>).find((entry) => Number(entry.id) === recordId);
+    expect(oldRecord).toMatchObject({ canUndo: false, undoneBy: 'system' });
+    expect(String(oldRecord?.undoneAt ?? '')).not.toBe('');
+    const undo = await authInject(app, { method: 'POST', url: `/api/stock/confirmations/${recordId}/undo` });
+    expect(undo.statusCode).toBe(409);
+
+    // 合并后重新确认全部 4 件并推进；旧记录再撤销仍被拒，新确认数量不被扣掉。
+    const reconfirm = await authInject(app, {
+      method: 'POST',
+      url: '/api/stock/confirmations',
+      payload: { date: 'all', supplier: '庚供' },
+    });
+    expect(reconfirm.statusCode).toBe(201);
+    expect(reconfirm.json().data.advancedOrderIds).toEqual([first]);
+    const rejected = await authInject(app, { method: 'POST', url: `/api/stock/confirmations/${recordId}/undo` });
+    expect(rejected.statusCode).toBe(409);
+    expect(itemQuantities(database, first)).toEqual([{ quantity: 2, confirmed: 2 }, { quantity: 2, confirmed: 2 }]);
+  });
+
   it('v76 迁移把历史整行确认回填成已备数量', async () => {
     const { database } = await testApp();
     const productId = Number(database.prepare(

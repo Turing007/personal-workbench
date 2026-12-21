@@ -14,6 +14,7 @@ import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror }
 import { cartonLabelRequirement } from '../../shared/customers.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
 import { allowsEmptyTracking, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
+import { isArchivedOrderStatus } from '../../shared/domain.js';
 import { ORDER_COST_COMPLETE_SQL, ORDER_COST_PENDING_SQL, ORDER_TOTAL_COST_SQL } from './order-cost-sql.js';
 import {
   aggregateOrderFinanceForMerge,
@@ -1692,10 +1693,40 @@ export class DatabaseRepositories {
   }
 
   updateOrderStatus(orderId: number, status: string): boolean {
+    const timestamp = now();
     const result = this.database
       .prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
-      .run(status, now(), orderId);
-    return Number(result.changes ?? 0) > 0;
+      .run(status, timestamp, orderId);
+    if (Number(result.changes ?? 0) === 0) return false;
+    if (status === 'pending_stock' || status === 'draft' || isArchivedOrderStatus(status)) {
+      // 回到备货前/被拆合归档/取消：订单行的已备数量清零，旧确认记录封存不可再撤销。
+      this.database.prepare('UPDATE order_items SET stock_confirmed_at = NULL, stock_confirmed_quantity = 0 WHERE order_id = ?').run(orderId);
+      this.invalidateStockConfirmationsForOrders([orderId]);
+    }
+    return true;
+  }
+
+  /**
+   * 订单已拆分/合并/取消、备货数量被清零时，把仍指向这些订单的未撤销确认记录整笔封存。
+   * 记录保留留痕（undone_at/undone_by 有值），但列表不再显示「撤销」，直接提交也会被拒绝，避免重复扣减。
+   */
+  private invalidateStockConfirmationsForOrders(orderIds: readonly number[], database: DatabaseSync = this.database): number {
+    const ids = [...new Set(orderIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return 0;
+    const placeholders = ids.map(() => '?').join(', ');
+    const result = database.prepare(`
+      UPDATE stock_confirmations
+      SET undone_at = COALESCE(undone_at, ?),
+          undone_by = CASE WHEN undone_at IS NULL THEN 'system' ELSE undone_by END
+      WHERE undone_at IS NULL
+        AND id IN (
+          SELECT sc.id
+          FROM stock_confirmations sc,
+            json_each(CASE WHEN json_valid(sc.detail_json) THEN json_extract(sc.detail_json, '$.allocations') ELSE '[]' END) allocation
+          WHERE CAST(json_extract(allocation.value, '$.orderId') AS INTEGER) IN (${placeholders})
+        )
+    `).run(now(), ...ids);
+    return Number(result.changes ?? 0);
   }
 
   /** 订单详情用的轻量财务摘要，避免详情页加载全部水单/发票附件。 */
@@ -1762,6 +1793,7 @@ export class DatabaseRepositories {
       for (const receipt of receipts) database.prepare('DELETE FROM finance_receipts WHERE id = ?').run(Number(receipt.id));
       zeroOrderFinance(database, orderId);
       database.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?').run('cancelled', now(), orderId);
+      this.invalidateStockConfirmationsForOrders([orderId], database);
       return true;
     });
   }
@@ -1844,9 +1876,11 @@ export class DatabaseRepositories {
         .prepare('UPDATE orders SET status = ?, tracking_no = ?, updated_at = ? WHERE id = ? AND status = ?')
         .run(toStatus, trackingNo.trim(), now(), orderId, fromStatus);
       if (Number(result.changes ?? 0) === 0) return false;
-      // 退回待备货/撤回发布要重新逐行备货：清掉旧的备货数量与整行标记，避免看起来已经备齐。
+      // 退回待备货/撤回发布要重新逐行备货：清掉旧的备货数量与整行标记，避免看起来已经备齐；
+      // 旧确认记录一并封存，避免撤销把回退后重新确认的数量扣掉。
       if (toStatus === 'pending_stock' || toStatus === 'draft') {
         database.prepare('UPDATE order_items SET stock_confirmed_at = NULL, stock_confirmed_quantity = 0 WHERE order_id = ?').run(orderId);
+        this.invalidateStockConfirmationsForOrders([orderId], database);
       }
       if (toStatus === 'ship_pending' && deductStickers) {
         this.consumeStickersForOrderInDatabase(database, orderId);
@@ -1859,6 +1893,11 @@ export class DatabaseRepositories {
     const result = this.database
       .prepare('UPDATE orders SET status = ?, tracking_no = ?, updated_at = ? WHERE id = ?')
       .run(status, trackingNo.trim(), now(), orderId);
+    if (Number(result.changes ?? 0) > 0 && status === 'pending_stock') {
+      // 发布/回到待备货：旧确认不能撤销到新流程里。
+      this.database.prepare('UPDATE order_items SET stock_confirmed_at = NULL, stock_confirmed_quantity = 0 WHERE order_id = ?').run(orderId);
+      this.invalidateStockConfirmationsForOrders([orderId]);
+    }
     return Number(result.changes ?? 0) > 0;
   }
 
@@ -3281,6 +3320,8 @@ export class DatabaseRepositories {
       for (const [oldItemId, newItemId] of itemRemap) {
         updateItem.run(Math.max(0, Math.trunc(shippedByOldItem.get(oldItemId) ?? 0)), timestamp, newItemId, masterOrderId);
       }
+      // 合并清零了主单与来源单的已备数量：旧确认记录封存，撤销不会再扣到合并后重新确认的数量上。
+      this.invalidateStockConfirmationsForOrders([masterOrderId, ...sourceOrderIds], database);
     });
   }
 
