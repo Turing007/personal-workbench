@@ -637,7 +637,7 @@ export interface OrderListResult extends ListResponse<ApiOrderRow> {
   totals: OrderListTotals;
 }
 
-export function getOrders(params: {
+export interface OrderListFilterParams {
   status?: 'all' | OrderListStatus;
   statuses?: readonly OrderListStatus[];
   channel?: OrderChannel;
@@ -650,9 +650,10 @@ export function getOrders(params: {
   platform?: string;
   /** 标签筛选：命中任一标签。 */
   tagIds?: readonly number[];
-  page?: number;
-  pageSize?: number;
-} = {}) {
+}
+
+/** 订单列表与导出共用的筛选参数序列化。 */
+function buildOrderListQuery(params: OrderListFilterParams): URLSearchParams {
   const query = new URLSearchParams();
   if (params.status && params.status !== 'all') query.set('status', params.status);
   if (params.statuses?.length) query.set('statuses', params.statuses.join(','));
@@ -663,9 +664,20 @@ export function getOrders(params: {
   if (params.costPending) query.set('costPending', '1');
   if (params.platform) query.set('platform', params.platform);
   if (params.tagIds?.length) query.set('tagIds', params.tagIds.join(','));
+  return query;
+}
+
+export function getOrders(params: OrderListFilterParams & { page?: number; pageSize?: number } = {}) {
+  const query = buildOrderListQuery(params);
   query.set('page', String(params.page ?? 1));
   query.set('pageSize', String(params.pageSize ?? 50));
   return request<OrderListResult>(`/api/orders?${query.toString()}`);
+}
+
+/** 按当前筛选导出订单（xlsx）：与列表同一套筛选参数，跨分页导出全部匹配订单。 */
+export function exportOrders(params: OrderListFilterParams = {}) {
+  const suffix = buildOrderListQuery(params).toString();
+  return requestBlob(`/api/orders/export${suffix ? `?${suffix}` : ''}`);
 }
 
 export function getOrderStats(params: { channel?: OrderChannel; dateFrom?: string; dateTo?: string } = {}) {

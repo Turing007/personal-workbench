@@ -31,6 +31,7 @@ import { normalizeLogisticsMethod } from '../../shared/logistics-method.js';
 import { assertMultipartFileNotTruncated, contractPartsOptions, imagePartsOptions } from './multipart-limits.js';
 import { PdfRenderer, PdfRendererError } from '../documents/pdf-renderer.js';
 import { renderContractHtml } from '../documents/contract-template.js';
+import { buildOrderExportWorkbook } from '../services/order-export.js';
 import type { SettingsRepository } from '../db/settings-repository.js';
 
 interface OrderRouteOptions {
@@ -356,6 +357,22 @@ function parseOrderDateQuery(value: string | undefined, field: string): string |
   return normalizeOrderDate(trimmed);
 }
 
+/** 订单列表与订单导出共用的筛选参数解析，保证「导出的就是当前筛选看到的」。 */
+function parseOrderListFilters(query: Record<string, string | undefined>) {
+  return {
+    status: query.status,
+    statuses: parseOrderStatuses(query.statuses),
+    channel: parseOrderChannel(query.channel),
+    q: query.q,
+    query: query.query,
+    dateFrom: parseOrderDateQuery(query.dateFrom, 'dateFrom'),
+    dateTo: parseOrderDateQuery(query.dateTo, 'dateTo'),
+    costPending: query.costPending === '1' || query.costPending === 'true' ? true : undefined,
+    platform: query.platform === '1688' || query.platform === 'manual' ? query.platform : undefined,
+    tagIds: query.tagIds ? query.tagIds.split(',').map((value) => Number(value)).filter((id) => Number.isSafeInteger(id) && id > 0) : undefined,
+  };
+}
+
 /** 一次批量推进最多多少单：给个上限，避免一个请求里塞几千单把事务拖住。 */
 const MAX_BATCH_STATUS_ORDERS = 200;
 const MAX_BATCH_STATUS_STEPS = 8;
@@ -517,19 +534,23 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     safeRoute(() => {
       const query = request.query as Record<string, string | undefined>;
       return sendSuccess(reply, service.list({
-        status: query.status,
-        statuses: parseOrderStatuses(query.statuses),
-        channel: parseOrderChannel(query.channel),
-        q: query.q,
-        query: query.query,
-        dateFrom: parseOrderDateQuery(query.dateFrom, 'dateFrom'),
-        dateTo: parseOrderDateQuery(query.dateTo, 'dateTo'),
-        costPending: query.costPending === '1' || query.costPending === 'true' ? true : undefined,
-        platform: query.platform === '1688' || query.platform === 'manual' ? query.platform : undefined,
-        tagIds: query.tagIds ? query.tagIds.split(',').map((value) => Number(value)).filter((id) => Number.isSafeInteger(id) && id > 0) : undefined,
+        ...parseOrderListFilters(query),
         page: queryPositiveInteger(query.page, 'page', '页码'),
         pageSize: queryPositiveInteger(query.pageSize, 'pageSize', '每页条数'),
       }));
+    }, reply),
+  );
+
+  // 订单导出：与列表同一套筛选（不分页），按「线上统计表」的 20 列输出 xlsx。
+  app.get('/api/orders/export', async (request, reply) =>
+    safeRoute(() => {
+      const query = request.query as Record<string, string | undefined>;
+      const orders = options.repositories.listOrdersForExport(parseOrderListFilters(query));
+      const fileName = `订单导出-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      return reply
+        .header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        .header('Content-Disposition', `attachment; filename="orders.xlsx"; filename*=UTF-8''${encodeURIComponent(fileName)}`)
+        .send(buildOrderExportWorkbook(orders));
     }, reply),
   );
 

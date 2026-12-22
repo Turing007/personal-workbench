@@ -7182,6 +7182,8 @@ select {
   .orders-table-toolbar > :first-child { flex: 0 0 auto; }
   .orders-table-toolbar .button-primary { padding: 0 10px; }
   .orders-table-toolbar .toolbar-count { flex: 0 0 auto; font-size: var(--text-2xs); }
+  /* 手机端同产品库：导出收起，把工具条高度留给状态卡与新建；电脑端照常显示。 */
+  .orders-page .orders-export-button { display: none; }
 }
 
 /* ===== 产品库页：手机端工具条压成一行 + 悬浮搜索框 ===== */

@@ -1,4 +1,4 @@
-import { Ban, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, Eye, EyeOff, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Tag, Trash2, Truck, Zap } from 'lucide-react';
+import { Ban, ChevronDown, ChevronLeft, ChevronRight, Clipboard, Copy, Download, Eye, EyeOff, Merge, Package, PackageCheck, ListFilter, Paperclip, Plus, Printer, RefreshCw, Save, Tag, Trash2, Truck, Zap } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { autoPack } from '../../shared/packing';
 import LabelEditorModal, { type CartonLabel } from '../components/LabelEditorModal';
@@ -23,7 +23,8 @@ import { isPlatformTerminalStatus, platformStatusLabel } from '../../shared/plat
 import { LOGISTICS_METHOD_LABELS, LOGISTICS_METHOD_OPTIONS, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method';
 import { getOrderNextAction, getOrderRollbackAction, isDraftOrder, isUnshippedOrder, type BatchAdvanceAction, type OrderNextAction } from '../order-workflow';
 import { FINANCE_PAYMENT_STATUS_LABELS, isOrderPaymentCleared, type FinancePaymentStatus } from '../../shared/finance';
-import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, updateOrderLogisticsMethod, updateOrderItemQuick, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
+import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, updateOrderLogisticsMethod, updateOrderItemQuick, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, exportOrders, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
+import { saveFileOrDownload } from '../file-save';
 import { pageWindow, totalPages } from '../pagination';
 import PaymentProofEditor, { type PaymentProofEditorHandle } from '../components/finance/PaymentProofEditor';
 import RefundEditor from '../components/finance/RefundEditor';
@@ -402,6 +403,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const [creating, setCreating] = useState(false);
   const [quickCreating, setQuickCreating] = useState(false);
   const [refreshingOrders, setRefreshingOrders] = useState(false);
+  const [exportingOrders, setExportingOrders] = useState(false);
   const [labelOrder, setLabelOrder] = useState<OrderDraft>();
   const [labels, setLabels] = useState<CartonLabel[]>([]);
   const [printLabels, setPrintLabels] = useState<CartonLabel[]>([]);
@@ -461,6 +463,32 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
       onNotify?.(reason instanceof Error ? reason.message : '刷新订单失败', 'error');
     } finally {
       setRefreshingOrders(false);
+    }
+  };
+
+  // 订单导出：与列表同一套筛选条件（跨分页），按「线上统计表」的 20 列导出 xlsx。
+  const exportOrderList = async () => {
+    if (exportingOrders) return;
+    setExportingOrders(true);
+    try {
+      const effectiveStatuses = ordersQuery.statuses.length ? ordersQuery.statuses : (ordersQuery.statusFilter ?? []);
+      const blob = await exportOrders({
+        channel: activeChannel,
+        statuses: effectiveStatuses as never,
+        q: ordersQuery.q,
+        dateFrom: ordersQuery.dateFrom,
+        dateTo: ordersQuery.dateTo,
+        costPending: ordersQuery.costPending,
+        platform: ordersQuery.platform,
+        tagIds: ordersQuery.tagIds,
+      });
+      const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      await saveFileOrDownload(blob, `订单导出-${date}.xlsx`);
+      onNotify?.('订单已导出', 'success');
+    } catch (error) {
+      onNotify?.(errorText(error, '订单导出失败'), 'error');
+    } finally {
+      setExportingOrders(false);
     }
   };
 
@@ -1104,6 +1132,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             onChange={(patch) => onOrdersQueryChange({ ...patch, statuses: [], page: 1 })}
           />
           <span className="toolbar-count"><ListFilter size={14} />{ordersLoading ? '加载中…' : `${ordersTotal} 条订单`}</span>
+          <button type="button" className="button button-secondary orders-export-button" title="按当前筛选导出订单 Excel（含成本明细）" aria-label="导出订单" disabled={exportingOrders} onClick={() => { void exportOrderList(); }}><Download size={15} />{exportingOrders ? '导出中…' : '导出'}</button>
           {showCreateOrder && <div className="orders-create-actions">
             {activeChannel === 'online' && <button type="button" className="button button-primary orders-create-button orders-quick-create-button" title="快速建单（线上零散订单直接记已发货）" aria-label="快速建单" onClick={() => setQuickCreating(true)}><Zap size={15} />快速</button>}
             <button type="button" className={`button ${activeChannel === 'online' ? 'button-secondary' : 'button-primary'} orders-create-button`} title="新建订单" aria-label="新建订单" onClick={() => setCreating(true)}><Plus size={15} />新建</button>

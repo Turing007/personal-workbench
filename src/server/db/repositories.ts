@@ -2160,11 +2160,8 @@ export class DatabaseRepositories {
     return { conditions, values };
   }
 
-  listOrders(filters: OrderListFilters = {}) {
-    const rawPage = Math.trunc(Number(filters.page ?? 1));
-    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
-    const rawPageSize = Math.trunc(Number(filters.pageSize ?? 50));
-    const pageSize = Number.isFinite(rawPageSize) ? Math.min(200, Math.max(1, rawPageSize)) : 50;
+  /** 列表与导出共用的筛选条件：基础条件（渠道/时间/状态/搜索/来源）+ 成本待补 + 标签。 */
+  private orderListConditions(filters: OrderListFilters): { conditions: string[]; values: SqlValue[] } {
     const { conditions, values } = this.orderBaseConditions(filters);
     if (filters.costPending) {
       // 只按订单自身成本判断：有产品行，且整单未确认或存在未核对的产品行。
@@ -2178,6 +2175,15 @@ export class DatabaseRepositories {
         values.push(...ids);
       }
     }
+    return { conditions, values };
+  }
+
+  listOrders(filters: OrderListFilters = {}) {
+    const rawPage = Math.trunc(Number(filters.page ?? 1));
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1;
+    const rawPageSize = Math.trunc(Number(filters.pageSize ?? 50));
+    const pageSize = Number.isFinite(rawPageSize) ? Math.min(200, Math.max(1, rawPageSize)) : 50;
+    const { conditions, values } = this.orderListConditions(filters);
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const count = Number(this.database.prepare(`SELECT COUNT(*) AS count FROM orders o ${where}`).get(...values)?.count ?? 0);
     // 表头汇总跟随当前筛选（渠道/时间/状态/搜索），跨分页；金额取财务主单，拆分单/子单不会重复计。
@@ -2236,6 +2242,38 @@ export class DatabaseRepositories {
         costPendingOrderCount: Number(totalsRow?.cost_pending_order_count ?? 0),
       },
     };
+  }
+
+  /**
+   * 订单导出：和列表用同一套筛选条件，但不分页，取全量匹配订单。
+   * 只查导出需要的订单级字段与产品行成本字段，不加载附件/标签等重数据。
+   */
+  listOrdersForExport(filters: OrderListFilters = {}) {
+    const { conditions, values } = this.orderListConditions(filters);
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const orders = this.database.prepare(`
+      SELECT o.id, o.order_no, o.platform_order_no, o.ordered_at, o.quick_order, o.quick_cost_json,
+        o.logistics_method, o.logistics_cost_cents
+      FROM orders o ${where}
+      ORDER BY o.ordered_at DESC, o.id DESC
+    `).all(...values) as Array<Record<string, unknown>>;
+    if (!orders.length) return [];
+    const orderIds = orders.map((order) => Number(order.id));
+    const items = this.database.prepare(`
+      SELECT order_id, name, specification, quantity, machine_cost_cents, battery_cost_cents, battery_count,
+        charger_cost_cents, packaging_cost_cents, accessory_cost_cents
+      FROM order_items
+      WHERE order_id IN (${orderIds.map(() => '?').join(', ')})
+      ORDER BY order_id, sort_order, id
+    `).all(...orderIds) as Array<Record<string, unknown>>;
+    const itemsByOrder = new Map<number, Array<Record<string, unknown>>>();
+    for (const item of items) {
+      const orderId = Number(item.order_id);
+      const list = itemsByOrder.get(orderId);
+      if (list) list.push(item);
+      else itemsByOrder.set(orderId, [item]);
+    }
+    return orders.map((order) => ({ ...order, items: itemsByOrder.get(Number(order.id)) ?? [] }));
   }
 
   /**
