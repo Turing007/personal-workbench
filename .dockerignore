@@ -24,5 +24,6 @@ vibe_images
 .github
 *.md
 .mimosa
+.alma-snapshots
 .env
 .env.*

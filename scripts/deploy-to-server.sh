@@ -191,6 +191,7 @@ tar -czf "$ARCHIVE" -C "$ROOT" \
   --exclude=.superpowers \
   --exclude=.workbuddy \
   --exclude=.zcode \
+  --exclude=.alma-snapshots \
   --exclude=.workbench.pid \
   --exclude=.env \
   --exclude='.env.*' \
