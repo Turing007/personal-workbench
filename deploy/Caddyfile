@@ -39,3 +39,14 @@ relay.vigortech.xyz {
 		header_up X-Forwarded-For {remote_host}
 	}
 }
+
+# Alma Relay 自建中转（yetone/alma-relay）：独立子域 alma-relay.vigortech.xyz。
+# 别删：工作台重新部署会覆盖服务器上的 Caddyfile。回源名 alma-relay 是
+# ~/alma-relay/docker-compose.prod.yml 里给 relay 容器在 workbench_default 网络上的别名。
+alma-relay.vigortech.xyz {
+	encode zstd gzip
+	reverse_proxy alma-relay:8787 {
+		flush_interval -1
+		header_up X-Forwarded-For {remote_host}
+	}
+}
