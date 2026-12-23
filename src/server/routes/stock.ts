@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { StockConfirmationInput } from '../../shared/stock.js';
-import { StockPreparationError, StockPreparationService } from '../services/stock-service.js';
+import { StockPreparationError, StockPreparationService, ACCESSORY_GROUP_TITLE, MISSING_SUPPLIER_GROUP_TITLE, UNLINKED_GROUP_TITLE } from '../services/stock-service.js';
 import { ApiError, asRecord, sendFailure, sendSuccess } from './api-response.js';
 
 interface StockRouteOptions {
@@ -72,6 +72,55 @@ function parseProductName(value: unknown, field: string, maxLength: number): str
   return name;
 }
 
+const RESERVED_SUPPLIER_TITLES = new Set([
+  ACCESSORY_GROUP_TITLE,
+  MISSING_SUPPLIER_GROUP_TITLE,
+  UNLINKED_GROUP_TITLE,
+]);
+
+/** 临时供应商名不能占用备货表内置分组名，否则会和「配件/未关联产品/未填供应商」卡片混在一起。 */
+function parseAssignableSupplier(value: unknown): string {
+  const supplier = parseSupplier(value);
+  if (RESERVED_SUPPLIER_TITLES.has(supplier)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `「${supplier}」是备货表内置分组名，请换一个供应商名称`, 'supplier');
+  }
+  return supplier;
+}
+
+function parseOrderItemIds(value: unknown): number[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '请选择要操作的产品行', 'orderItemIds');
+  }
+  const ids: number[] = [];
+  for (const entry of value) {
+    const id = Number(entry);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '产品行 id 必须是正整数', 'orderItemIds');
+    }
+    if (!ids.includes(id)) ids.push(id);
+  }
+  return ids;
+}
+
+function parseSpecificationOverrides(value: unknown): Array<{ from: string; to: string }> {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', '规格映射必须是数组', 'specifications');
+  }
+  return value.map((entry) => {
+    const record = asRecord(entry);
+    if (typeof record.from !== 'string' || typeof record.to !== 'string') {
+      throw new ApiError(400, 'VALIDATION_ERROR', '规格映射的 from/to 必须是文本', 'specifications');
+    }
+    const from = record.from.trim();
+    const to = record.to.trim();
+    if (to.length > 80) {
+      throw new ApiError(400, 'VALIDATION_ERROR', '报供规格不能超过 80 个字', 'specifications');
+    }
+    return { from, to };
+  });
+}
+
 function parseNote(value: unknown): string {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') throw new ApiError(400, 'VALIDATION_ERROR', '备注必须是文本', 'note');
@@ -118,6 +167,11 @@ export async function registerStockRoutes(app: FastifyInstance, options: StockRo
     }));
   }, reply));
 
+  app.get('/api/stock/suppliers', async (_request, reply) => safeRoute(
+    () => sendSuccess(reply, options.service.listSuppliers()),
+    reply,
+  ));
+
   app.put('/api/stock/item-name', async (
     request: FastifyRequest<{ Body: Record<string, unknown> }>,
     reply,
@@ -142,6 +196,31 @@ export async function registerStockRoutes(app: FastifyInstance, options: StockRo
       newName,
     });
     return sendSuccess(reply, { ...result, itemName: newName });
+  }, reply));
+
+  app.post('/api/stock/item-supplier', async (
+    request: FastifyRequest<{ Body: Record<string, unknown> }>,
+    reply,
+  ) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const result = options.service.assignSupplier({
+      orderItemIds: parseOrderItemIds(body.orderItemIds),
+      supplier: parseAssignableSupplier(body.supplier),
+      productName: parseProductName(body.productName, 'productName', 80),
+      specifications: parseSpecificationOverrides(body.specifications),
+    });
+    return sendSuccess(reply, result);
+  }, reply));
+
+  app.delete('/api/stock/item-supplier', async (
+    request: FastifyRequest<{ Body: Record<string, unknown> }>,
+    reply,
+  ) => safeRoute(() => {
+    const body = asRecord(request.body);
+    const result = options.service.clearSupplier({
+      orderItemIds: parseOrderItemIds(body.orderItemIds),
+    });
+    return sendSuccess(reply, result);
   }, reply));
 
   app.post('/api/stock/item-confirm', async (

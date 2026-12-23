@@ -21,6 +21,30 @@ export interface StockPreparationRow extends Record<string, unknown> {
   platform_spec_id: string;
   /** 随主机配件：归入单独的「配件」卡片，不混进供应商产品。 */
   is_accessory: number;
+  /** 订单行备注：平台单同步时存的是 1688 原始规格，用于指定供应商时预填报供规格。 */
+  item_remark: string;
+  /** 备货表临时指定的供应商、报供产品名和规格（未写入系统产品库）。 */
+  stock_supplier: string;
+  stock_supplier_product_name: string;
+  stock_supplier_spec: string;
+}
+
+/** 订单行在备货表里的有效规格：手动指定了供应商且该行可手动归属时取报供规格，否则取订单行规格。 */
+const EFFECTIVE_STOCK_SPEC_SQL = `CASE
+  WHEN TRIM(COALESCE(oi.stock_supplier, '')) <> ''
+    AND (COALESCE(oi.is_accessory, 0) = 1 OR COALESCE(p.id, 0) = 0)
+  THEN COALESCE(NULLIF(TRIM(oi.stock_supplier_spec), ''), oi.specification)
+  ELSE oi.specification
+END`;
+
+/** 手动归属只作用于未关联系统产品的订单行，或随主机配件行；关联了系统产品的普通行以产品库为准。 */
+function manualSupplierApplies(row: {
+  linked_product_id: number | null;
+  is_accessory: number;
+  stock_supplier: string;
+}): boolean {
+  return String(row.stock_supplier ?? '').trim() !== ''
+    && (Number(row.is_accessory ?? 0) === 1 || row.linked_product_id == null);
 }
 
 export class StockRepository {
@@ -66,7 +90,11 @@ export class StockRepository {
         COALESCE(o.platform, '') AS platform,
         COALESCE(oi.platform_product_id, '') AS platform_product_id,
         COALESCE(oi.platform_spec_id, '') AS platform_spec_id,
-        COALESCE(oi.is_accessory, 0) AS is_accessory
+        COALESCE(oi.is_accessory, 0) AS is_accessory,
+        COALESCE(oi.remark, '') AS item_remark,
+        COALESCE(oi.stock_supplier, '') AS stock_supplier,
+        COALESCE(oi.stock_supplier_product_name, '') AS stock_supplier_product_name,
+        COALESCE(oi.stock_supplier_spec, '') AS stock_supplier_spec
       FROM orders o
       JOIN order_items oi ON oi.order_id = o.id
       LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
@@ -93,16 +121,18 @@ export class StockRepository {
     const parameters: Array<string | number> = [...ids];
     let specClause = '';
     if (specification !== undefined) {
-      specClause = 'AND oi.specification = ?';
+      specClause = `AND ${EFFECTIVE_STOCK_SPEC_SQL} = ?`;
       parameters.push(specification);
     }
     return this.database.prepare(`
       SELECT oi.id AS order_item_id, oi.order_id,
         MAX(oi.quantity - COALESCE(oi.shipped_quantity, 0), 0) AS quantity,
         COALESCE(oi.stock_confirmed_quantity, 0) AS confirmed_quantity,
-        oi.specification AS item_specification
+        ${EFFECTIVE_STOCK_SPEC_SQL} AS item_specification
       FROM order_items oi
       JOIN orders o ON o.id = oi.order_id
+      LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
+      LEFT JOIN products p ON p.id = COALESCE(cp.system_product_id, oi.product_id)
       WHERE oi.id IN (${placeholders})
         AND o.status = 'pending_stock'
         AND COALESCE(oi.needs_stock, 1) = 1
@@ -180,19 +210,22 @@ export class StockRepository {
 
   /**
    * 备货表改名落到报供名称源头：有客户产品的行写客户产品报供名，
-   * 没有客户产品的行（平台单等）写系统产品报供名。只处理仍在待备货且未确认的行。
+   * 没有客户产品的行（平台单等）写系统产品报供名；手动指定供应商的行只改该行的报供品名。
+   * 只处理仍在待备货且未确认的行。
    */
   renameSupplierNames(
     orderItemIds: number[],
     newName: string,
     updatedAt: string,
-  ): { customerProducts: number; products: number } {
+  ): { customerProducts: number; products: number; orderItems: number } {
     const ids = [...new Set(orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
-    if (!ids.length) return { customerProducts: 0, products: 0 };
+    if (!ids.length) return { customerProducts: 0, products: 0, orderItems: 0 };
     const placeholders = ids.map(() => '?').join(',');
     return withTransaction(this.database, (database) => {
       const rows = database.prepare(`
-        SELECT oi.customer_product_id AS cp_id, p.id AS product_id
+        SELECT oi.id AS item_id, oi.customer_product_id AS cp_id, p.id AS product_id,
+          COALESCE(oi.is_accessory, 0) AS is_accessory,
+          COALESCE(oi.stock_supplier, '') AS stock_supplier
         FROM order_items oi
         JOIN orders o ON o.id = oi.order_id
         LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
@@ -200,15 +233,28 @@ export class StockRepository {
         WHERE oi.id IN (${placeholders})
           AND oi.quantity - COALESCE(oi.shipped_quantity, 0) - COALESCE(oi.stock_confirmed_quantity, 0) > 0
           AND o.status = 'pending_stock'
-      `).all(...ids) as Array<{ cp_id: number | null; product_id: number | null }>;
-      const customerProductIds = [...new Set(rows.map((row) => row.cp_id))].filter((id): id is number => id != null);
+      `).all(...ids) as Array<{
+        item_id: number;
+        cp_id: number | null;
+        product_id: number | null;
+        is_accessory: number;
+        stock_supplier: string;
+      }>;
+      const manualRows = rows.filter((row) => manualSupplierApplies({
+        linked_product_id: row.product_id,
+        is_accessory: row.is_accessory,
+        stock_supplier: row.stock_supplier,
+      }));
+      const sourceRows = rows.filter((row) => !manualRows.includes(row));
+      const customerProductIds = [...new Set(sourceRows.map((row) => row.cp_id))].filter((id): id is number => id != null);
       // 只有无客户产品的行（平台单等）才写系统产品报供名，避免把某个客户的产品叫法扩散到其他行。
-      const hasBareRow = rows.some((row) => row.cp_id == null);
+      const hasBareRow = sourceRows.some((row) => row.cp_id == null);
       const productIds = hasBareRow
-        ? [...new Set(rows.map((row) => row.product_id))].filter((id): id is number => id != null)
+        ? [...new Set(sourceRows.map((row) => row.product_id))].filter((id): id is number => id != null)
         : [];
       let customerProducts = 0;
       let products = 0;
+      let orderItems = 0;
       const updateCustomerProduct = database.prepare(
         'UPDATE customer_products SET supplier_product_name = ?, updated_at = ? WHERE id = ?',
       );
@@ -217,7 +263,107 @@ export class StockRepository {
         'UPDATE products SET supplier_product_name = ?, updated_at = ? WHERE id = ?',
       );
       for (const id of productIds) products += Number(updateProduct.run(newName, updatedAt, id).changes ?? 0);
-      return { customerProducts, products };
+      const updateOrderItem = database.prepare(
+        'UPDATE order_items SET stock_supplier_product_name = ?, updated_at = ? WHERE id = ? AND TRIM(COALESCE(stock_supplier, \'\')) <> \'\'',
+      );
+      for (const row of manualRows) orderItems += Number(updateOrderItem.run(newName, updatedAt, row.item_id).changes ?? 0);
+      return { customerProducts, products, orderItems };
+    });
+  }
+
+  /** 备货表可选供应商名：产品库、备货临时归属和供应商图册里的供应商去重排序。 */
+  listSupplierNames(): string[] {
+    const rows = this.database.prepare(`
+      SELECT supplier AS name FROM products WHERE TRIM(COALESCE(supplier, '')) <> ''
+      UNION
+      SELECT stock_supplier AS name FROM order_items WHERE TRIM(COALESCE(stock_supplier, '')) <> ''
+      UNION
+      SELECT supplier AS name FROM supplier_catalogs WHERE TRIM(COALESCE(supplier, '')) <> ''
+    `).all() as Array<{ name?: unknown }>;
+    return rows
+      .map((row) => String(row.name ?? '').trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b, 'zh-Hans-CN'));
+  }
+
+  /** 校验订单行仍在待备货范围，并返回指定供应商所需的产品关联与当前规格信息。 */
+  listSupplierAssignableRows(orderItemIds: number[]): Array<{
+    id: number;
+    order_id: number;
+    specification: string;
+    is_accessory: number;
+    linked_product_id: number | null;
+    stock_supplier: string;
+    stock_supplier_spec: string;
+  }> {
+    const ids = [...new Set(orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    return this.database.prepare(`
+      SELECT oi.id, oi.order_id, oi.specification,
+        COALESCE(oi.is_accessory, 0) AS is_accessory,
+        COALESCE(cp.system_product_id, oi.product_id) AS linked_product_id,
+        COALESCE(oi.stock_supplier, '') AS stock_supplier,
+        COALESCE(oi.stock_supplier_spec, '') AS stock_supplier_spec
+      FROM order_items oi
+      JOIN orders o ON o.id = oi.order_id
+      LEFT JOIN customer_products cp ON cp.id = oi.customer_product_id
+      WHERE oi.id IN (${placeholders})
+        AND o.status = 'pending_stock'
+        AND COALESCE(oi.needs_stock, 1) = 1
+        AND oi.quantity - COALESCE(oi.shipped_quantity, 0) - COALESCE(oi.stock_confirmed_quantity, 0) > 0
+        AND NOT (COALESCE(o.platform, '') <> '' AND COALESCE(o.platform_status, '') NOT IN ('waitbuyerpay', 'waitsellersend'))
+    `).all(...ids) as Array<{
+      id: number;
+      order_id: number;
+      specification: string;
+      is_accessory: number;
+      linked_product_id: number | null;
+      stock_supplier: string;
+      stock_supplier_spec: string;
+    }>;
+  }
+
+  /** 写入订单行的临时供应商归属；specification 为空表示沿用订单行原规格。 */
+  setSupplierAssignments(
+    entries: Array<{ orderItemId: number; supplier: string; productName: string; specification: string }>,
+    updatedAt: string,
+  ): number {
+    if (!entries.length) return 0;
+    return withTransaction(this.database, (database) => {
+      const update = database.prepare(`
+        UPDATE order_items
+        SET stock_supplier = ?, stock_supplier_product_name = ?, stock_supplier_spec = ?, updated_at = ?
+        WHERE id = ? AND order_id IN (SELECT id FROM orders WHERE status = 'pending_stock')
+      `);
+      let changed = 0;
+      for (const entry of entries) {
+        changed += Number(update.run(
+          entry.supplier,
+          entry.productName,
+          entry.specification,
+          updatedAt,
+          entry.orderItemId,
+        ).changes ?? 0);
+      }
+      return changed;
+    });
+  }
+
+  /** 解除手动供应商归属，恢复按系统产品/配件/未关联产品分组。只清仍待备货的行。 */
+  clearSupplierAssignments(orderItemIds: number[], updatedAt: string): number {
+    const ids = [...new Set(orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return 0;
+    const placeholders = ids.map(() => '?').join(',');
+    return withTransaction(this.database, (database) => {
+      const result = database.prepare(`
+        UPDATE order_items
+        SET stock_supplier = '', stock_supplier_product_name = '', stock_supplier_spec = '', updated_at = ?
+        WHERE id IN (${placeholders})
+          AND TRIM(COALESCE(stock_supplier, '')) <> ''
+          AND order_id IN (SELECT id FROM orders WHERE status = 'pending_stock')
+      `).run(updatedAt, ...ids);
+      return Number(result.changes ?? 0);
     });
   }
 

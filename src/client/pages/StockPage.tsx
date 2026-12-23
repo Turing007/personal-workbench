@@ -2,9 +2,12 @@ import { CalendarDays, Copy, History, Link2, PackageOpen, RefreshCw, TriangleAle
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   advanceOrderStatusBatch,
+  assignStockItemSupplier,
+  clearStockItemSupplier,
   confirmStockItem,
   confirmSupplierStock,
   getStockPreparation,
+  getStockSuppliers,
   linkCustomerProductToSystem,
   linkPlatformOrderItem,
   renameStockItemName,
@@ -64,6 +67,7 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
   const [confirmNote, setConfirmNote] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [linkTarget, setLinkTarget] = useState<StockPreparationItem | null>(null);
+  const [supplierTarget, setSupplierTarget] = useState<{ group: StockPreparationGroup; item: StockPreparationItem } | null>(null);
 
   const scopeParam = scope === 'all' ? 'all' : (date || todayISO());
   const load = useCallback(async () => {
@@ -119,6 +123,18 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       await load();
     } catch (error) {
       onNotify?.(errorText(error, '修改报供名称失败'), 'error');
+    }
+  };
+
+  const clearSupplier = async (group: StockPreparationGroup, item: StockPreparationItem) => {
+    if (!item.manual) return;
+    if (!window.confirm(`解除「${item.displayName}」的临时供应商归属吗？解除后该产品会回到未关联产品/配件分组。`)) return;
+    try {
+      const result = await clearStockItemSupplier({ orderItemIds: item.orderItemIds });
+      onNotify?.(`已解除「${item.displayName}」的供应商归属（${result.updated} 行）`, 'success');
+      await load();
+    } catch (error) {
+      onNotify?.(errorText(error, '解除供应商归属失败'), 'error');
     }
   };
 
@@ -241,6 +257,8 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
             onRename={(item, newName) => void renameItem(group, item, newName)}
             onConfirm={(item, specification, quantity) => confirmItem(group, item, specification, quantity)}
             onLink={(item) => setLinkTarget(item)}
+            onAssignSupplier={(group, item) => setSupplierTarget({ group, item })}
+            onClearSupplier={(group, item) => void clearSupplier(group, item)}
             onConfirmSupplier={(target) => { setConfirmNote(''); setConfirmSupplier(target); }}
             marking={marking}
             systemProductCount={systemProducts.length}
@@ -300,6 +318,16 @@ export default function StockPage({ onNotify, systemProducts = [] }: StockPagePr
       }}
     />
 
+    <AssignSupplierModal
+      target={supplierTarget}
+      onClose={() => setSupplierTarget(null)}
+      onNotify={onNotify}
+      onSaved={async () => {
+        setSupplierTarget(null);
+        await load();
+      }}
+    />
+
     <StockConfirmationHistoryModal
       open={historyOpen}
       onClose={() => setHistoryOpen(false)}
@@ -313,7 +341,7 @@ function stockSpecKey(item: StockPreparationItem, specification: string): string
   return `${item.displayName}\u0000${specification}`;
 }
 
-function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onConfirmSupplier, marking, systemProductCount, onNotify }: {
+function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onAssignSupplier, onClearSupplier, onConfirmSupplier, marking, systemProductCount, onNotify }: {
   group: StockPreparationGroup;
   onCopyGroup: (text: string) => void;
   /** 已关联系统产品的行可改报供名称；未关联组仍走「关联产品」。 */
@@ -321,6 +349,8 @@ function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onCon
   /** 按产品+规格+数量确认；返回是否成功。 */
   onConfirm: (item: StockPreparationItem, specification: string, quantity: number) => Promise<boolean>;
   onLink: (item: StockPreparationItem) => void;
+  onAssignSupplier: (group: StockPreparationGroup, item: StockPreparationItem) => void;
+  onClearSupplier: (group: StockPreparationGroup, item: StockPreparationItem) => void;
   onConfirmSupplier: (group: StockPreparationGroup) => void;
   marking: boolean;
   systemProductCount: number;
@@ -455,18 +485,162 @@ function StockGroupCard({ group, onCopyGroup, onRename, onConfirm, onLink, onCon
               ? item.specs.map((spec, specIndex) => <Fragment key={`${spec.specification}-${specIndex}`}>{specIndex > 0 ? '，' : ''}{spec.specification ? `${spec.specification} × ` : '× '}<strong className="stock-item-quantity">{spec.quantity}</strong></Fragment>)
               : <>× <strong className="stock-item-quantity">{item.quantity}</strong></>}）</span>}
         </div>
-        {group.kind === 'unlinked' && <button className="button button-ghost stock-item-link" type="button"
-          disabled={!systemProductCount || (item.customerProductId == null && !item.platform)}
-          title={item.customerProductId == null && !item.platform
-            ? '该明细未挂客户产品，请编辑订单选择客户产品后再来关联'
-            : !systemProductCount ? '产品库为空，请先添加系统产品'
-              : item.platform ? '关联系统产品；同商品同规格的订单行和以后拉到的同款订单会自动带上'
-                : '关联系统产品并填写报供名称'}
-          onClick={() => onLink(item)}
-        ><Link2 size={13} />关联产品</button>}
+        {(group.kind === 'unlinked' || group.kind === 'accessory' || (group.kind === 'supplier' && item.manual)) && <div className="stock-item-actions">
+          {group.kind === 'unlinked' && <button className="button button-ghost stock-item-link" type="button"
+            disabled={!systemProductCount || (item.customerProductId == null && !item.platform)}
+            title={item.customerProductId == null && !item.platform
+              ? '该明细未挂客户产品，请编辑订单选择客户产品后再来关联'
+              : !systemProductCount ? '产品库为空，请先添加系统产品'
+                : item.platform ? '关联系统产品；同商品同规格的订单行和以后拉到的同款订单会自动带上'
+                  : '关联系统产品并填写报供名称'}
+            onClick={() => onLink(item)}
+          ><Link2 size={13} />关联产品</button>}
+          {(group.kind === 'unlinked' || group.kind === 'accessory' || item.manual) && <button className="button button-ghost stock-item-link" type="button"
+            title={item.manual ? '修改临时指定的供应商、报供产品名和规格' : '没有系统产品也能指定供应商，只记录在订单行，不写入系统产品库'}
+            onClick={() => onAssignSupplier(group, item)}
+          >{item.manual ? '改归属' : '指定供应商'}</button>}
+          {item.manual && <button className="button button-ghost stock-item-link" type="button"
+            title="解除临时供应商归属，回到未关联产品/配件分组"
+            onClick={() => onClearSupplier(group, item)}
+          >解除归属</button>}
+        </div>}
       </div>)}
     </div>
   </section>;
+}
+
+function AssignSupplierModal({ target, onClose, onSaved, onNotify }: {
+  target: { group: StockPreparationGroup; item: StockPreparationItem } | null;
+  onClose: () => void;
+  onSaved: () => Promise<void> | void;
+  onNotify?: (message: string, tone?: 'success' | 'error' | 'info') => void;
+}) {
+  const [supplier, setSupplier] = useState('');
+  const [productName, setProductName] = useState('');
+  const [specRows, setSpecRows] = useState<Array<{ from: string; to: string; quantity: number }>>([]);
+  const [suppliers, setSuppliers] = useState<string[]>([]);
+  const [loadingSuppliers, setLoadingSuppliers] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!target) return;
+    setSupplier(target.item.manual ? target.group.title : '');
+    setProductName(target.item.displayName);
+    setSpecRows((target.item.specs.length ? target.item.specs : [{ specification: '', quantity: target.item.quantity }]).map((spec) => ({
+      from: spec.specification,
+      to: spec.suggestedSpecification ?? spec.specification,
+      quantity: spec.quantity,
+    })));
+    setError('');
+    setBusy(false);
+    let cancelled = false;
+    setLoadingSuppliers(true);
+    void getStockSuppliers()
+      .then((list) => { if (!cancelled) setSuppliers(Array.isArray(list) ? list : []); })
+      .catch(() => { if (!cancelled) setSuppliers([]); })
+      .finally(() => { if (!cancelled) setLoadingSuppliers(false); });
+    return () => { cancelled = true; };
+  }, [target]);
+
+  const submit = async () => {
+    if (!target) return;
+    const nextSupplier = supplier.trim();
+    const nextProductName = productName.trim();
+    if (!nextSupplier) { setError('请填写或选择供应商'); return; }
+    if (nextSupplier.length > 80) { setError('供应商名称不能超过 80 个字'); return; }
+    if (['配件', '未关联产品', '未填供应商'].includes(nextSupplier)) {
+      setError(`「${nextSupplier}」是备货表内置分组名，请换一个供应商名称`);
+      return;
+    }
+    if (!nextProductName) { setError('请填写报供产品名称'); return; }
+    if (nextProductName.length > 80) { setError('产品名称不能超过 80 个字'); return; }
+    if (specRows.some((row) => row.to.trim().length > 80)) { setError('报供规格不能超过 80 个字'); return; }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await assignStockItemSupplier({
+        orderItemIds: target.item.orderItemIds,
+        supplier: nextSupplier,
+        productName: nextProductName,
+        specifications: specRows.map((row) => ({ from: row.from, to: row.to.trim() })),
+      });
+      onNotify?.(`已指定供应商「${nextSupplier}」：${nextProductName}（${result.updated} 行产品）`, 'success');
+      await onSaved();
+    } catch (err) {
+      setBusy(false);
+      setError(errorText(err, '指定供应商失败'));
+    }
+  };
+
+  const inputStyle = {
+    width: '100%',
+    border: '1px solid var(--color-border-control)',
+    borderRadius: 'var(--radius-ui)',
+    padding: '8px 9px',
+    font: 'inherit',
+    fontSize: 12,
+    background: 'var(--color-surface)',
+  } as const;
+
+  return <Modal open={Boolean(target)} title={target?.item.manual ? '修改供应商归属' : '指定供应商'} onClose={busy ? () => undefined : onClose} width={520}>
+    {target && <div style={{ display: 'grid', gap: 11 }}>
+      <div style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+        订单明细：<strong>{target.item.displayName}</strong>{target.item.quantity ? ` × ${target.item.quantity}` : ''}
+      </div>
+      <div style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>
+        供应商不存在时直接输入新名称即可，会作为备货表临时供应商：只记录在订单行，不写入系统产品库；到货后在供应商卡片里按规格填数量确认。
+      </div>
+      <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>供应商名称
+        <input
+          list="stock-supplier-name-options"
+          value={supplier}
+          maxLength={80}
+          placeholder="输入新供应商，或从已有供应商中选择"
+          style={inputStyle}
+          onChange={(event) => setSupplier(event.target.value)}
+        />
+        <datalist id="stock-supplier-name-options">
+          {suppliers.map((name) => <option key={name} value={name} />)}
+        </datalist>
+        <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+          {loadingSuppliers ? '正在加载已有供应商…' : suppliers.length ? `已有 ${suppliers.length} 家供应商可选` : '暂无已有供应商，可直接输入新名称'}
+        </span>
+      </label>
+      <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>报供产品名称
+        <input
+          value={productName}
+          maxLength={80}
+          placeholder="报给供应商的名称"
+          style={inputStyle}
+          onChange={(event) => setProductName(event.target.value)}
+        />
+      </label>
+      {specRows.length > 0 && <div style={{ display: 'grid', gap: 6 }}>
+        <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>报供规格（数量取自订单行；规格留空则沿用订单原规格）</span>
+        {specRows.map((row, index) => <div key={`${row.from}-${index}`} style={{ display: 'grid', gap: 4, padding: '8px 9px', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-surface-subtle)' }}>
+          <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>
+            订单规格：{row.from || '未填'} · 数量 {row.quantity}
+          </span>
+          <input
+            value={row.to}
+            maxLength={80}
+            placeholder={row.from || '报供规格（可留空）'}
+            aria-label={`${row.from || '默认规格'} 的报供规格`}
+            style={inputStyle}
+            onChange={(event) => setSpecRows((previous) => previous.map((entry, entryIndex) => (
+              entryIndex === index ? { ...entry, to: event.target.value } : entry
+            )))}
+          />
+        </div>)}
+      </div>}
+      {error && <div style={{ color: 'var(--color-danger-text, #b42318)', fontSize: 12 }}>{error}</div>}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+        <button className="button button-secondary" type="button" disabled={busy} onClick={onClose}>取消</button>
+        <button className="button button-primary" type="button" disabled={busy} onClick={() => void submit()}>{busy ? '保存中…' : target.item.manual ? '保存修改' : '保存归属'}</button>
+      </div>
+    </div>}
+  </Modal>;
 }
 
 function LinkSystemProductModal({ target, systemProducts, onClose, onLinked, onNotify }: {

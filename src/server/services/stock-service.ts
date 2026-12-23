@@ -9,6 +9,10 @@ import {
   type StockPreparationGroupKind,
   type StockPreparationItem,
   type StockRenameInput,
+  type StockSupplierAssignInput,
+  type StockSupplierAssignResult,
+  type StockSupplierClearInput,
+  type StockSupplierClearResult,
 } from '../../shared/stock.js';
 import {
   StockConfirmationRepository,
@@ -25,6 +29,7 @@ export type StockPreparationErrorCode =
   | 'SUPPLIER_GROUP_NOT_FOUND'
   | 'CONFIRMATION_UNAVAILABLE'
   | 'ITEM_NOT_FOUND'
+  | 'ITEM_NOT_ASSIGNABLE'
   | 'SPEC_NOT_FOUND'
   | 'QUANTITY_INVALID'
   | 'QUANTITY_EXCEEDED'
@@ -349,7 +354,7 @@ export class StockPreparationService {
   }
 
   /** 备货表就地改名：按当前范围的供应商分组和旧显示名定位，写入报供名称。 */
-  renameItem(input: StockRenameInput): { customerProducts: number; products: number } {
+  renameItem(input: StockRenameInput): { customerProducts: number; products: number; orderItems: number } {
     const date = input.date?.trim() && input.date.trim() !== 'all' ? input.date.trim() : null;
     const supplier = input.supplier.trim();
     const oldName = input.oldName.trim();
@@ -362,6 +367,59 @@ export class StockPreparationService {
       throw new StockPreparationError('ITEM_NOT_FOUND', '该产品已不在当前备货范围，请刷新后再改');
     }
     return this.repository.renameSupplierNames(item.orderItemIds, input.newName.trim(), this.now());
+  }
+
+  /** 备货表可选供应商：新建临时供应商时给出已有名称候选。 */
+  listSuppliers(): string[] {
+    return this.repository.listSupplierNames();
+  }
+
+  /**
+   * 临时创建/指定供应商：只写订单行，不建系统产品。适用于未关联系统产品的订单行，
+   * 以及随主机配件行（配件指定后从「配件」卡片移到对应供应商卡片）。
+   */
+  assignSupplier(input: StockSupplierAssignInput): StockSupplierAssignResult {
+    const supplier = input.supplier.trim();
+    const productName = input.productName.trim();
+    if (!supplier) throw new StockPreparationError('SUPPLIER_GROUP_NOT_FOUND', '供应商不能为空');
+    if (!productName) throw new StockPreparationError('ITEM_NOT_FOUND', '报供产品名称不能为空');
+    const orderItemIds = [...new Set(input.orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!orderItemIds.length) throw new StockPreparationError('ITEM_NOT_FOUND', '请选择要指定供应商的产品');
+    const rows = this.repository.listSupplierAssignableRows(orderItemIds);
+    if (rows.length !== orderItemIds.length) {
+      throw new StockPreparationError('ITEM_NOT_FOUND', '部分产品行已不在待备货范围，请刷新后重试');
+    }
+    if (rows.some((row) => row.linked_product_id != null && Number(row.is_accessory ?? 0) !== 1)) {
+      throw new StockPreparationError('ITEM_NOT_ASSIGNABLE', '该产品已关联系统产品，请在系统产品里维护供应商');
+    }
+    const specMap = new Map<string, string>();
+    for (const entry of input.specifications ?? []) {
+      specMap.set(String(entry.from ?? '').trim(), String(entry.to ?? '').trim());
+    }
+    const entries = rows.map((row) => {
+      const originalSpec = String(row.specification ?? '').trim();
+      const manualActive = String(row.stock_supplier ?? '').trim() !== ''
+        && (Number(row.is_accessory ?? 0) === 1 || row.linked_product_id == null);
+      const currentSpec = manualActive
+        ? (String(row.stock_supplier_spec ?? '').trim() || originalSpec)
+        : originalSpec;
+      const mapped = specMap.has(currentSpec) ? specMap.get(currentSpec)! : (specMap.get('') ?? '');
+      const override = mapped && mapped !== originalSpec ? mapped : '';
+      return { orderItemId: row.id, supplier, productName, specification: override };
+    });
+    const updated = this.repository.setSupplierAssignments(entries, this.now());
+    return { updated, supplier, productName };
+  }
+
+  /** 解除临时供应商归属，让订单行回到系统产品/配件/未关联产品分组。 */
+  clearSupplier(input: StockSupplierClearInput): StockSupplierClearResult {
+    const orderItemIds = [...new Set(input.orderItemIds.filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!orderItemIds.length) throw new StockPreparationError('ITEM_NOT_FOUND', '请选择要解除归属的产品');
+    const updated = this.repository.clearSupplierAssignments(orderItemIds, this.now());
+    if (updated <= 0) {
+      throw new StockPreparationError('ITEM_NOT_FOUND', '该产品已没有可解除的供应商归属，请刷新后重试');
+    }
+    return { updated };
   }
 
   /** 已确认数量落到订单后，整单备齐的推进到已备货；其余仍留在待备货。 */
@@ -419,8 +477,16 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
     orderIds.add(Number(row.order_id));
     const accessory = Number(row.is_accessory ?? 0) === 1;
     const linked = row.product_id != null;
-    const supplier = linked ? String(row.product_supplier ?? '').trim() : '';
-    const kind: StockPreparationGroupKind = accessory ? 'accessory' : !linked ? 'unlinked' : supplier ? 'supplier' : 'missing-supplier';
+    const manualSupplier = String(row.stock_supplier ?? '').trim();
+    const manualApplies = manualSupplier !== '' && (accessory || !linked);
+    const supplier = manualApplies ? manualSupplier : (!accessory && linked ? String(row.product_supplier ?? '').trim() : '');
+    const kind: StockPreparationGroupKind = manualApplies
+      ? 'supplier'
+      : accessory
+        ? 'accessory'
+        : !linked
+          ? 'unlinked'
+          : supplier ? 'supplier' : 'missing-supplier';
     const title = kind === 'accessory'
       ? ACCESSORY_GROUP_TITLE
       : kind === 'unlinked' ? UNLINKED_GROUP_TITLE : kind === 'missing-supplier' ? MISSING_SUPPLIER_GROUP_TITLE : supplier;
@@ -431,10 +497,11 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
       groupsByKey.set(groupKey, group);
     }
 
-    // 配件按订单行品名集中列在「配件」卡片里；其余按报供名称。
-    const displayName = kind === 'accessory'
+    // 手动指定供应商后优先显示报供产品名；配件仍按订单行品名集中列在「配件」卡片里，其余按报供名称。
+    const manualName = manualApplies ? String(row.stock_supplier_product_name ?? '').trim() : '';
+    const displayName = manualName || (kind === 'accessory'
       ? (String(row.item_name ?? '').trim() || pickDisplayName(row))
-      : pickDisplayName(row);
+      : pickDisplayName(row));
     // 供应商分组内按品名合并（规格在括号里分行列出并累加）；未关联组保留按客户产品/手填行分开，便于逐条补关联。
     const itemKey = `${groupKey}\u0000${kind === 'unlinked'
       ? row.customer_product_id != null ? `cp${row.customer_product_id}` : `oi${row.order_item_id}`
@@ -452,9 +519,12 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
         specs: [],
         orderIds: [],
         orderItemIds: [],
+        ...(manualApplies ? { manual: true } : {}),
       };
       itemsByKey.set(itemKey, item);
       group.items.push(item);
+    } else if (manualApplies) {
+      item.manual = true;
     }
 
     // 备货表只显示剩余待备数量：已确认的部分离开卡片。
@@ -462,11 +532,25 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
       0,
       Math.trunc(Number(row.quantity) || 0) - Math.trunc(Number(row.confirmed_quantity) || 0),
     );
-    const specification = String(row.item_specification ?? '').trim();
+    const manualSpec = manualApplies ? String(row.stock_supplier_spec ?? '').trim() : '';
+    const specification = manualSpec || String(row.item_specification ?? '').trim();
+    // 平台单同步时把 1688 原始规格存在订单行备注里，指定供应商时预填为建议报供规格。
+    const platformRemark = String(row.platform ?? '').trim() ? String(row.item_remark ?? '').trim() : '';
+    const suggestedSpecification = manualSpec || platformRemark || specification;
     item.quantity += quantity;
     const spec = item.specs.find((entry) => entry.specification === specification);
-    if (spec) spec.quantity += quantity;
-    else item.specs.push({ specification, quantity });
+    if (spec) {
+      spec.quantity += quantity;
+      if (!spec.suggestedSpecification && suggestedSpecification && suggestedSpecification !== specification) {
+        spec.suggestedSpecification = suggestedSpecification;
+      }
+    } else {
+      item.specs.push({
+        specification,
+        quantity,
+        ...(suggestedSpecification && suggestedSpecification !== specification ? { suggestedSpecification } : {}),
+      });
+    }
     const orderId = Number(row.order_id);
     if (!item.orderIds.includes(orderId)) item.orderIds.push(orderId);
     const orderItemId = Number(row.order_item_id);

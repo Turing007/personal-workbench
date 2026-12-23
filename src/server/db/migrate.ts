@@ -7,7 +7,7 @@ import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 78;
+const CURRENT_SCHEMA_VERSION = 79;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2296,6 +2296,17 @@ function migrateVersionSeventyEight(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '78', now);
 }
 
+/**
+ * 备货临时供应商归属：未关联系统产品的订单行（或配件行）在备货表直接指定供应商、
+ * 报供产品名和规格，不写入系统产品库。三列只给备货表用，关联系统产品后仍以产品库为准。
+ */
+function migrateVersionSeventyNine(database: DatabaseSync, now: string): void {
+  addColumnIfMissing(database, 'order_items', 'stock_supplier', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, 'order_items', 'stock_supplier_product_name', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, 'order_items', 'stock_supplier_spec', "TEXT NOT NULL DEFAULT ''");
+  upsertSetting(database, 'schema_version', '79', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2583,6 +2594,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventySix(transactionDatabase, now, preflight);
     migrateVersionSeventySeven(transactionDatabase, now);
     migrateVersionSeventyEight(transactionDatabase, now);
+    migrateVersionSeventyNine(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

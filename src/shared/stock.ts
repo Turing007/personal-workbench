@@ -2,6 +2,8 @@
 export interface StockPreparationSpec {
   specification: string;
   quantity: number;
+  /** 指定供应商弹窗里的建议报供规格（平台单取原始规格），仅作预填。 */
+  suggestedSpecification?: string;
 }
 
 /** 按供应商聚合后的备货产品行。 */
@@ -23,6 +25,31 @@ export interface StockPreparationItem {
   orderIds: number[];
   /** 贡献该产品的订单产品行 id（去重），供应商确认时逐行标记为已备货。 */
   orderItemIds: number[];
+  /** 是否通过备货表手动指定了临时供应商（未写入系统产品库）。 */
+  manual?: boolean;
+}
+
+/** 为未关联系统产品的订单行（或配件行）临时指定供应商与报供口径。 */
+export interface StockSupplierAssignInput {
+  orderItemIds: number[];
+  supplier: string;
+  productName: string;
+  /** 当前规格 → 报供规格；未出现的规格沿用订单行原规格。 */
+  specifications?: Array<{ from: string; to: string }>;
+}
+
+export interface StockSupplierAssignResult {
+  updated: number;
+  supplier: string;
+  productName: string;
+}
+
+export interface StockSupplierClearInput {
+  orderItemIds: number[];
+}
+
+export interface StockSupplierClearResult {
+  updated: number;
 }
 
 export type StockPreparationGroupKind = 'supplier' | 'accessory' | 'missing-supplier' | 'unlinked';

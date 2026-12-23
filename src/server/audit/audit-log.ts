@@ -172,6 +172,8 @@ const RULES: AuditRule[] = [
   { method: 'POST', route: '/api/stock/confirmations', action: 'stock.confirm_supplier', entityType: 'stock_confirmation', summary: '确认供应商备货' },
   { method: 'PUT', route: '/api/stock/item-name', action: 'stock.rename_item', entityType: 'stock_preparation', summary: '修改备货报供名称' },
   { method: 'POST', route: '/api/stock/item-confirm', action: 'stock.confirm_item', entityType: 'stock_confirmation', summary: '按产品数量确认备货' },
+  { method: 'POST', route: '/api/stock/item-supplier', action: 'stock.assign_supplier', entityType: 'stock_preparation', summary: '指定备货供应商' },
+  { method: 'DELETE', route: '/api/stock/item-supplier', action: 'stock.clear_supplier', entityType: 'stock_preparation', summary: '解除备货供应商归属' },
   { method: 'POST', route: '/api/stock/confirmations/:id/undo', action: 'stock.undo_confirmation', entityType: 'stock_confirmation', summary: '撤销备货确认' },
   { method: 'POST', route: '/api/sales-receipts/:id/files', action: 'sales_document.receipt_file_upload', entityType: 'sales_receipt', summary: '上传销售单收款凭证' },
   { method: 'DELETE', route: '/api/sales-receipt-files/:id', action: 'sales_document.receipt_file_delete', entityType: 'sales_receipt_file', summary: '删除销售单收款凭证' },

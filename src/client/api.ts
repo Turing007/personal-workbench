@@ -20,6 +20,10 @@ import type {
   StockItemConfirmInput,
   StockPreparation,
   StockRenameInput,
+  StockSupplierAssignInput,
+  StockSupplierAssignResult,
+  StockSupplierClearInput,
+  StockSupplierClearResult,
 } from '../shared/stock';
 import type { AuditLogFilters, AuditLogListResult } from '../shared/audit';
 import type {
@@ -1388,8 +1392,29 @@ export function undoStockConfirmation(id: number) {
 
 /** 备货表就地改名：写客户产品/系统产品的报供名称，返回更新的源头条数。 */
 export function renameStockItemName(input: StockRenameInput) {
-  return request<{ customerProducts: number; products: number; itemName: string }>('/api/stock/item-name', {
+  return request<{ customerProducts: number; products: number; orderItems?: number; itemName: string }>('/api/stock/item-name', {
     method: 'PUT',
+    body: JSON.stringify(input),
+  });
+}
+
+/** 备货表可选的供应商名称（已有系统/临时/图册供应商候选）。 */
+export function getStockSuppliers() {
+  return request<string[]>('/api/stock/suppliers');
+}
+
+/** 为未关联系统产品的订单行（或配件行）临时指定供应商与报供产品名/规格，不建系统产品。 */
+export function assignStockItemSupplier(input: StockSupplierAssignInput) {
+  return request<StockSupplierAssignResult>('/api/stock/item-supplier', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** 解除订单行的临时供应商归属，回到未关联/配件分组。 */
+export function clearStockItemSupplier(input: StockSupplierClearInput) {
+  return request<StockSupplierClearResult>('/api/stock/item-supplier', {
+    method: 'DELETE',
     body: JSON.stringify(input),
   });
 }

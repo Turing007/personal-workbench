@@ -137,6 +137,13 @@ export interface OrderItemInput {
   platformProductId?: string;
   /** 需备货开关：true 进备货表 / false 有库存直发；不传保留旧值（新建默认 true）。 */
   needsStock?: boolean;
+  /**
+   * 备货临时供应商归属：未关联系统产品的订单行（或配件行）在备货表直接填写的供应商、
+   * 报供产品名和规格。undefined 时订单编辑按同位置同产品行保留；拆分/合并显式带入。
+   */
+  stockSupplier?: string;
+  stockSupplierProductName?: string;
+  stockSupplierSpec?: string;
 }
 
 export interface OrderItemCostUpdateInput {
@@ -1126,8 +1133,9 @@ export class DatabaseRepositories {
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
            platform_spec_id, platform_product_id, needs_stock,
+           stock_supplier, stock_supplier_product_name, stock_supplier_spec,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1177,6 +1185,9 @@ export class DatabaseRepositories {
             item.platformSpecId ?? '',
             item.platformProductId ?? '',
             item.needsStock === undefined ? 1 : item.needsStock ? 1 : 0,
+            item.stockSupplier ?? '',
+            item.stockSupplierProductName ?? '',
+            item.stockSupplierSpec ?? '',
             itemIndex,
             timestamp,
             timestamp,
@@ -1226,6 +1237,7 @@ export class DatabaseRepositories {
         packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path, unit_price_cents,
         stock_confirmed_quantity, stock_confirmed_at,
         platform_product_id, platform_spec_id, needs_stock,
+        stock_supplier, stock_supplier_product_name, stock_supplier_spec,
         customer_product_id AS stock_customer_product_id, product_id AS stock_product_id,
         COALESCE(needs_stock, 1) AS stock_needs_stock
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;
@@ -1431,8 +1443,9 @@ export class DatabaseRepositories {
            machine_cost_cents, battery_cost_cents, charger_cost_cents, packaging_cost_cents,
            accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
            platform_spec_id, platform_product_id, needs_stock,
+           stock_supplier, stock_supplier_product_name, stock_supplier_spec,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1451,6 +1464,20 @@ export class DatabaseRepositories {
       input.items.forEach((item, itemIndex) => {
         const previousItem = previousItems[itemIndex] ?? {};
         const itemCostConfirmed = item.costConfirmed === undefined ? Boolean(previousItem.cost_confirmed) : item.costConfirmed;
+        const nextIsAccessory = item.isAccessory === undefined ? Number(previousItem.is_accessory ?? 0) : item.isAccessory ? 1 : 0;
+        const sameStockRow = Number(previousItem.stock_customer_product_id ?? 0) === Number(item.customerProductId ?? 0)
+          && Number(previousItem.stock_product_id ?? 0) === Number(item.productId ?? 0)
+          && String(previousItem.specification ?? '').trim() === String(item.specification ?? '').trim()
+          && Number(previousItem.is_accessory ?? 0) === nextIsAccessory;
+        const stockSupplier = item.stockSupplier !== undefined
+          ? item.stockSupplier
+          : sameStockRow ? String(previousItem.stock_supplier ?? '') : '';
+        const stockSupplierProductName = item.stockSupplierProductName !== undefined
+          ? item.stockSupplierProductName
+          : sameStockRow ? String(previousItem.stock_supplier_product_name ?? '') : '';
+        const stockSupplierSpec = item.stockSupplierSpec !== undefined
+          ? item.stockSupplierSpec
+          : sameStockRow ? String(previousItem.stock_supplier_spec ?? '') : '';
         const packaging = normalizePackaging(item.packaging, {
           name: item.packagingName,
           packCount: item.packCount ?? 1,
@@ -1486,6 +1513,9 @@ export class DatabaseRepositories {
             item.platformSpecId === undefined ? String(previousItem.platform_spec_id ?? '') : item.platformSpecId,
             item.platformProductId === undefined ? String(previousItem.platform_product_id ?? '') : item.platformProductId,
             item.needsStock === undefined ? Number(previousItem.needs_stock ?? 1) : item.needsStock ? 1 : 0,
+            stockSupplier,
+            stockSupplierProductName,
+            stockSupplierSpec,
             itemIndex,
             timestamp,
             timestamp,

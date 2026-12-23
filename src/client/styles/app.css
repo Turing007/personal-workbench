@@ -7071,6 +7071,7 @@ select {
 .stock-item-confirm-button { padding: 2px 9px; }
 .stock-item-quantity { color: var(--color-accent); font-variant-numeric: tabular-nums; }
 .stock-item-link { flex: none; }
+.stock-item-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 4px; }
 
 @media (max-width: 640px) {
   .stock-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

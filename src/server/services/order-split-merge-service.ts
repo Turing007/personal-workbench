@@ -107,6 +107,9 @@ function itemInput(row: OrderItemRow, quantity: number): OrderItemInput {
     platformSpecId: text(row.platform_spec_id),
     platformProductId: text(row.platform_product_id),
     needsStock: row.needs_stock == null ? true : numberValue(row.needs_stock) === 1,
+    stockSupplier: text(row.stock_supplier),
+    stockSupplierProductName: text(row.stock_supplier_product_name),
+    stockSupplierSpec: text(row.stock_supplier_spec),
   };
 }
 
