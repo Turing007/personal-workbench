@@ -233,6 +233,7 @@ export default function QuickOrderForm({ open, order, onSubmit, onClose, onNotif
         freightPerBoxCents: 0,
         // 只把已保存的路径带回；待上传/已清空的行保持 undefined，避免更新时提前丢旧图。
         imageRelativePath: line.imageRelativePath ?? undefined,
+        ownImageRelativePath: line.imageRelativePath ?? null,
         pendingImageFile: pendingImages[line.id] ?? null,
         imageCleared: clearedImages.has(line.id),
         machineCostCents: costs.machineCostCents,

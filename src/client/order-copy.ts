@@ -11,6 +11,8 @@ function copyItem(item: OrderItemDraft): OrderItemDraft {
     packSize,
     boxes: Math.ceil(quantity / packSize),
     shippedQuantity: 0,
+    // 复制件不继承原单自己上传的行图片（文件归原单所有），保存后按产品图回退。
+    ownImageRelativePath: null,
     // 订单附件路径在原单已占用（order_contracts.relative_path 唯一），
     // 保存时由服务端按客户产品当前附件重新归档；手工上传的合同不带。
     customerProductAttachments: [],
