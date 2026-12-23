@@ -2247,14 +2247,36 @@ export class DatabaseRepositories {
   /**
    * 订单导出：和列表用同一套筛选条件，但不分页，取全量匹配订单。
    * 只查导出需要的订单级字段与产品行成本字段，不加载附件/标签等重数据。
+   * 成本/已收/收款人取订单自身（不跨拆分子单汇总）：拆分子单的财务挂在主单上，自身为 0。
+   * has_cost_data：订单是否录过任何成本（明细/标贴/其他/运费），全空时导出留白而不是写 0。
    */
   listOrdersForExport(filters: OrderListFilters = {}) {
     const { conditions, values } = this.orderListConditions(filters);
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     const orders = this.database.prepare(`
       SELECT o.id, o.order_no, o.platform_order_no, o.ordered_at, o.quick_order, o.quick_cost_json,
-        o.logistics_method, o.logistics_cost_cents
-      FROM orders o ${where}
+        o.logistics_method, o.logistics_cost_cents, o.tracking_no,
+        f.received_cents AS received_cents,
+        (SELECT GROUP_CONCAT(payee_name, '、') FROM (
+          SELECT TRIM(fr.payee_name) AS payee_name, MIN(fr.received_at) AS first_at
+          FROM finance_receipts fr
+          WHERE fr.order_id = o.id AND TRIM(fr.payee_name) <> ''
+          GROUP BY TRIM(fr.payee_name)
+          ORDER BY first_at
+        )) AS payee_names,
+        ${ORDER_TOTAL_COST_SQL} AS total_cost_cents,
+        CASE WHEN (
+          COALESCE(o.label_cost_cents, 0) <> 0 OR COALESCE(o.other_cost_cents, 0) <> 0
+          OR COALESCE(o.logistics_cost_cents, 0) <> 0
+          OR EXISTS (
+            SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND (
+              oi.machine_cost_cents IS NOT NULL OR oi.battery_cost_cents IS NOT NULL OR oi.charger_cost_cents IS NOT NULL
+              OR oi.packaging_cost_cents IS NOT NULL OR oi.accessory_cost_cents IS NOT NULL OR COALESCE(oi.other_cost_cents, 0) <> 0
+            )
+          )
+        ) THEN 1 ELSE 0 END AS has_cost_data
+      FROM orders o LEFT JOIN order_finance f ON f.order_id = o.id
+      ${where}
       ORDER BY o.ordered_at DESC, o.id DESC
     `).all(...values) as Array<Record<string, unknown>>;
     if (!orders.length) return [];

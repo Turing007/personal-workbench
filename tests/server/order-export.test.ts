@@ -13,7 +13,7 @@ import { CustomerRepository } from '../../src/server/db/customer-repository';
 import { CustomerProductRepository } from '../../src/server/db/customer-product-repository';
 import { FileStore } from '../../src/server/files/file-store';
 import { ORDER_EXPORT_HEADERS } from '../../src/server/services/order-export';
-import { quickCostLineToItemCosts, type QuickCostLine } from '../../src/shared/quick-order-cost';
+import { quickCostLineToItemCosts, quickCostSheetTotals, type QuickCostLine } from '../../src/shared/quick-order-cost';
 
 const directories: string[] = [];
 const apps: FastifyInstance[] = [];
@@ -45,12 +45,18 @@ async function makeContext() {
   return { database, repositories, app };
 }
 
-async function readExport(app: FastifyInstance, query = ''): Promise<unknown[][]> {
+async function fetchExportWorkbook(app: FastifyInstance, query = '') {
   const response = await app.inject({ method: 'GET', url: `/api/orders/export${query}` });
   expect(response.statusCode).toBe(200);
   expect(response.headers['content-type']).toContain('spreadsheetml');
   const workbook = XLSX.read(Buffer.from(response.rawPayload), { type: 'buffer' });
-  return XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[workbook.SheetNames[0]], { header: 1, defval: '' });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' });
+  return { workbook, sheet, rows };
+}
+
+async function readExport(app: FastifyInstance, query = ''): Promise<unknown[][]> {
+  return (await fetchExportWorkbook(app, query)).rows;
 }
 
 const quickLineOne: QuickCostLine = {
@@ -97,7 +103,7 @@ function quickPayload(overrides: Record<string, unknown> = {}) {
     amount: 150,
     amountCents: 15000,
     items: [{ name: '成本测试产品', quantity: 2, unitPriceCents: 0, ...quickCostLineToItemCosts(quickLineOne), costConfirmed: true }],
-    receipts: [{ receivedAt: '2026-12-02', amountCents: 15000, paymentMethod: '线上收款' }],
+    receipts: [{ receivedAt: '2026-12-02', amountCents: 15000, paymentMethod: '线上收款', payeeName: '李四' }],
     ...overrides,
   };
 }
@@ -127,7 +133,46 @@ function normalPayload(overrides: Record<string, unknown> = {}) {
 }
 
 describe('订单导出', () => {
-  it('按 20 列表头导出快速单：逐项成本取自 quick_cost_json，发货运费只挂每单第一行', async () => {
+  it('按 24 列表头导出快速单：逐项成本 + 总成本/收款金额/收款人/物流单号', async () => {
+    const { app } = await makeContext();
+    const sheet = { version: 1 as const, lines: [quickLineOne, quickLineTwo], platformFeeCents: 500, payeeName: '李四' };
+    const sheetTotals = quickCostSheetTotals(sheet);
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      payload: quickPayload({
+        quickCostJson: JSON.stringify(sheet),
+        labelCostCents: sheetTotals.labelCostCents,
+        otherCostCents: sheetTotals.otherCostCents,
+        items: [
+          { name: quickLineOne.name, quantity: quickLineOne.quantity, unitPriceCents: 0, ...quickCostLineToItemCosts(quickLineOne), costConfirmed: true },
+          { name: quickLineTwo.name, quantity: quickLineTwo.quantity, unitPriceCents: 0, ...quickCostLineToItemCosts(quickLineTwo), costConfirmed: true },
+        ],
+      }),
+    });
+    expect(created.statusCode).toBe(201);
+    const orderId = Number(created.json().data.id);
+    const tracked = await app.inject({ method: 'PATCH', url: `/api/orders/${orderId}/tracking`, payload: { trackingNo: 'SF1234567890' } });
+    expect(tracked.statusCode).toBe(200);
+
+    const rows = await readExport(app);
+    expect(rows[0]).toEqual([...ORDER_EXPORT_HEADERS]);
+    expect(rows[0]).toHaveLength(24);
+    expect(rows).toHaveLength(3);
+    // 第一行：裸机 30×2=60、电池 5×2×2=20、充电器 10×2×2=40、配件 2×2=4、纸盒 4×2=8、快递袋 3、标贴 1；
+    // 订单级：发货渠道 快递、物流单号、发货运费 8、总成本 199（=行成本 182 + 快递袋 3 + 标贴 1 + 佣金 5 + 运费 8）、收款金额 150、收款人（线上收款统一公司）
+    expect(rows[1]).toEqual([
+      '2026-12-02', '3317225304037462058', '成本测试产品', 2,
+      30, 60, 5, 2, 20, 10, 2, 40, 2, 4, 4, 8, 3, 1, '快递', 'SF1234567890', 8, 199, 150, '南通威克拓克工具有限公司',
+    ]);
+    // 第二行：订单级列只在首行有值（配合合并单元格），明细列照常填；没填的单价/总价留空
+    expect(rows[2]).toEqual([
+      '', '', '第二行产品', 1,
+      50, 50, '', 0, '', '', 0, '', '', '', '', '', '', '', '', '', '', '', '', '',
+    ]);
+  });
+
+  it('同一订单多行：订单号等订单级列纵向合并成一格，不再每行重复', async () => {
     const { app } = await makeContext();
     const sheet = { version: 1 as const, lines: [quickLineOne, quickLineTwo], platformFeeCents: 500, payeeName: '李四' };
     const created = await app.inject({
@@ -143,22 +188,24 @@ describe('订单导出', () => {
     });
     expect(created.statusCode).toBe(201);
 
-    const rows = await readExport(app);
-    expect(rows[0]).toEqual([...ORDER_EXPORT_HEADERS]);
-    expect(rows).toHaveLength(3);
-    // 第一行：裸机 30×2=60、电池 5×2×2=20、充电器 10×2×2=40、配件 2×2=4、纸盒 4×2=8、快递袋 3、标贴 1、发货渠道 快递、发货运费 8
-    expect(rows[1]).toEqual([
-      '2026-12-02', '3317225304037462058', '成本测试产品', 2,
-      30, 60, 5, 2, 20, 10, 2, 40, 2, 4, 4, 8, 3, 1, '快递', 8,
-    ]);
-    // 第二行：没填的单价/总价留空（不写 0），发货运费为订单级费用只在第一行出现
-    expect(rows[2]).toEqual([
-      '2026-12-02', '3317225304037462058', '第二行产品', 1,
-      50, 50, '', 0, '', '', 0, '', '', '', '', '', '', '', '快递', '',
-    ]);
+    const { sheet: worksheet, rows } = await fetchExportWorkbook(app);
+    const merges = (worksheet['!merges'] ?? []) as XLSX.Range[];
+    const orderColumn = ORDER_EXPORT_HEADERS.indexOf('1688订单号');
+    // 两条明细行（表头占第 0 行，数据在 1、2 行）：订单号列合并 1→2
+    expect(merges).toContainEqual({ s: { r: 1, c: orderColumn }, e: { r: 2, c: orderColumn } });
+    for (const title of ['时间', '发货渠道', '物流单号', '发货运费', '总成本', '收款金额', '收款人'] as const) {
+      const column = ORDER_EXPORT_HEADERS.indexOf(title);
+      expect(merges).toContainEqual({ s: { r: 1, c: column }, e: { r: 2, c: column } });
+    }
+    // 销售明细/数量/单价这些明细列不合并
+    const detailColumn = ORDER_EXPORT_HEADERS.indexOf('销售明细');
+    expect(merges.some((range) => range.s.c === detailColumn && range.e.c === detailColumn)).toBe(false);
+    // 订单号只在第一行出现一次
+    expect(rows[1][orderColumn]).toBe('3317225304037462058');
+    expect(rows[2][orderColumn]).toBe('');
   });
 
-  it('普通订单用订单行的单件成本字段导出，充电器按 1 件计，快递袋/标贴留空', async () => {
+  it('普通订单用订单行的单件成本字段导出，充电器按 1 件计，带总成本与已收/收款人', async () => {
     const { app } = await makeContext();
     const created = await app.inject({
       method: 'POST',
@@ -169,10 +216,31 @@ describe('订单导出', () => {
 
     const rows = await readExport(app);
     expect(rows).toHaveLength(2);
+    // 单件成本 12+3×2+2.5+1.5+4=26 → ×3=78，加运费 15 → 总成本 93；无收款 → 0，收款人留空
     expect(rows[1]).toEqual([
       '2026-12-01', String(created.json().data.order_no), '普通订单产品 标准规格', 3,
-      12, 36, 3, 2, 18, 2.5, 1, 7.5, 4, 12, 1.5, 4.5, '', '', '线下物流', 15,
+      12, 36, 3, 2, 18, 2.5, 1, 7.5, 4, 12, 1.5, 4.5, '', '', '线下物流', '', 15, 93, 0, '',
     ]);
+  });
+
+  it('没录过成本的订单：总成本留空，不写 0', async () => {
+    const { app } = await makeContext();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/api/orders',
+      payload: normalPayload({
+        items: [{ name: '无成本产品', packCount: 1, quantity: 1, unitPriceCents: 1000 }],
+      }),
+    });
+    expect(created.statusCode).toBe(201);
+
+    const rows = await readExport(app);
+    expect(rows).toHaveLength(2);
+    const header = [...ORDER_EXPORT_HEADERS];
+    const costColumn = header.indexOf('总成本');
+    const receivedColumn = header.indexOf('收款金额');
+    expect(rows[1][costColumn]).toBe('');
+    expect(rows[1][receivedColumn]).toBe(0);
   });
 
   it('导出沿用列表筛选：渠道、日期区间与关键词', async () => {

@@ -466,7 +466,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     }
   };
 
-  // 订单导出：与列表同一套筛选条件（跨分页），按「线上统计表」的 20 列导出 xlsx。
+  // 订单导出：与列表同一套筛选条件（跨分页），按「线上统计表」列口径导出 xlsx（含总成本、收款金额、收款人、物流单号）。
   const exportOrderList = async () => {
     if (exportingOrders) return;
     setExportingOrders(true);
@@ -1132,7 +1132,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             onChange={(patch) => onOrdersQueryChange({ ...patch, statuses: [], page: 1 })}
           />
           <span className="toolbar-count"><ListFilter size={14} />{ordersLoading ? '加载中…' : `${ordersTotal} 条订单`}</span>
-          <button type="button" className="button button-secondary orders-export-button" title="按当前筛选导出订单 Excel（含成本明细）" aria-label="导出订单" disabled={exportingOrders} onClick={() => { void exportOrderList(); }}><Download size={15} />{exportingOrders ? '导出中…' : '导出'}</button>
+          <button type="button" className="button button-secondary orders-export-button" title="按当前筛选导出订单 Excel（含成本明细、总成本、收款与物流信息）" aria-label="导出订单" disabled={exportingOrders} onClick={() => { void exportOrderList(); }}><Download size={15} />{exportingOrders ? '导出中…' : '导出'}</button>
           {showCreateOrder && <div className="orders-create-actions">
             {activeChannel === 'online' && <button type="button" className="button button-primary orders-create-button orders-quick-create-button" title="快速建单（线上零散订单直接记已发货）" aria-label="快速建单" onClick={() => setQuickCreating(true)}><Zap size={15} />快速</button>}
             <button type="button" className={`button ${activeChannel === 'online' ? 'button-secondary' : 'button-primary'} orders-create-button`} title="新建订单" aria-label="新建订单" onClick={() => setCreating(true)}><Plus size={15} />新建</button>

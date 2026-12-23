@@ -541,7 +541,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     }, reply),
   );
 
-  // 订单导出：与列表同一套筛选（不分页），按「线上统计表」的 20 列输出 xlsx。
+  // 订单导出：与列表同一套筛选（不分页），按「线上统计表」列口径输出 xlsx（含物流单号、总成本、收款金额、收款人）。
   app.get('/api/orders/export', async (request, reply) =>
     safeRoute(() => {
       const query = request.query as Record<string, string | undefined>;
