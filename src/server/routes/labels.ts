@@ -88,6 +88,14 @@ export async function registerLabelRoutes(app: FastifyInstance, options: LabelRo
     }, reply),
   );
 
+  app.post('/api/orders/:id/labels/restore-auto', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const labels = service.restoreAutoLabels(parseId(request.params.id));
+      if (!labels) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      return sendSuccess(reply, { labels });
+    }, reply),
+  );
+
   app.post('/api/carton-labels/merge', async (request, reply) =>
     safeRoute(() => {
       const body = asRecord(request.body);

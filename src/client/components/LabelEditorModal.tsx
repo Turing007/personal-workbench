@@ -4,6 +4,7 @@ import Modal from './Modal';
 import NumberField from './NumberField';
 import type { OrderDraft } from './OrderForm';
 import CartonLabelView from './carton-label/CartonLabelView';
+import { formatCartonLabelRemarkLines } from '../../shared/carton-label-remark';
 import type { CartonLabel, LabelLine } from './carton-label/types';
 
 export type { CartonLabel, LabelLine } from './carton-label/types';
@@ -72,7 +73,7 @@ export default function LabelEditorModal({ open, order, labels, onClose, onSave,
     }
   };
   if (!order) return null;
-  return <Modal open={open} title={`箱唛编辑 · ${order.orderNo}`} onClose={onClose} width={1100} footer={<><button type="button" className="button button-secondary" onClick={() => { void onRestoreAuto?.(); }}><RotateCcw size={14} />恢复自动方案</button><button type="button" className="button button-secondary" onClick={() => { void saveDraft(); }}><Save size={14} />保存修改</button>{onPrint && <button type="button" className="button button-primary" onClick={() => { void printDraft(); }}>预览并打印</button>}</>}>
+  return <Modal open={open} title={`箱唛编辑 · ${order.orderNo}`} onClose={onClose} width={1100} footer={<><button type="button" className="button button-secondary" title="按订单当前装箱规则重新生成箱唛；手工修改的箱唛与手改的本箱备注会被重置" onClick={() => { void onRestoreAuto?.(); }}><RotateCcw size={14} />恢复自动方案</button><button type="button" className="button button-secondary" onClick={() => { void saveDraft(); }}><Save size={14} />保存修改</button>{onPrint && <button type="button" className="button button-primary" onClick={() => { void printDraft(); }}>预览并打印</button>}</>}>
     <div className="label-editor-layout">
       <div className="label-editor-list">
         <strong className="label-editor-list-title">箱唛列表（{draftLabels.length}）</strong>
@@ -85,12 +86,21 @@ export default function LabelEditorModal({ open, order, labels, onClose, onSave,
       <div className="label-editor-preview">{current ? <CartonLabelView label={current} mode="preview" /> : <span className="label-editor-empty">没有箱唛</span>}</div>
       <div className="label-editor-fields">{current && <>
         <div className="label-editor-fields-head"><strong>当前箱内容</strong><span>10 × 10 cm</span></div>
+        <label style={{ display: 'grid', gap: 4, marginBottom: 10, fontSize: 12, fontWeight: 700 }}>本箱备注（箱唛备注，印在箱面上）
+          <textarea
+            rows={4}
+            aria-label="本箱备注"
+            value={current.boxRemark ?? formatCartonLabelRemarkLines(current.lines.map((line) => line.remark))}
+            onChange={(event) => updateCurrent({ ...current, boxRemark: event.target.value, manuallyEdited: true })}
+            placeholder="留空则不印箱唛备注；改后本箱会标为手改箱"
+            style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }}
+          />
+        </label>
         <div className="label-editor-lines">{current.lines.map((line) => <div key={line.id} className="label-editor-line">
           <label>SKU<input value={line.sku} onChange={(event) => updateCurrent(nextLine(current, line, { sku: event.target.value }))} style={inputStyle} /></label>
           <label>品名<input value={line.name} onChange={(event) => updateCurrent(nextLine(current, line, { name: event.target.value }))} style={inputStyle} /></label>
           <label>规格<input value={line.specification} onChange={(event) => updateCurrent(nextLine(current, line, { specification: event.target.value }))} style={inputStyle} /></label>
           <label>当前箱数量<NumberField min={1} integer value={line.quantity} onChange={(next) => updateCurrent(nextLine(current, line, { quantity: next }))} style={inputStyle} /></label>
-          <label>产品备注<input value={line.remark ?? ''} onChange={(event) => updateCurrent(nextLine(current, line, { remark: event.target.value }))} style={inputStyle} /></label>
         </div>)}</div>
       </>}</div>
     </div>

@@ -18,7 +18,7 @@ import type { Customer } from '../shared/customers';
 import { normalizePaymentPolicy } from '../shared/payment-policy';
 import { dateInputValue } from '../shared/date-input';
 import type { Company } from '../shared/companies';
-import OrdersPage, { fallbackLabels, type OrdersListQuery } from './pages/OrdersPage';
+import OrdersPage, { type OrdersListQuery } from './pages/OrdersPage';
 import { getBatchAdvancePlan, getOrderRollbackAction, type BatchAdvanceAction } from './order-workflow';
 import ProductsPage from './pages/ProductsPage';
 import PlatformProductsPage from './pages/PlatformProductsPage';
@@ -56,6 +56,7 @@ import {
   mapProductRecord,
   recordPrintHistory,
   restoreBackup,
+  restoreAutoLabels as restoreAutoLabelsApi,
   saveLabels,
   saveOrder,
   updateOrderCosts,
@@ -170,7 +171,7 @@ function labelFromApi(raw: Record<string, unknown>, order: OrderDraft): CartonLa
     const key = `${item.name}\u0000${item.sku}\u0000${item.specification}`;
     productTotals.set(key, (productTotals.get(key) ?? 0) + Math.max(1, Math.trunc(item.quantity)));
   });
-  return { id: String(raw.id), orderId: order.id ?? '', orderNo: order.orderNo, recipientName: order.recipientName, cartonNo: asNumber(raw.box_no ?? raw.boxNo, 1), totalCartons: asNumber(raw.total_boxes ?? raw.totalBoxes, 1), isTail: Boolean(raw.is_tail ?? raw.isTail) || rawItems.length > 1 || rawItems.some((rawLine) => { const line = rawLine as Record<string, unknown>; return asNumber(line.total_count ?? line.totalCount, 0) < asNumber(line.pack_count ?? line.packCount, 0); }), remark: String(raw.remark ?? ''), orderRemark: String(raw.order_remark ?? raw.orderRemark ?? order.orderDetail ?? ''), lines: rawItems.map((rawLine, index) => { const line = rawLine as Record<string, unknown>; const name = String(line.name ?? line.product_name ?? ''); const sku = String(line.sku ?? ''); const specification = String(line.specification ?? line.spec ?? ''); return { id: String(line.id ?? `${raw.id}-line-${index}`), orderItemId: line.order_item_id == null && line.orderItemId == null ? null : asNumber(line.order_item_id ?? line.orderItemId), sku, name, specification, packSize: Math.max(1, Math.trunc(asNumber(line.pack_count ?? line.packCount, 1))), quantity: Math.max(1, Math.trunc(asNumber(line.total_count ?? line.totalCount, 1))), boxCount: Math.max(1, Math.trunc(asNumber(line.box_count ?? line.boxCount, 1))), totalQuantity: productTotals.get(`${name}\u0000${sku}\u0000${specification}`) ?? Math.max(1, Math.trunc(asNumber(line.total_quantity ?? line.totalQuantity ?? line.total_count ?? line.totalCount, 1))), remark: String(line.remark ?? '') }; }) };
+  return { id: String(raw.id), orderId: order.id ?? '', orderNo: order.orderNo, recipientName: order.recipientName, cartonNo: asNumber(raw.box_no ?? raw.boxNo ?? raw.cartonNo, 1), totalCartons: asNumber(raw.total_boxes ?? raw.totalBoxes ?? raw.totalCartons, 1), manuallyEdited: Boolean(raw.manual_edited ?? raw.manualEdited ?? raw.manuallyEdited), boxRemark: raw.box_remark !== undefined ? String(raw.box_remark ?? '') : raw.boxRemark !== undefined ? String(raw.boxRemark ?? '') : undefined, isTail: Boolean(raw.is_tail ?? raw.isTail) || rawItems.length > 1 || rawItems.some((rawLine) => { const line = rawLine as Record<string, unknown>; return asNumber(line.total_count ?? line.totalCount, 0) < asNumber(line.pack_count ?? line.packCount, 0); }), remark: '', orderRemark: '', lines: rawItems.map((rawLine, index) => { const line = rawLine as Record<string, unknown>; const name = String(line.name ?? line.product_name ?? ''); const sku = String(line.sku ?? ''); const specification = String(line.specification ?? line.spec ?? ''); return { id: String(line.id ?? `${raw.id}-line-${index}`), orderItemId: line.order_item_id == null && line.orderItemId == null ? null : asNumber(line.order_item_id ?? line.orderItemId), sku, name, specification, packSize: Math.max(1, Math.trunc(asNumber(line.pack_count ?? line.packCount, 1))), quantity: Math.max(1, Math.trunc(asNumber(line.total_count ?? line.totalCount, 1))), boxCount: Math.max(0, Math.trunc(asNumber(line.box_count ?? line.boxCount, 1))), totalQuantity: productTotals.get(`${name}\u0000${sku}\u0000${specification}`) ?? Math.max(1, Math.trunc(asNumber(line.total_quantity ?? line.totalQuantity ?? line.total_count ?? line.totalCount, 1))), remark: '' }; }) };
 }
 
 function orderKey(order: OrderDraft) { return order.id ?? order.orderNo; }
@@ -476,6 +477,7 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
         details.forEach((row, index) => {
           const rawLabels = Array.isArray((row as ApiOrderDetail).labels) ? (row as ApiOrderDetail).labels : [];
           if (rawLabels.length) next[orderKey(mapped[index])] = rawLabels.map((label) => labelFromApi(label as Record<string, unknown>, mapped[index]));
+          else delete next[orderKey(mapped[index])];
         });
         return next;
       });
@@ -985,12 +987,12 @@ function Workbench({ user, onLogout }: WorkbenchProps) {
   };
   const restoreAutoLabels = async (order: OrderDraft) => {
     try {
-      const next = fallbackLabels(order);
-      const result = await saveLabels(Number(order.id), next);
-      const saved = Array.isArray((result as { labels?: unknown[] }).labels) ? (result as { labels: unknown[] }).labels.map((label) => labelFromApi(label as Record<string, unknown>, order)) : next;
+      const result = await restoreAutoLabelsApi(Number(order.id));
+      const rawList = Array.isArray(result.labels) ? result.labels : [];
+      const saved = rawList.map((label) => labelFromApi(label, order));
       setLabelsByOrderId((current) => ({ ...current, [orderKey(order)]: saved }));
       await loadOrders();
-      notify('已恢复自动装箱方案', 'success');
+      notify('已按服务端装箱规则恢复自动方案（手改内容已重置）', 'success');
       return saved;
     } catch (error) {
       notify((error as { message?: string }).message ?? '恢复自动方案失败', 'error');

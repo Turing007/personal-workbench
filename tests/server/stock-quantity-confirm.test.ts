@@ -383,6 +383,6 @@ describe('备货按数量确认', () => {
     migrateDatabase(database);
 
     expect(database.prepare('SELECT stock_confirmed_quantity FROM order_items WHERE id = ?').get(itemId)?.stock_confirmed_quantity).toBe(4);
-    expect(String(database.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get()?.value)).toBe('79');
+    expect(String(database.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get()?.value)).toBe('80');
   });
 });

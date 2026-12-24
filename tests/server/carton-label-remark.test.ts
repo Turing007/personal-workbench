@@ -31,15 +31,15 @@ describe('箱唛备注取字：内部备注不上箱唛', () => {
       ],
     });
     const orderId = Number((order as unknown as { id: number }).id);
-    const lines = database.prepare(`
-      SELECT DISTINCT cli.name, cli.remark FROM carton_label_items cli
-      JOIN carton_labels cl ON cl.id = cli.carton_label_id
-      WHERE cl.order_id = ? ORDER BY cli.name
-    `).all(orderId) as Array<{ name: string; remark: string }>;
-    expect(lines).toEqual([
-      { name: 'A款振动器', remark: '' },
-      { name: 'B款振动器', remark: '外箱贴条码箱唛' },
+    const labels = database.prepare('SELECT box_remark FROM carton_labels WHERE order_id = ? ORDER BY box_no').all(orderId) as Array<{ box_remark: string }>;
+    // 两行各 2 件、装箱数 1：A 两箱只有内部备注，箱唛备注为空；B 两箱的箱唛备注写进各自 box_remark。
+    expect(labels).toEqual([
+      { box_remark: '' },
+      { box_remark: '' },
+      { box_remark: '外箱贴条码箱唛' },
+      { box_remark: '外箱贴条码箱唛' },
     ]);
+    expect(database.prepare("SELECT COUNT(*) AS n FROM carton_label_items WHERE COALESCE(remark, '') <> ''").get()).toEqual({ n: 0 });
     // 内部备注本身仍保留在订单行上
     expect(database.prepare('SELECT remark FROM order_items WHERE order_id = ? ORDER BY id').all(orderId))
       .toEqual([{ remark: '开普票' }, { remark: '内部价格备注' }]);

@@ -12,6 +12,7 @@ import { DEFAULT_PRODUCT_IMAGE_CATEGORY } from '../../shared/product-image-categ
 import { normalizeProductStatus, type ProductStatus } from '../../shared/product-status.js';
 import { mapStoredPurchaseQuotes, normalizePurchaseQuotes, purchaseQuoteMirror } from '../../shared/product-purchase-quotes.js';
 import { cartonLabelRequirement } from '../../shared/customers.js';
+import { labelPackingSignature, mergeCartonLabelRemarkBlocks, normalizeCartonLabelRemark } from '../../shared/carton-label-remark.js';
 import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } from '../../shared/shipping.js';
 import { allowsEmptyTracking, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
 import { isArchivedOrderStatus } from '../../shared/domain.js';
@@ -336,16 +337,6 @@ function normalizePackaging(packaging: PackagingInput[] | undefined, fallback: P
   }));
 }
 
-interface LabelSignatureItem {
-  name: string;
-  sku: string;
-  specification: string;
-  quantity: number;
-  packSizes: number[];
-  requirement: string;
-  isAccessory: boolean;
-}
-
 function effectivePackSizes(packaging: PackagingInput[] | undefined, packCount: number | undefined): number[] {
   const sizes = normalizePackaging(packaging, { name: '', packCount: packCount ?? 1 })
     .map((item) => Math.trunc(item.packCount))
@@ -353,10 +344,6 @@ function effectivePackSizes(packaging: PackagingInput[] | undefined, packCount: 
   return sizes.length ? sizes : [Math.max(1, Math.trunc(packCount ?? 1))];
 }
 
-/** 只包含会影响箱唛内容的字段；价格、客户、附件等变化不触发重排。 */
-function labelSignature(orderDetail: string, items: LabelSignatureItem[]): string {
-  return JSON.stringify({ orderDetail, items });
-}
 
 function lastInsertId(result: { lastInsertRowid: number | bigint }): number {
   return Number(result.lastInsertRowid);
@@ -1384,7 +1371,7 @@ export class DatabaseRepositories {
         });
         // 有发货记录时数量/行结构锁定，但仍允许改单价：按行原位更新单价与金额，不重建行。
         const updateItemPrice = database.prepare(
-          'UPDATE order_items SET unit_price_cents = ?, amount_cents = ?, updated_at = ? WHERE id = ? AND order_id = ?',
+          'UPDATE order_items SET unit_price_cents = ?, amount_cents = ?, label_requirement = ?, updated_at = ? WHERE id = ? AND order_id = ?',
         );
         input.items.forEach((item, index) => {
           const previousItem = previousItems[index];
@@ -1392,12 +1379,18 @@ export class DatabaseRepositories {
           const unitPriceCents = item.unitPriceCents ?? Math.max(0, Math.trunc(Number(previousItem.unit_price_cents ?? 0)));
           const quantity = Math.max(0, Math.trunc(Number(previousItem.quantity ?? item.quantity ?? 0)));
           const amountCents = item.amountCents ?? Math.round(quantity * unitPriceCents);
-          updateItemPrice.run(unitPriceCents, amountCents, timestamp, Number(previousItem.id), orderId);
+          const labelRequirement = item.labelRequirement === undefined
+            ? String(previousItem.label_requirement ?? '')
+            : cartonLabelRequirement(item);
+          updateItemPrice.run(unitPriceCents, amountCents, labelRequirement, timestamp, Number(previousItem.id), orderId);
         });
+        // 有发货记录不重排箱唛，但未手改的箱唛备注随订单行箱唛备注同步；手改箱唛不动。
+        this.syncUneditedBoxRemarks(database, orderId, timestamp);
         return this.getOrderDetail(orderId);
       }
 
-      // 明细、数量、装箱数、箱唛备注没变时保留现有箱唛，避免只改备注/附件/价格就丢手工合箱。
+      // 装箱结构（品名/SKU/规格/数量/装箱数/配件标记）没变时保留现有箱唛：
+      // 只改箱唛备注、内部备注、详情说明、价格或附件都不重排，避免冲掉手工合箱/手改的箱唛。
       const previousItemIds = previousItems.map((item) => Number(item.id));
       const previousBoxRows = database.prepare(
         `SELECT order_item_id, pack_count FROM order_item_box_sizes
@@ -1411,7 +1404,7 @@ export class DatabaseRepositories {
         sizes.push(Math.trunc(Number(row.pack_count)));
         previousPackSizes.set(itemId, sizes);
       });
-      const previousLabelSignature = labelSignature(String(existing.order_detail ?? ''), previousItems.map((item) => {
+      const previousLabelSignature = labelPackingSignature(previousItems.map((item) => {
         const sizes = previousPackSizes.get(Number(item.id)) ?? [];
         return {
           name: String(item.name ?? ''),
@@ -1419,28 +1412,44 @@ export class DatabaseRepositories {
           specification: String(item.specification ?? ''),
           quantity: Math.trunc(Number(item.quantity ?? 1)),
           packSizes: sizes.length ? sizes : [Math.max(1, Math.trunc(Number(item.pack_count ?? 1)))],
-          requirement: cartonLabelRequirement({ labelRequirement: String(item.label_requirement ?? ''), remark: String(item.remark ?? '') }),
           isAccessory: Number(item.is_accessory ?? 0) === 1,
         };
       }));
-      const nextLabelSignature = labelSignature(String(input.orderDetail ?? ''), input.items.map((item, index) => ({
-        name: item.name,
-        sku: item.sku ?? '',
-        specification: item.specification ?? '',
-        quantity: Math.trunc(item.quantity),
-        packSizes: effectivePackSizes(item.packaging, item.packCount),
-        requirement: cartonLabelRequirement({ labelRequirement: item.labelRequirement, remark: item.remark }),
-        isAccessory: item.isAccessory === undefined
-          ? Number(previousItems[index]?.is_accessory ?? 0) === 1
-          : Boolean(item.isAccessory),
-      })));
+      const nextLabelSignature = labelPackingSignature(input.items.map((item, index) => {
+        const previousItem = previousItems[index];
+        const savedSizes = previousPackSizes.get(Number(previousItem?.id)) ?? [];
+        // 请求未带 packaging（或 packCount 仍是原首行装箱数）时沿用库中包装规格，避免局部保存误判为重排。
+        const reuseSavedSizes = savedSizes.length > 0
+          && (item.packCount === undefined || savedSizes.includes(Math.trunc(item.packCount)));
+        return {
+          name: item.name,
+          sku: item.sku ?? '',
+          specification: item.specification ?? '',
+          quantity: Math.trunc(item.quantity),
+          packSizes: item.packaging !== undefined || !reuseSavedSizes
+            ? effectivePackSizes(item.packaging, item.packCount)
+            : savedSizes,
+          isAccessory: item.isAccessory === undefined
+            ? Number(previousItem?.is_accessory ?? 0) === 1
+            : Boolean(item.isAccessory),
+        };
+      }));
       const labelCount = Number((database.prepare('SELECT COUNT(*) AS count FROM carton_labels WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);
-      // 旧版本只在箱唛生成后改过配件标记：配件行仍单独占箱（box_count > 0），保存时按新标记重排一次。
+      // 旧版本曾在配件生成后改配件标记：只有「自动箱里配件单独占了一整箱（箱内无主产品行）」才是旧残留；
+      // 配件作为附加行挂在主机箱里（哪怕 box_count 被旧编辑器写成 1）或手改箱里的配件都不算，不重排。
       const accessoryIds = previousItems.filter((item) => Number(item.is_accessory ?? 0) === 1).map((item) => Number(item.id));
-      const staleAccessoryLabels = accessoryIds.length > 0 && database.prepare(`
+      const hasMainItem = previousItems.some((item) => Number(item.is_accessory ?? 0) !== 1);
+      const staleAccessoryLabels = hasMainItem && accessoryIds.length > 0 && database.prepare(`
         SELECT 1 AS found FROM carton_label_items cli
         JOIN carton_labels cl ON cl.id = cli.carton_label_id
-        WHERE cl.order_id = ? AND cli.order_item_id IN (${accessoryIds.map(() => '?').join(', ')}) AND cli.box_count > 0
+        WHERE cl.order_id = ? AND cl.manual_edited = 0
+          AND cli.order_item_id IN (${accessoryIds.map(() => '?').join(', ')})
+          AND NOT EXISTS (
+            SELECT 1 FROM carton_label_items other
+            LEFT JOIN order_items oi ON oi.id = other.order_item_id
+            WHERE other.carton_label_id = cli.carton_label_id
+              AND COALESCE(oi.is_accessory, 0) = 0
+          )
         LIMIT 1
       `).get(orderId, ...accessoryIds) !== undefined;
       const keepLabels = labelCount > 0 && previousLabelSignature === nextLabelSignature && !staleAccessoryLabels;
@@ -1634,8 +1643,17 @@ export class DatabaseRepositories {
           const nextItemId = index >= 0 ? itemIds[index] : undefined;
           if (nextItemId != null) updateLabelItemSource.run(nextItemId, Number(link.id));
         });
+        this.syncUneditedBoxRemarks(database, orderId, timestamp);
       } else if (!isQuick) {
-        this.createAutomaticLabels(database, orderId, input.items, itemIds, timestamp);
+        const labelItems = input.items.map((item, index) => {
+          const previousItem = previousItems[index];
+          return {
+            ...item,
+            isAccessory: item.isAccessory === undefined ? Number(previousItem?.is_accessory ?? 0) === 1 : Boolean(item.isAccessory),
+            labelRequirement: item.labelRequirement === undefined ? String(previousItem?.label_requirement ?? '') : item.labelRequirement,
+          };
+        });
+        this.createAutomaticLabels(database, orderId, labelItems, itemIds, timestamp);
       }
       // 物流方式变了：已发货订单的物流费要按新口径重算（月结直接归零）。
       if (logisticsMethod !== previousLogisticsMethod && this.hasOrderShipments(orderId)) {
@@ -2053,9 +2071,8 @@ export class DatabaseRepositories {
     itemIds: number[],
     timestamp: string,
   ): void {
-    const orderRow = database.prepare('SELECT order_detail, logistics_method FROM orders WHERE id = ?')
-      .get(orderId) as { order_detail?: unknown; logistics_method?: unknown } | undefined;
-    const orderDetail = String(orderRow?.order_detail ?? '');
+    const orderRow = database.prepare('SELECT logistics_method FROM orders WHERE id = ?')
+      .get(orderId) as { logistics_method?: unknown } | undefined;
     const logisticsMethod = normalizeLogisticsMethod(orderRow?.logistics_method);
 
     interface LabelLine {
@@ -2069,7 +2086,7 @@ export class DatabaseRepositories {
       remark: string;
     }
 
-    // 配件（电池/充电器）不单独成箱：只作为主产品箱唛上的附加行。
+    // 配件（电池/充电器）不单独成箱：只作为主产品箱唛上的附加行；其箱唛备注并入所在箱的 box_remark。
     const accessoryLines: LabelLine[] = [];
     const mainEntries: Array<{ item: OrderItemInput; itemId: string }> = [];
     items.forEach((item, index) => {
@@ -2104,18 +2121,17 @@ export class DatabaseRepositories {
         quantity: Math.trunc(item.quantity),
         packSizes: sizes.length ? sizes : [Math.max(1, Math.trunc(item.packCount ?? 1))],
         remark: cartonLabelRequirement(item),
-        orderRemark: orderDetail,
       };
     })) : [];
 
     const insertLabel = database.prepare(
-      `INSERT INTO carton_labels (order_id, box_no, total_boxes, manual_edited, created_at, updated_at)
-       VALUES (?, ?, ?, 0, ?, ?)`,
+      `INSERT INTO carton_labels (order_id, box_no, total_boxes, manual_edited, box_remark, created_at, updated_at)
+       VALUES (?, ?, ?, 0, ?, ?, ?)`,
     );
     const insertLabelItem = database.prepare(
       `INSERT INTO carton_label_items
         (carton_label_id, order_item_id, name, sku, specification, pack_count, box_count, total_count, remark, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
     );
     const writeLines = (labelId: number, lines: LabelLine[], startIndex = 0) => {
       lines.forEach((line, index) => {
@@ -2129,7 +2145,6 @@ export class DatabaseRepositories {
           Math.max(1, Math.trunc(line.packSize)),
           Math.max(0, Math.trunc(line.boxCount)),
           Math.max(1, Math.trunc(line.quantity)),
-          line.remark ?? '',
           startIndex + index,
         );
       });
@@ -2156,30 +2171,100 @@ export class DatabaseRepositories {
         remark: box.productRemark ?? '',
       }];
 
-    // 快递：整单一张箱唛，所有产品行与数量都列在这一张上。
+    // 快递：整单一张箱唛，所有产品行与数量都列在这一张上，备注合并去重成一块。
     if (logisticsMethod === 'courier' && packed.length) {
-      const labelId = lastInsertId(insertLabel.run(orderId, 1, 1, timestamp, timestamp));
-      const lines = packed.flatMap(boxLines);
-      writeLines(labelId, lines);
-      writeLines(labelId, accessoryLines, lines.length);
+      const allLines = [...packed.flatMap(boxLines), ...accessoryLines];
+      const boxRemark = mergeCartonLabelRemarkBlocks(allLines.map((line) => line.remark));
+      const labelId = lastInsertId(insertLabel.run(orderId, 1, 1, boxRemark, timestamp, timestamp));
+      writeLines(labelId, packed.flatMap(boxLines));
+      writeLines(labelId, accessoryLines, packed.flatMap(boxLines).length);
       return;
     }
 
     // 纯配件单（全部行都是配件）：仍生成一张箱唛，方便贴箱。
     if (!packed.length) {
       if (!accessoryLines.length) return;
-      const labelId = lastInsertId(insertLabel.run(orderId, 1, 1, timestamp, timestamp));
+      const boxRemark = mergeCartonLabelRemarkBlocks(accessoryLines.map((line) => line.remark));
+      const labelId = lastInsertId(insertLabel.run(orderId, 1, 1, boxRemark, timestamp, timestamp));
       writeLines(labelId, accessoryLines);
       return;
     }
 
     const totalBoxes = packed.length;
     packed.forEach((box, index) => {
-      const labelId = lastInsertId(insertLabel.run(orderId, index + 1, totalBoxes, timestamp, timestamp));
       const lines = boxLines(box);
+      const boxRemark = mergeCartonLabelRemarkBlocks([
+        ...lines.map((line) => line.remark),
+        ...(index === 0 ? accessoryLines.map((line) => line.remark) : []),
+      ]);
+      const labelId = lastInsertId(insertLabel.run(orderId, index + 1, totalBoxes, boxRemark, timestamp, timestamp));
       writeLines(labelId, lines);
       // 配件行并入第一张箱唛，不占箱号。
       if (index === 0 && accessoryLines.length) writeLines(labelId, accessoryLines, lines.length);
+    });
+  }
+
+  /**
+   * 只同步未手改箱唛（manual_edited = 0）的箱唛备注：按箱唛明细关联的订单行 label_requirement 合并去重。
+   * 手工改过/手动合箱过的箱唛（manual_edited = 1）保留其 box_remark 不动。
+   */
+  syncUneditedBoxRemarks(database: DatabaseSync = this.database, orderId?: number, timestamp = now()): void {
+    const where = orderId === undefined ? '' : 'WHERE cl.order_id = ?';
+    const params = orderId === undefined ? [] : [orderId];
+    const rows = database.prepare(`
+      SELECT cl.id AS label_id, oi.label_requirement AS label_requirement
+      FROM carton_labels cl
+      JOIN carton_label_items cli ON cli.carton_label_id = cl.id
+      JOIN order_items oi ON oi.id = cli.order_item_id
+      ${where ? `${where} AND` : 'WHERE'} cl.manual_edited = 0
+      ORDER BY cl.box_no, cli.sort_order, cli.id
+    `).all(...params) as Array<Record<string, unknown>>;
+    const remarksByLabel = new Map<number, string[]>();
+    rows.forEach((row) => {
+      const labelId = Number(row.label_id);
+      const remark = String(row.label_requirement ?? '').trim();
+      const list = remarksByLabel.get(labelId) ?? [];
+      if (remark) list.push(remark);
+      remarksByLabel.set(labelId, list);
+    });
+    const update = database.prepare('UPDATE carton_labels SET box_remark = ?, updated_at = ? WHERE id = ?');
+    remarksByLabel.forEach((remarks, labelId) => {
+      update.run(mergeCartonLabelRemarkBlocks(remarks), timestamp, labelId);
+    });
+  }
+
+  /** 恢复自动方案：按库里的产品行、装箱数和物流方式重建箱唛（清除手改标记），备注合并写入 box_remark。 */
+  regenerateAutomaticLabels(orderId: number): void {
+    const timestamp = now();
+    withTransaction(this.database, (database) => {
+      const rows = database.prepare(`
+        SELECT oi.*, COALESCE((SELECT json_group_array(json_object(
+          'name', s.packaging_name, 'packCount', s.pack_count,
+          'outerLength', s.outer_length, 'outerWidth', s.outer_width, 'outerHeight', s.outer_height, 'outerWeight', s.outer_weight
+        )) FROM order_item_box_sizes s WHERE s.order_item_id = oi.id ORDER BY s.sort_order, s.id), '[]') AS box_json
+        FROM order_items oi WHERE oi.order_id = ? ORDER BY oi.sort_order, oi.id
+      `).all(orderId) as Array<Record<string, unknown>>;
+      const itemIds = rows.map((row) => Number(row.id));
+      const inputs: OrderItemInput[] = rows.map((row) => {
+        let packaging: PackagingInput[] = [];
+        try {
+          const parsed = JSON.parse(String(row.box_json ?? '[]'));
+          if (Array.isArray(parsed)) packaging = parsed as PackagingInput[];
+        } catch { packaging = []; }
+        return {
+          name: String(row.name ?? ''),
+          sku: String(row.sku ?? ''),
+          specification: String(row.specification ?? ''),
+          packCount: Math.max(1, Math.trunc(Number(row.pack_count ?? 1))),
+          quantity: Math.max(1, Math.trunc(Number(row.quantity ?? 1))),
+          isAccessory: Number(row.is_accessory ?? 0) === 1,
+          remark: String(row.remark ?? ''),
+          labelRequirement: String(row.label_requirement ?? ''),
+          packaging,
+        };
+      });
+      database.prepare('DELETE FROM carton_labels WHERE order_id = ?').run(orderId);
+      this.createAutomaticLabels(database, orderId, inputs, itemIds, timestamp);
     });
   }
 
@@ -2374,24 +2459,55 @@ export class DatabaseRepositories {
    * 平台订单行快速编辑（备货口径）：只改报供规格、行备注与数量，行金额按数量×单价重算；
    * 订单金额、应收、已收都不动（平台金额是快照）。
    */
-  updatePlatformOrderItem(itemId: number, patch: { specification: string; remark: string; quantity: number; amountCents: number }): boolean {
-    const result = this.database.prepare(
-      'UPDATE order_items SET specification = ?, remark = ?, quantity = ?, amount_cents = ?, updated_at = ? WHERE id = ?',
-    ).run(patch.specification, patch.remark, patch.quantity, patch.amountCents, now(), itemId);
-    return Number(result.changes ?? 0) > 0;
+  /** 只更新单行箱唛备注（不碰数量/金额/内部备注），并同步未手改箱唛的 box_remark。 */
+  updateOrderItemLabelRequirement(itemId: number, labelRequirement: string, orderId?: number): void {
+    const timestamp = now();
+    withTransaction(this.database, (database) => {
+      const result = database.prepare('UPDATE order_items SET label_requirement = ?, updated_at = ? WHERE id = ?')
+        .run(normalizeCartonLabelRemark(labelRequirement), timestamp, itemId);
+      if (!Number(result.changes ?? 0)) return;
+      const resolvedOrderId = orderId ?? Number((database.prepare('SELECT order_id FROM order_items WHERE id = ?').get(itemId) as { order_id?: unknown } | undefined)?.order_id ?? 0);
+      if (resolvedOrderId) this.syncUneditedBoxRemarks(database, resolvedOrderId, timestamp);
+    });
+  }
+
+  updatePlatformOrderItem(itemId: number, patch: { specification: string; remark: string; quantity: number; amountCents: number; labelRequirement?: string }): boolean {
+    const timestamp = now();
+    const labelRequirement = patch.labelRequirement === undefined ? undefined : normalizeCartonLabelRemark(patch.labelRequirement);
+    return withTransaction(this.database, (database) => {
+      const result = labelRequirement === undefined
+        ? database.prepare(
+          'UPDATE order_items SET specification = ?, remark = ?, quantity = ?, amount_cents = ?, updated_at = ? WHERE id = ?',
+        ).run(patch.specification, patch.remark, patch.quantity, patch.amountCents, timestamp, itemId)
+        : database.prepare(
+          'UPDATE order_items SET specification = ?, remark = ?, quantity = ?, amount_cents = ?, label_requirement = ?, updated_at = ? WHERE id = ?',
+        ).run(patch.specification, patch.remark, patch.quantity, patch.amountCents, labelRequirement, timestamp, itemId);
+      if (labelRequirement !== undefined) {
+        const order = database.prepare('SELECT order_id FROM order_items WHERE id = ?').get(itemId) as { order_id?: unknown } | undefined;
+        if (order?.order_id != null) this.syncUneditedBoxRemarks(database, Number(order.order_id), timestamp);
+      }
+      return Number(result.changes ?? 0) > 0;
+    });
   }
 
   /**
    * 线下订单行快速编辑（数量/备注）：行金额 = 数量 × 单价，
    * 订单金额按产品合计 + 运费重算，应收/未收跟随金额；已收保持不动。
    */
-  updateOrderItemQuick(orderId: number, itemId: number, patch: { remark: string; quantity: number; amountCents: number }) {
+  updateOrderItemQuick(orderId: number, itemId: number, patch: { remark: string; quantity: number; amountCents: number; labelRequirement?: string }) {
     const timestamp = now();
     return withTransaction(this.database, (database) => {
       const item = database.prepare('SELECT id FROM order_items WHERE id = ? AND order_id = ?').get(itemId, orderId);
       if (!item) throw new Error('产品行不属于该订单');
-      database.prepare('UPDATE order_items SET remark = ?, quantity = ?, amount_cents = ?, updated_at = ? WHERE id = ?')
-        .run(patch.remark, patch.quantity, patch.amountCents, timestamp, itemId);
+      const labelRequirement = patch.labelRequirement === undefined ? undefined : normalizeCartonLabelRemark(patch.labelRequirement);
+      if (labelRequirement === undefined) {
+        database.prepare('UPDATE order_items SET remark = ?, quantity = ?, amount_cents = ?, updated_at = ? WHERE id = ?')
+          .run(patch.remark, patch.quantity, patch.amountCents, timestamp, itemId);
+      } else {
+        database.prepare('UPDATE order_items SET remark = ?, quantity = ?, amount_cents = ?, label_requirement = ?, updated_at = ? WHERE id = ?')
+          .run(patch.remark, patch.quantity, patch.amountCents, labelRequirement, timestamp, itemId);
+        this.syncUneditedBoxRemarks(database, orderId, timestamp);
+      }
       const order = database.prepare('SELECT shipping_cents, finance_master_order_id FROM orders WHERE id = ?').get(orderId) as Record<string, unknown> | undefined;
       if (!order) return undefined;
       const productTotal = Number((database.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS total FROM order_items WHERE order_id = ?').get(orderId) as { total?: unknown } | undefined)?.total ?? 0);
@@ -2744,7 +2860,7 @@ export class DatabaseRepositories {
          FROM carton_labels cl WHERE cl.order_id = ? ORDER BY cl.box_no`,
       )
       .all(orderId)
-      .map((row) => ({ ...row, manualEdited: Boolean(row.manual_edited), items: JSON.parse(String(row.items_json)) }));
+      .map((row) => ({ ...row, manualEdited: Boolean(row.manual_edited), boxRemark: String(row.box_remark ?? ''), items: JSON.parse(String(row.items_json)) }));
     const proofs = this.database.prepare('SELECT * FROM payment_proofs WHERE order_id = ? ORDER BY created_at, id').all(orderId);
     const contracts = this.listOrderContracts(orderId);
     const orderDetailImages = this.listOrderDetailImages(orderId);
@@ -3041,19 +3157,22 @@ export class DatabaseRepositories {
       .map((row) => ({ ...row, snapshot: JSON.parse(String(row.snapshot_json)) }));
   }
 
-  saveCartonLabels(orderId: number, labels: Array<{ boxNo: number; items: Array<Record<string, unknown>>; manualEdited?: boolean }>): void {
+  saveCartonLabels(orderId: number, labels: Array<{ boxNo: number; boxRemark?: string; items: Array<Record<string, unknown>>; manualEdited?: boolean }>): void {
     const timestamp = now();
     withTransaction(this.database, (database) => {
       database.prepare('DELETE FROM carton_labels WHERE order_id = ?').run(orderId);
       const insertLabel = database.prepare(
-        `INSERT INTO carton_labels (order_id, box_no, total_boxes, manual_edited, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO carton_labels (order_id, box_no, total_boxes, manual_edited, box_remark, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertItem = database.prepare(
         `INSERT INTO carton_label_items (carton_label_id, order_item_id, name, sku, specification, pack_count, box_count, total_count, remark, sort_order)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
       );
       labels.forEach((label, index) => {
-        const labelId = lastInsertId(insertLabel.run(orderId, index + 1, labels.length, label.manualEdited ? 1 : 0, timestamp, timestamp));
+        const boxRemark = label.boxRemark === undefined
+          ? mergeCartonLabelRemarkBlocks(label.items.map((item) => item.remark))
+          : normalizeCartonLabelRemark(label.boxRemark);
+        const labelId = lastInsertId(insertLabel.run(orderId, index + 1, labels.length, label.manualEdited ? 1 : 0, boxRemark, timestamp, timestamp));
         label.items.forEach((item, itemIndex) => {
           insertItem.run(
             labelId,
@@ -3064,7 +3183,6 @@ export class DatabaseRepositories {
             Math.trunc(Number(item.packCount ?? 1)),
             Math.trunc(Number(item.boxCount ?? 1)),
             Math.trunc(Number(item.totalCount ?? 0)),
-            String(item.remark ?? ''),
             itemIndex,
           );
         });

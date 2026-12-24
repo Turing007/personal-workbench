@@ -4,10 +4,11 @@ import { migratePackagingColumns } from './packaging.js';
 import { sortByImageLeadNumber } from '../../shared/product-image-order.js';
 import { mergeAccessoryPrices, normalizeAccessoryPrices, parseLegacyAccessoriesText } from '../../shared/accessory-prices.js';
 import { buildBatteryMatrixSeed } from '../../shared/battery-prices.js';
+import { formatCartonLabelRemarkLines } from '../../shared/carton-label-remark.js';
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 79;
+const CURRENT_SCHEMA_VERSION = 80;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -243,6 +244,7 @@ CREATE TABLE IF NOT EXISTS carton_labels (
   box_no INTEGER NOT NULL CHECK (box_no > 0),
   total_boxes INTEGER NOT NULL CHECK (total_boxes > 0),
   manual_edited INTEGER NOT NULL DEFAULT 0 CHECK (manual_edited IN (0, 1)),
+  box_remark TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE (order_id, box_no)
@@ -720,6 +722,7 @@ type MigratedTable =
   | 'customer_product_attachments'
   | 'orders'
   | 'order_items'
+  | 'carton_labels'
   | 'order_item_requirement_attachments'
   | 'order_contracts'
   | 'quotations'
@@ -2307,6 +2310,28 @@ function migrateVersionSeventyNine(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '79', now);
 }
 
+/**
+ * 箱唛备注统一：箱面只印一块「本箱箱唛备注」，存放在 carton_labels.box_remark。
+ * 存量箱唛直接从原箱面明细行文字（carton_label_items.remark）去重合并回填，迁移前后印出的内容不变。
+ */
+function migrateVersionEighty(database: DatabaseSync, now: string): void {
+  const added = addColumnIfMissing(database, 'carton_labels', 'box_remark', "TEXT NOT NULL DEFAULT ''");
+  if (added) {
+    // 迁移前箱面印的是每行 carton_label_items.remark：按箱取出、去重、多条按 1. 2. 编号，
+    // 保证升级后已存箱唛印出的文字语义不变（只是合并成一块）。
+    const labels = database.prepare('SELECT id FROM carton_labels ORDER BY id').all() as Array<{ id: number }>;
+    const selectRemarks = database.prepare(
+      "SELECT remark FROM carton_label_items WHERE carton_label_id = ? AND TRIM(COALESCE(remark, '')) <> '' ORDER BY sort_order, id",
+    );
+    const updateLabel = database.prepare('UPDATE carton_labels SET box_remark = ? WHERE id = ?');
+    for (const label of labels) {
+      const remarks = (selectRemarks.all(label.id) as Array<{ remark: string }>).map((row) => row.remark);
+      updateLabel.run(formatCartonLabelRemarkLines(remarks), label.id);
+    }
+  }
+  upsertSetting(database, 'schema_version', '80', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2595,6 +2620,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventySeven(transactionDatabase, now);
     migrateVersionSeventyEight(transactionDatabase, now);
     migrateVersionSeventyNine(transactionDatabase, now);
+    migrateVersionEighty(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

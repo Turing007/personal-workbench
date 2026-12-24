@@ -70,16 +70,16 @@ test('桌面端：标贴开关/每张数量即时保存，备注文字和图片�
     await expect(row.getByRole('button', { name: `管理标贴库存：${productName}` })).toContainText('10');
 
     // 备注：文字 + 直接选图上传；备注图片不计入附件数量
-    await row.getByRole('button', { name: `编辑备注：${productName}` }).click();
+    await row.getByRole('button', { name: `编辑内部备注：${productName}` }).click();
     const remarkDialog = page.getByRole('dialog', { name: /备注 ·/ });
     await remarkDialog.getByRole('textbox').fill(`客户要求蓝色包装 ${stamp}`);
     const remarkUpload = page.waitForResponse((response) => response.url().includes('/attachments?category=remark'));
     await remarkDialog.locator('input[type="file"]').setInputFiles({ name: 'shot.png', mimeType: 'image/png', buffer: PNG_1PX });
     await remarkUpload;
     await expect(remarkDialog.locator('.cpe-remark-image-grid img')).toHaveCount(1);
-    await remarkDialog.getByRole('button', { name: '保存备注' }).click();
+    await remarkDialog.getByRole('button', { name: '保存内部备注' }).click();
     await expect(remarkDialog).toBeHidden();
-    await expect(row.getByRole('button', { name: `编辑备注：${productName}` })).toContainText(`客户要求蓝色包装 ${stamp}`);
+    await expect(row.getByRole('button', { name: `编辑内部备注：${productName}` })).toContainText(`客户要求蓝色包装 ${stamp}`);
     await expect(row.getByRole('button', { name: `管理附件：${productName}` })).toHaveText('上传');
 
     // 附件弹窗：上传后计数生效
@@ -137,7 +137,7 @@ test.describe('手机端', () => {
       await expect(page.getByRole('dialog', { name: /标贴管理/ })).toBeVisible();
       await page.getByRole("dialog", { name: /标贴管理/ }).locator(".modal-close").click();
 
-      await card.getByRole('button', { name: `编辑备注：${productName}` }).click();
+      await card.getByRole('button', { name: `编辑内部备注：${productName}` }).click();
       await expect(page.getByRole('dialog', { name: /备注 ·/ })).toBeVisible();
       await page.getByRole("dialog", { name: /备注 ·/ }).locator(".modal-close").click();
 

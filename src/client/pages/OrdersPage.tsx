@@ -37,6 +37,7 @@ import { depositCents, normalizePaymentPolicy } from '../../shared/payment-polic
 import type { Company } from '../../shared/companies';
 import type { Customer, CustomerSaveInput } from '../../shared/customers';
 import { cartonLabelRequirement } from '../../shared/customers';
+import { formatCartonLabelRemarkLines } from '../../shared/carton-label-remark';
 import { useIsNarrow } from '../use-is-narrow';
 import { useHideOnScroll } from '../use-hide-on-scroll';
 import { copyText } from '../copy-text';
@@ -282,12 +283,66 @@ function OrdersSearchBar({ value, onChange, refresh }: { value: string; onChange
 }
 
 export function fallbackLabels(order: OrderDraft): CartonLabel[] {
-  const productTotals = new Map<string, number>();
-  order.items.forEach((item) => {
-    const key = `${item.name}\u0000${item.sku}\u0000${item.specification}`;
-    productTotals.set(key, (productTotals.get(key) ?? 0) + Math.max(1, Math.trunc(item.quantity)));
+  // 兜底方案与后端 createAutomaticLabels 同一口径：配件不单独成箱、快递整单一张、
+  // 箱唛备注按 labelRequirement 去重合并写进 boxRemark；内部备注/详情说明绝不进入箱唛。
+  const mainItems = order.items.filter((item) => !item.isAccessory);
+  const accessoryItems = order.items.filter((item) => Boolean(item.isAccessory));
+  const toLine = (item: OrderDraft['items'][number]) => ({
+    orderItemId: Number.isSafeInteger(Number(item.id)) ? Number(item.id) : null,
+    name: item.name,
+    sku: item.sku,
+    specification: item.specification,
+    packSize: Math.max(1, Math.trunc(item.packSize || 1)),
+    boxCount: 0,
+    quantity: Math.max(1, Math.trunc(item.quantity)),
   });
-  const packed = autoPack(order.items.map((item) => ({
+  const accessoryLines = accessoryItems.map(toLine);
+  const buildLabel = (
+    cartonNo: number,
+    totalCartons: number,
+    key: string,
+    lines: Array<ReturnType<typeof toLine> & { totalQuantity?: number }>,
+    isTail: boolean,
+    remarks: unknown[],
+  ): CartonLabel => ({
+    id: `${orderKey(order)}-label-${cartonNo}-${key}`,
+    orderId: orderKey(order),
+    orderNo: order.orderNo,
+    recipientName: order.recipientName,
+    cartonNo,
+    totalCartons,
+    isTail,
+    manuallyEdited: false,
+    boxRemark: formatCartonLabelRemarkLines(remarks),
+    orderRemark: '',
+    lines: lines.map((line, lineIndex) => ({
+      id: `${key}-line-${lineIndex}`,
+      orderItemId: line.orderItemId,
+      sku: line.sku,
+      name: line.name,
+      specification: line.specification,
+      packSize: line.packSize,
+      quantity: line.quantity,
+      boxCount: line.boxCount ?? 1,
+      totalQuantity: line.totalQuantity ?? line.quantity,
+      remark: '',
+    })),
+  });
+
+  if (normalizeLogisticsMethod(order.logisticsMethod) === 'courier') {
+    if (!mainItems.length && !accessoryLines.length) return [];
+    const lines: Array<ReturnType<typeof toLine> & { totalQuantity?: number }> = [];
+    mainItems.forEach((item) => {
+      const quantity = Math.max(1, Math.trunc(item.quantity));
+      const packSize = Math.max(1, Math.trunc(item.packSize || 1));
+      lines.push({ ...toLine(item), quantity, boxCount: Math.max(1, Math.ceil(quantity / packSize)), totalQuantity: quantity });
+    });
+    accessoryLines.forEach((line) => lines.push(line));
+    const remarks = [...mainItems, ...accessoryItems].map((item) => cartonLabelRequirement(item));
+    return [buildLabel(1, 1, 'courier', lines, false, remarks)];
+  }
+
+  const packed = autoPack(mainItems.map((item) => ({
     id: item.id,
     orderId: orderKey(order),
     orderNo: order.orderNo,
@@ -298,9 +353,14 @@ export function fallbackLabels(order: OrderDraft): CartonLabel[] {
     quantity: Math.max(1, Math.trunc(item.quantity)),
     packSizes: (item.packaging?.map((pack) => Math.max(1, Math.trunc(pack.packSize))) ?? [Math.max(1, Math.trunc(item.packSize))]),
     remark: cartonLabelRequirement(item),
-    orderRemark: order.orderDetail,
   })));
-  return packed.map((box) => {
+
+  if (!packed.length) {
+    if (!accessoryLines.length) return [];
+    return [buildLabel(1, 1, 'accessory-only', accessoryLines, false, accessoryItems.map((item) => cartonLabelRequirement(item)))];
+  }
+
+  return packed.map((box, index) => {
     const rawLines = box.tailItems?.length ? box.tailItems : [{
       sourceItemId: box.sourceItemIds[0],
       productName: box.productName,
@@ -310,31 +370,24 @@ export function fallbackLabels(order: OrderDraft): CartonLabel[] {
       packSize: box.packSize,
       boxCount: box.boxCount ?? 1,
       totalQuantity: box.totalQuantity,
-      remark: box.productRemark,
     }];
-    return {
-      id: `${orderKey(order)}-label-${box.cartonNo}-${box.id}`,
-      orderId: orderKey(order),
-      orderNo: order.orderNo,
-      recipientName: order.recipientName,
-      cartonNo: box.cartonNo,
-      totalCartons: box.totalCartons,
-      isTail: box.isTail,
-      orderRemark: order.orderDetail,
-      remark: box.remark,
-      lines: rawLines.map((line, index) => ({
-        id: `${box.id}-line-${index}`,
-        orderItemId: line.sourceItemId == null ? null : Number(line.sourceItemId),
-        sku: line.sku,
-        name: line.productName,
-        specification: line.spec,
-        packSize: line.packSize,
-        quantity: line.quantity,
-        boxCount: line.boxCount,
-        totalQuantity: productTotals.get(`${line.productName ?? ''}\u0000${line.sku}\u0000${line.spec}`) ?? line.totalQuantity,
-        remark: line.remark,
-      })),
-    };
+    const lines: Array<ReturnType<typeof toLine> & { totalQuantity?: number }> = rawLines.map((line) => ({
+      orderItemId: line.sourceItemId == null ? null : Number(line.sourceItemId),
+      name: line.productName,
+      sku: line.sku,
+      specification: line.spec,
+      packSize: line.packSize,
+      boxCount: line.boxCount ?? 1,
+      quantity: line.quantity,
+      totalQuantity: line.totalQuantity,
+    }));
+    if (index === 0) lines.push(...accessoryLines);
+    const remarks = [
+      ...rawLines.map((line) => line.remark),
+      box.productRemark,
+      ...(index === 0 ? accessoryItems.map((item) => cartonLabelRequirement(item)) : []),
+    ];
+    return buildLabel(box.cartonNo, box.totalCartons, box.id, lines, Boolean(box.isTail), remarks);
   });
 }
 
@@ -396,6 +449,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   const [quickQty, setQuickQty] = useState('');
   const [quickPackSize, setQuickPackSize] = useState('');
   const [quickRemark, setQuickRemark] = useState('');
+  const [quickLabelRemark, setQuickLabelRemark] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
   const [editingOrder, setEditingOrder] = useState<OrderDraft>();
   const [quickEditingOrder, setQuickEditingOrder] = useState<OrderDraft>();
@@ -1526,10 +1580,10 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             <input aria-label="装箱数" type="number" min={1} step={1} value={quickPackSize} onChange={(event) => setQuickPackSize(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
           </label>
           <label style={{ display: 'grid', gap: 6 }}>
-            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{quickItemTarget?.order.platform ? '产品备注（1688 原规格）' : '产品备注（内部，不打印）'}</span>
-            <textarea aria-label="产品备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder={quickItemTarget?.order.platform ? '例如：裸机+10节一电一充' : '内部备注，不会印到箱唛上'} style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{quickItemTarget?.order.platform ? '内部备注（1688 原规格，不打印）' : '内部备注（不打印）'}</span>
+            <textarea aria-label="内部备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder={quickItemTarget?.order.platform ? '例如：裸机+10节一电一充' : '内部备注，不会印到箱唛上'} style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
           </label>
-          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>{quickItemTarget?.order.platform ? '只改报供规格、数量与产品备注；订单金额、应收、已收不变（行金额按数量 × 单价重算）。装箱数变了会按新装箱数重排箱唛。' : '改数量会按单价重算行金额、订单金额与应收；已收不变。装箱数变了会按新装箱数重排箱唛。'}</p>
+          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>「箱唛备注」印上箱面：只改它不会重排箱唛，未手改的箱唛备注会自动同步，手改箱唛不动。{quickItemTarget?.order.platform ? '「内部备注」与报供规格不印上箱；订单金额、应收、已收不变。' : '「内部备注」不印上箱；改数量会按单价重算金额与应收（已收不变）。'}装箱数变了会按新装箱数重排箱唛。</p>
         </>}
         <div className="order-form-actions">
           <button type="button" className="button button-secondary" disabled={quickBusy} onClick={() => setQuickItemTarget(undefined)}>取消</button>

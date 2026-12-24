@@ -12,7 +12,7 @@ export interface CustomerProductLabelRequirementModalProps {
   onNotify: (message: string, kind?: ToastKind) => void;
 }
 
-/** 产品备注弹窗：会印在箱面上的作业指令，和内部备注一样独立保存。 */
+/** 箱唛备注弹窗：会印在箱面上的作业指令，和内部备注一样独立保存。 */
 export default function CustomerProductLabelRequirementModal({ open, product, onClose, onChanged, onNotify }: CustomerProductLabelRequirementModalProps) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,10 +33,10 @@ export default function CustomerProductLabelRequirementModal({ open, product, on
     try {
       await updateCustomerProductLabelRequirement(product.id, value);
       onChanged();
-      onNotify('产品备注已保存', 'success');
+      onNotify('箱唛备注已保存', 'success');
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '产品备注保存失败');
+      setError(reason instanceof Error ? reason.message : '箱唛备注保存失败');
     } finally {
       setBusy(false);
     }
@@ -44,18 +44,18 @@ export default function CustomerProductLabelRequirementModal({ open, product, on
 
   return <Modal
     open={open}
-    title={product ? `产品备注 · ${product.name}` : '产品备注'}
+    title={product ? `箱唛备注 · ${product.name}` : '箱唛备注'}
     width={560}
     compact
     onClose={onClose}
     footer={<>
       <button className="button button-ghost" type="button" onClick={onClose}>关闭</button>
-      <button className="button button-primary" type="button" disabled={busy} onClick={() => void save()}>保存产品备注</button>
+      <button className="button button-primary" type="button" disabled={busy} onClick={() => void save()}>保存箱唛备注</button>
     </>}
   >
     <div className="cpe-quick-modal">
       <label className="cpe-remark-text">
-        <span>产品备注（会印在箱面上，仓库/工厂照做）</span>
+        <span>箱唛备注（印在箱面上，仓库/工厂照做）</span>
         <textarea rows={5} value={value} onChange={(event) => setValue(event.target.value)} placeholder="如：外箱贴条码箱唛、机器套气泡袋" />
       </label>
       {error && <div className="notice notice-warning">{error}</div>}

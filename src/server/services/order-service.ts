@@ -11,6 +11,7 @@ import { normalizeLogisticsMethod } from '../../shared/logistics-method.js';
 import { depositCents, normalizePaymentPolicy } from '../../shared/payment-policy.js';
 import type { CustomerProduct, CustomerSaveInput } from '../../shared/customers.js';
 import { parseQuickCostSheet } from '../../shared/quick-order-cost.js';
+import { CARTON_LABEL_REMARK_MAX_LENGTH, normalizeCartonLabelRemark } from '../../shared/carton-label-remark.js';
 
 import {
   ORDER_STATUS_LABELS,
@@ -484,17 +485,18 @@ export class OrderService {
   }
 
   /**
-   * 订单行快速编辑：数量 + 产品备注（平台单另含报供规格）。
-   * 仅限备货前（草稿/待打印箱唛/待备货）且没有备货确认记录，避免确认口径与数量不一致。
+   * 订单行快速编辑：数量 + 内部备注 + 箱唛备注（平台单另含报供规格）+ 装箱数。
+   * 数量/内部备注/规格仅限备货前且没有备货确认记录；箱唛备注（labelRequirement）不影响备货口径，
+   * 只改箱唛备注不重排箱唛，只刷新未手改箱唛的 box_remark。
    * 平台单只改备货口径，订单金额与收付款保持平台快照；线下单按单价重算订单金额与应收（已收不动）。
    */
-  updateOrderItemQuick(orderId: number, itemId: number, input: { specification?: unknown; remark?: unknown; quantity?: unknown; packSize?: unknown }) {
+  updateOrderItemQuick(orderId: number, itemId: number, input: { specification?: unknown; remark?: unknown; quantity?: unknown; packSize?: unknown; labelRequirement?: unknown }) {
     const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;
     if (!detail) return undefined;
     if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单不支持');
     const status = String(detail.status ?? '');
     const preStock = status === 'draft' || status === 'label_pending' || status === 'pending_stock';
-    // 待打包只放开装箱数（重新分箱）；数量/规格/备注仍然锁定。
+    // 待打包只放开装箱数与箱唛备注（重新分箱/改箱面文字）；数量/规格/内部备注仍然锁定。
     const packOnlyStatus = status === 'pending_packing';
     if (!preStock && !packOnlyStatus) {
       throw new Error('只有备货前或待打包的订单可以修改产品行（已发货/已归档不可改）');
@@ -503,15 +505,23 @@ export class OrderService {
     const items = Array.isArray(detail.items) ? detail.items as Array<Record<string, unknown>> : [];
     const item = items.find((row) => Number(row.id) === itemId);
     if (!item) throw new Error('产品行不属于该订单');
-    if (Number(item.shipped_quantity ?? 0) > 0) throw new Error('该产品行已有发货记录，不能修改');
+    const rawLabelRequirement = input.labelRequirement === undefined ? String(item.label_requirement ?? '') : input.labelRequirement;
+    if (typeof rawLabelRequirement !== 'string') throw new Error('箱唛备注必须是文本');
+    const labelRequirement = normalizeCartonLabelRemark(rawLabelRequirement);
+    const currentLabelRequirement = String(item.label_requirement ?? '');
+    const labelRequirementChanged = labelRequirement !== currentLabelRequirement;
+    if (rawLabelRequirement.replace(/\r\n?/g, '\n').length > CARTON_LABEL_REMARK_MAX_LENGTH + 40) {
+      throw new Error(`箱唛备注不能超过 ${CARTON_LABEL_REMARK_MAX_LENGTH} 字`);
+    }
     const rawPackSize = input.packSize;
     const packSize = rawPackSize === undefined || rawPackSize === null || rawPackSize === '' ? undefined : Math.trunc(Number(rawPackSize));
     if (packSize !== undefined && (!Number.isSafeInteger(packSize) || packSize <= 0)) throw new Error('装箱数必须是正整数');
     const currentPackSize = Math.max(1, Math.trunc(Number(item.pack_count ?? 1)));
     const packChanged = packSize !== undefined && packSize !== currentPackSize;
 
+    const isPlatform = Boolean(String(detail.platform ?? '').trim());
     if (packOnlyStatus) {
-      // 待打包：只允许改装箱数，数量/规格/备注必须保持原样。
+      // 待打包：只允许改装箱数与箱唛备注，数量/规格/内部备注必须保持原样。
       const quantity = Math.trunc(Number(input.quantity ?? item.quantity));
       const remark = String(input.remark ?? item.remark ?? '').trim().slice(0, 200);
       const specification = String(input.specification ?? item.specification ?? '').trim().slice(0, 60);
@@ -519,19 +529,22 @@ export class OrderService {
       const currentSpecification = String(item.specification ?? '').trim();
       if (quantity !== Math.trunc(Number(item.quantity ?? 0))
         || remark !== currentRemark
-        || (String(detail.platform ?? '').trim() && specification !== currentSpecification)) {
-        throw new Error('待打包状态只能修改装箱数');
+        || (isPlatform && specification !== currentSpecification)) {
+        throw new Error('待打包状态只能修改装箱数或箱唛备注');
+      }
+      if (labelRequirementChanged) {
+        this.repositories.updateOrderItemLabelRequirement(itemId, labelRequirement, orderId);
       }
       if (packChanged) return this.repositories.updateOrderItemPackSize(orderId, itemId, packSize);
       return this.repositories.getOrderDetail(orderId);
     }
 
+    if (Number(item.shipped_quantity ?? 0) > 0) throw new Error('该产品行已有发货记录，不能修改数量或内部备注');
     const remark = String(input.remark ?? '').trim().slice(0, 200);
     const quantity = Math.trunc(Number(input.quantity));
     if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error('数量必须是正整数');
     const currentQuantity = Math.trunc(Number(item.quantity ?? 0));
     const currentRemark = String(item.remark ?? '').trim();
-    const isPlatform = Boolean(String(detail.platform ?? '').trim());
     const specification = isPlatform ? String(input.specification ?? '').trim().slice(0, 60) : '';
     if (isPlatform && !specification) throw new Error('规格不能为空');
     const currentSpecification = String(item.specification ?? '').trim();
@@ -542,17 +555,22 @@ export class OrderService {
     if (nonPackChanged && this.repositories.hasStockConfirmation(orderId)) {
       throw new Error('订单已做过备货确认，不能再修改产品行；如需调整请先处理备货记录');
     }
-    if (!nonPackChanged && !packChanged) return this.repositories.getOrderDetail(orderId);
+    if (!nonPackChanged && !packChanged && !labelRequirementChanged) return this.repositories.getOrderDetail(orderId);
     const unitPriceCents = Math.max(0, Math.trunc(Number(item.unit_price_cents ?? 0)));
     if (nonPackChanged) {
       if (isPlatform) {
         // 平台单：报供规格可改，金额与收付款保持平台快照。
-        this.repositories.updatePlatformOrderItem(itemId, { specification, remark, quantity, amountCents: quantity * unitPriceCents });
+        this.repositories.updatePlatformOrderItem(itemId, { specification, remark, quantity, amountCents: quantity * unitPriceCents, labelRequirement });
+      } else if (detail.finance_master_order_id != null) {
+        // 线下拆分子单：数量/内部备注仍锁主单，但箱唛备注允许单独调整。
+        if (quantity !== currentQuantity || remark !== currentRemark) throw new Error('拆分子单请以主单为准调整数量和备注');
+        this.repositories.updateOrderItemLabelRequirement(itemId, labelRequirement, orderId);
       } else {
         // 线下单：改数量重算行金额、订单金额与应收（已收不动）。
-        if (detail.finance_master_order_id != null) throw new Error('拆分子单请以主单为准调整数量和备注');
-        this.repositories.updateOrderItemQuick(orderId, itemId, { remark, quantity, amountCents: quantity * unitPriceCents });
+        this.repositories.updateOrderItemQuick(orderId, itemId, { remark, quantity, amountCents: quantity * unitPriceCents, labelRequirement });
       }
+    } else if (labelRequirementChanged) {
+      this.repositories.updateOrderItemLabelRequirement(itemId, labelRequirement, orderId);
     }
     if (packChanged) return this.repositories.updateOrderItemPackSize(orderId, itemId, packSize);
     return this.repositories.getOrderDetail(orderId);
@@ -1072,8 +1090,6 @@ export class OrderService {
       // 单价不参与锁定比较：有发货记录后仍允许改价（改价不动行结构、箱唛和发货记录）。
       freightPerBoxCents: Number(item.freightPerBoxCents ?? 0),
       packaging: normalizePackaging(item.packaging),
-      remark: String(item.remark ?? '').trim(),
-      labelRequirement: String(item.labelRequirement ?? '').trim(),
     }));
     const previous = previousItems.map((item) => ({
       customerProductId: item.customer_product_id == null ? null : Number(item.customer_product_id),
@@ -1085,8 +1101,6 @@ export class OrderService {
       quantity: Number(item.quantity ?? 0),
       freightPerBoxCents: Number(item.freight_per_box_cents ?? 0),
       packaging: normalizePackaging(item.packaging),
-      remark: String(item.remark ?? '').trim(),
-      labelRequirement: String(item.label_requirement ?? '').trim(),
     }));
     return JSON.stringify(next) !== JSON.stringify(previous);
   }
@@ -1110,7 +1124,6 @@ export class OrderService {
     return {
       ...input,
       items: input.items.map((item, index) => {
-        if (item.unitPriceCents != null && item.freightPerBoxCents != null) return item;
         let previous: Record<string, unknown> | undefined = previousItems[index];
         if (!previous || !sameLine(previous, item)) {
           const candidates = item.customerProductId == null
@@ -1118,11 +1131,16 @@ export class OrderService {
             : previousItems.filter((row) => Number(row.customer_product_id ?? 0) === item.customerProductId);
           previous = candidates.length === 1 ? candidates[0] : undefined;
         }
-        if (!previous) return item;
+        const withRemark: CreateOrderInput['items'][number] = item.labelRequirement === undefined && previous
+          ? { ...item, labelRequirement: String(previous.label_requirement ?? '') }
+          : item;
+        if (!previous) return withRemark;
         return {
-          ...item,
-          unitPriceCents: item.unitPriceCents ?? Number(previous.unit_price_cents ?? 0),
-          freightPerBoxCents: item.freightPerBoxCents ?? Number(previous.freight_per_box_cents ?? 0),
+          ...withRemark,
+          unitPriceCents: withRemark.unitPriceCents ?? Number(previous.unit_price_cents ?? 0),
+          freightPerBoxCents: withRemark.freightPerBoxCents ?? Number(previous.freight_per_box_cents ?? 0),
+          // 漏传 isAccessory 时沿用原行，避免把配件当成普通产品重排出一张新箱唛。
+          isAccessory: item.isAccessory === undefined ? Number(previous.is_accessory ?? 0) === 1 : item.isAccessory,
         };
       }),
     };
@@ -1194,6 +1212,8 @@ export class OrderService {
         otherCostCents: item.otherCostCents === undefined ? (isCreate ? product.otherCostCents : undefined) : item.otherCostCents,
         costConfirmed: item.costConfirmed === undefined ? (isCreate ? product.costConfirmed : undefined) : item.costConfirmed,
         remark: item.remark?.trim() || product.remark,
+        // 箱唛备注：未传（undefined）时继承客户产品的箱唛备注；显式传空串表示本单不要。
+        labelRequirement: item.labelRequirement === undefined ? String(product.labelRequirement ?? '') : item.labelRequirement,
       });
       }
     } catch (error) {
@@ -1308,6 +1328,12 @@ export class OrderService {
         if (!options.draft) throw new Error(`第 ${index + 1} 行产品品名不能为空`);
       }
       if (!integer(item.quantity) || item.quantity <= 0) throw new Error(`第 ${index + 1} 行产品数量必须是正整数`);
+      if (item.labelRequirement != null) {
+        if (typeof item.labelRequirement !== 'string' || item.labelRequirement.length > CARTON_LABEL_REMARK_MAX_LENGTH + 40) {
+          throw new Error(`第 ${index + 1} 行箱唛备注不能超过 ${CARTON_LABEL_REMARK_MAX_LENGTH} 字`);
+        }
+        item.labelRequirement = normalizeCartonLabelRemark(item.labelRequirement);
+      }
       if (item.packCount != null && (!integer(item.packCount) || item.packCount <= 0)) throw new Error(`第 ${index + 1} 行装箱数必须是正整数`);
       if (item.unitPriceCents != null && (!integer(item.unitPriceCents) || item.unitPriceCents < 0)) throw new Error(`第 ${index + 1} 行单价必须是非负整数分`);
       if (item.freightPerBoxCents != null && (!integer(item.freightPerBoxCents) || item.freightPerBoxCents < 0)) throw new Error(`第 ${index + 1} 行运费/箱必须是非负整数分`);

@@ -55,7 +55,7 @@ test('编辑客户产品：产品备注与说明两列并排，产品备注能�
       remark: '客户指定蓝色包装，出货前拍照确认',
     });
     // 列表新增「产品备注」列并显示保存后的内容。
-    await expect(page.locator('.customer-products-table-desktop thead')).toContainText('产品备注');
+    await expect(page.locator('.customer-products-table-desktop thead')).toContainText('箱唛备注');
     await expect(row.locator('.customer-product-label-requirement-cell')).toHaveText('外箱贴条码箱唛');
 
     // 再次编辑时产品备注回显，不会丢。

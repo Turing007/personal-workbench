@@ -118,6 +118,6 @@ describe('渠道（快递/物流）发货流程', () => {
     database.prepare("UPDATE settings SET value = '76' WHERE key = 'schema_version'").run();
     migrateDatabase(database);
     expect(database.prepare('SELECT status FROM orders WHERE id = ?').get(orderId)).toEqual({ status: 'pending_packing' });
-    expect(String(database.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get()?.value)).toBe('79');
+    expect(String(database.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get()?.value)).toBe('80');
   });
 });

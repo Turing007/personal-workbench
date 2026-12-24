@@ -146,7 +146,7 @@ function groupItems(items: Array<PackItemInput & { id: string; packSizes: number
       current.quantity += item.quantity;
       current.sourceItemIds.push(item.id);
       current.packSizes = normalizePackSizes([...current.packSizes, ...item.packSizes]);
-      if (!current.remark && item.remark) current.remark = item.remark;
+      if (item.remark) current.remark = current.remark ? `${current.remark}\n${item.remark}` : item.remark;
       if (!current.orderRemark && item.orderRemark) current.orderRemark = item.orderRemark;
       continue;
     }

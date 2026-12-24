@@ -90,7 +90,7 @@ export default function CustomerProductRemarkModal({ open, product, onClose, onC
       onChanged();
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : '备注保存失败');
+      setError(reason instanceof Error ? reason.message : '内部备注保存失败');
     } finally {
       setBusy(false);
     }
@@ -98,18 +98,18 @@ export default function CustomerProductRemarkModal({ open, product, onClose, onC
 
   return <Modal
     open={open}
-    title={product ? `备注 · ${product.name}` : '备注'}
+    title={product ? `内部备注 · ${product.name}` : '内部备注'}
     width={640}
     compact
     onClose={onClose}
     footer={<>
       <button className="button button-ghost" type="button" onClick={onClose}>关闭</button>
-      <button className="button button-primary" type="button" disabled={busy} onClick={() => void save()}>保存备注</button>
+      <button className="button button-primary" type="button" disabled={busy} onClick={() => void save()}>保存内部备注</button>
     </>}
   >
     <div className="cpe-quick-modal" onPaste={handlePaste}>
       <label className="cpe-remark-text">
-        <span>备注文字（仅内部可见，不打印）</span>
+        <span>内部备注（不打印，不上箱唛）</span>
         <textarea rows={5} value={remark} onChange={(event) => setRemark(event.target.value)} placeholder="价格、税运、结算等内部信息写这里；截图可直接 Ctrl+V 粘贴" />
       </label>
       <div className="cpe-remark-images">

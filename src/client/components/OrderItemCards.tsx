@@ -86,11 +86,11 @@ export default function OrderItemCards({ order, showPackaging = true, onQuickEdi
           <div className="order-detail-list-title">
             <strong>{item.name || '未填产品'}</strong>
             <span className="order-detail-list-quantity">× {item.quantity}</span>
-            {onQuickEditItem && <button type="button" className="link-button" title={order.status === 'pending_packing' ? "编辑装箱数（按新装箱数重排箱唛）" : order.platform ? "快速编辑报供规格与数量（订单金额与收付款不变）" : "快速编辑数量与备注（按单价重算订单金额与应收）"} onClick={() => onQuickEditItem(item)}>编辑</button>}
+            {onQuickEditItem && <button type="button" className="link-button" title={order.status === 'pending_packing' ? "编辑装箱数与箱唛备注（改装箱数会重排箱唛）" : order.platform ? "快速编辑报供规格与数量（订单金额与收付款不变）" : "快速编辑箱唛备注、数量与内部备注（改数量按单价重算订单金额与应收）"} onClick={() => onQuickEditItem(item)}>编辑</button>}
           </div>
           <span className="order-detail-list-spec">{[item.specification, item.sku ? `SKU ${item.sku}` : ''].filter(Boolean).join(' · ') || '—'}</span>
-          {item.remark?.trim() && <p className="order-detail-list-remark">{item.remark}</p>}
-          {item.labelRequirement?.trim() && <p className="order-detail-list-label"><strong>产品备注</strong>{item.labelRequirement}</p>}
+          {item.remark?.trim() && <p className="order-detail-list-remark"><strong>内部备注（不打印）</strong> {item.remark}</p>}
+          {item.labelRequirement?.trim() && <p className="order-detail-list-label"><strong>箱唛备注</strong>{item.labelRequirement}</p>}
         </div>
         <div className="order-detail-list-money">
           <span>单价 {money(unitPriceCents)}</span>
@@ -112,7 +112,7 @@ export default function OrderItemCards({ order, showPackaging = true, onQuickEdi
           <div className="order-detail-card-title">
             <strong>{item.name || '未填产品'}</strong>
             <span className="order-detail-card-quantity">× {item.quantity}</span>
-            {onQuickEditItem && <button type="button" className="link-button" title={order.status === 'pending_packing' ? "编辑装箱数（按新装箱数重排箱唛）" : order.platform ? "快速编辑报供规格与数量（订单金额与收付款不变）" : "快速编辑数量与备注（按单价重算订单金额与应收）"} onClick={() => onQuickEditItem(item)}>编辑</button>}
+            {onQuickEditItem && <button type="button" className="link-button" title={order.status === 'pending_packing' ? "编辑装箱数与箱唛备注（改装箱数会重排箱唛）" : order.platform ? "快速编辑报供规格与数量（订单金额与收付款不变）" : "快速编辑箱唛备注、数量与内部备注（改数量按单价重算订单金额与应收）"} onClick={() => onQuickEditItem(item)}>编辑</button>}
           </div>
           <dl className="order-detail-card-facts">
             <div><dt>规格</dt><dd>{item.specification || '—'}</dd></div>
@@ -125,9 +125,9 @@ export default function OrderItemCards({ order, showPackaging = true, onQuickEdi
             <span>金额 <b>{money(amountCents)}</b></span>
             {freightCents > 0 && <span>运费 <b>{money(freightCents)}</b>（{money(freightPerBoxCents)}/箱）</span>}
           </div>
-          {item.remark?.trim() && <p className="order-detail-card-remark">{item.remark}</p>}
+          {item.remark?.trim() && <p className="order-detail-card-remark"><strong>内部备注（不打印）</strong> {item.remark}</p>}
           {showPackaging && item.packaging && item.packaging.length > 0 && <p className="order-detail-card-packaging">包装快照：{item.packaging.map((pack) => `${pack.name || '未命名包装'} · ${packagingSize(pack)} · ${pack.outerWeight || '未填写'} · ${pack.packSize} 件/箱`).join('；')}</p>}
-          {item.labelRequirement?.trim() && <p className="order-detail-card-label"><strong>产品备注</strong>{item.labelRequirement}</p>}
+          {item.labelRequirement?.trim() && <p className="order-detail-card-label"><strong>箱唛备注</strong>{item.labelRequirement}</p>}
         </div>
       </article>) : <div className="table-state order-detail-cards-empty">暂无产品明细</div>}
     </div>}

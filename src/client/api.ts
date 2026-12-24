@@ -820,8 +820,8 @@ export function updateOrderItemPrices(orderId: number | string, items: Array<{ i
   });
 }
 
-/** 订单行快速编辑：数量/备注/装箱数（平台单另含报供规格）；待打包只放开装箱数。 */
-export function updateOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification?: string; remark?: string; quantity?: number; packSize?: number }) {
+/** 订单行快速编辑：数量/内部备注/箱唛备注/装箱数（平台单另含报供规格）；待打包只放开装箱数与箱唛备注。 */
+export function updateOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification?: string; remark?: string; quantity?: number; packSize?: number; labelRequirement?: string }) {
   return request<ApiOrderDetail>(`/api/orders/${orderId}/items/${itemId}/quick`, {
     method: 'PATCH',
     body: JSON.stringify(input),
@@ -1216,7 +1216,7 @@ export function updateCustomerProductRemark(productId: number | string, remark: 
   return request<SharedCustomerProduct>(`/api/customer-products/${productId}/remark`, { method: 'PATCH', body: JSON.stringify({ remark }) }).then(mapCustomerProduct);
 }
 
-/** 产品备注（印在箱面上）单独保存，不动产品其他字段。 */
+/** 箱唛备注（印在箱面上）单独保存，不动产品其他字段。 */
 export function updateCustomerProductLabelRequirement(productId: number | string, labelRequirement: string) {
   return request<SharedCustomerProduct>(`/api/customer-products/${productId}/label-requirement`, { method: 'PATCH', body: JSON.stringify({ labelRequirement }) }).then(mapCustomerProduct);
 }
@@ -1562,16 +1562,22 @@ export function saveLabels(orderId: number | string, labels: unknown[]) {
   const normalized = labels.map((raw) => {
     const label = raw as Record<string, unknown>;
     const lines = Array.isArray(label.lines) ? label.lines : Array.isArray(label.items) ? label.items : [];
+    const rawBoxRemark = label.boxRemark;
     return {
       boxNo: Number(label.cartonNo ?? label.boxNo ?? 0),
       manualEdited: Boolean(label.manuallyEdited ?? label.manualEdited),
+      ...(rawBoxRemark === undefined ? {} : { boxRemark: String(rawBoxRemark) }),
       items: lines.map((rawLine) => {
         const line = rawLine as Record<string, unknown>;
-        return { orderItemId: line.orderItemId == null ? null : Number(line.orderItemId), name: String(line.name ?? line.productName ?? ''), sku: String(line.sku ?? ''), specification: String(line.specification ?? line.spec ?? ''), packCount: Number(line.packSize ?? line.packCount ?? 1), boxCount: Number(line.boxCount ?? 1), totalCount: Number(line.quantity ?? line.totalCount ?? 0), remark: String(line.remark ?? '') };
+        return { orderItemId: line.orderItemId == null ? null : Number(line.orderItemId), name: String(line.name ?? line.productName ?? ''), sku: String(line.sku ?? ''), specification: String(line.specification ?? line.spec ?? ''), packCount: Number(line.packSize ?? line.packCount ?? 1), boxCount: Number(line.boxCount ?? 1), totalCount: Number(line.quantity ?? line.totalCount ?? 0), remark: '' };
       }),
     };
   });
-  return request(`/api/orders/${orderId}/labels`, { method: 'PUT', body: JSON.stringify({ labels: normalized }) });
+  return request<{ labels: Array<Record<string, unknown>> }>(`/api/orders/${orderId}/labels`, { method: 'PUT', body: JSON.stringify({ labels: normalized }) });
+}
+/** 恢复自动方案：由服务端按当前装箱规则重建（快递整单一张、配件不占箱）。 */
+export function restoreAutoLabels(orderId: number | string) {
+  return request<{ labels: Array<Record<string, unknown>> }>(`/api/orders/${orderId}/labels/restore-auto`, { method: 'POST' });
 }
 export function recordPrintHistory(orderIds: number[], labels: unknown[], actionType: 'print' | 'first-print' = 'print') { return request('/api/labels/print-history', { method: 'POST', body: JSON.stringify({ orderIds, labels, actionType }) }); }
 
