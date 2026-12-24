@@ -307,7 +307,11 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean;
         accessoryCostCents: nullableCents(item.accessoryCostCents, `${prefix}.accessoryCostCents`, '配件成本'),
         otherCostCents: nullableCents(item.otherCostCents, `${prefix}.otherCostCents`, '其他单件成本'),
         costConfirmed: optionalBoolean(item.costConfirmed),
-        imageRelativePath: optionalRelativeImagePath(item.imageRelativePath ?? item.image_relative_path, `${prefix}.imageRelativePath`),
+        // 显式传 null 表示“清空本行图片、回退产品图”，不能被 ?? 吞成 undefined（undefined 在仓储层代表“沿用原图”）。
+        imageRelativePath: optionalRelativeImagePath(
+          item.imageRelativePath !== undefined ? item.imageRelativePath : item.image_relative_path,
+          `${prefix}.imageRelativePath`,
+        ),
         packaging: parsePackaging(item.packaging, `${prefix}.packaging`),
         remark: optionalText(item.remark, `${prefix}.remark`, '产品备注'),
         labelRequirement: optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '产品备注'),

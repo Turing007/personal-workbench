@@ -393,6 +393,12 @@ export class OrderService {
       }
     }
     const previousPaths = this.getOrderRequirementPaths(orderId);
+    // 整单保存会重建行：先记下旧行上的本行图片路径，保存成功后清理不再被任何行/附件/产品引用的孤儿文件。
+    const previousItemImagePaths = [...new Set(
+      previousItems
+        .map((item) => String(item.image_relative_path ?? '').trim())
+        .filter((path) => path.startsWith('order-detail-images/')),
+    )];
     // 编辑保存时把订单里已验证过的客户产品附件带回，命中后直接复用，避免每次保存都重新复制一份。
     const existingRequirementAttachments = this.repositories.listOrderContracts(orderId)
       .filter((attachment) => String(attachment.relative_path ?? '').startsWith('order-item-requirements/'))
@@ -433,6 +439,10 @@ export class OrderService {
     if (updated && this.fileStore && previousPaths.length) {
       const retainedPaths = new Set((withCustomerProducts.orderAttachments ?? []).filter((attachment) => attachment.sourceCustomerProductId != null).map((attachment) => attachment.relativePath));
       await Promise.all(previousPaths.filter((path) => !retainedPaths.has(path)).map((path) => this.fileStore!.deleteFile(path).catch(() => undefined)));
+    }
+    if (updated && this.fileStore && previousItemImagePaths.length) {
+      const orphaned = this.repositories.listUnreferencedDetailImagePaths(previousItemImagePaths);
+      await Promise.all(orphaned.map((path) => this.fileStore!.deleteFile(path).catch(() => undefined)));
     }
     return updated;
   }

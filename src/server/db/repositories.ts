@@ -129,7 +129,7 @@ export interface OrderItemInput {
   isAccessory?: boolean;
   /**
    * 本行单独贴的产品图（/files/ 下的相对路径）。快速单每行一张，优先于客户产品图/系统产品图。
-   * undefined 表示沿用旧行图片（编辑整单会重建行，靠客户端把原路径带回）。
+   * null 表示清空本行图、回退客户产品/系统产品图；undefined 表示沿用同一产品旧行的图片（仅限未传该字段的旧客户端）。
    */
   imageRelativePath?: string | null;
   /** 平台规格 ID / 商品 ID：仅平台同步写入，编辑时不传则保留旧值。 */
@@ -306,6 +306,25 @@ function json(value: unknown, fallback: unknown = []): string {
 
 function numberOrZero(value: number | undefined): number {
   return Number.isFinite(value) ? Number(value) : 0;
+}
+
+/** 判断重建后的订单行与旧行是否同一产品行，用于旧客户端省略 imageRelativePath 时的图片归属匹配。 */
+function sameOrderItemForImage(previous: Record<string, unknown>, item: OrderItemInput): boolean {
+  const previousCustomerProductId = previous.customer_product_id == null ? null : Number(previous.customer_product_id);
+  const nextCustomerProductId = item.customerProductId == null ? null : Number(item.customerProductId);
+  if (previousCustomerProductId != null || nextCustomerProductId != null) {
+    if (previousCustomerProductId !== nextCustomerProductId) return false;
+  } else {
+    const previousProductId = previous.product_id ?? null;
+    const nextProductId = item.productId == null ? null : Number(item.productId);
+    if (previousProductId != null || nextProductId != null) {
+      if ((previousProductId == null ? null : Number(previousProductId)) !== nextProductId) return false;
+    } else {
+      if (String(previous.name ?? '').trim() !== String(item.name ?? '').trim()) return false;
+      if (String(previous.sku ?? '').trim() !== String(item.sku ?? '').trim()) return false;
+    }
+  }
+  return String(previous.specification ?? '').trim() === String(item.specification ?? '').trim();
 }
 
 function normalizePackaging(packaging: PackagingInput[] | undefined, fallback: PackagingInput): PackagingInput[] {
@@ -1232,7 +1251,7 @@ export class DatabaseRepositories {
       const settlementType = input.settlementType === undefined
         ? (existing.settlement_type === 'personal' ? 'personal' : 'corporate')
         : input.settlementType === 'personal' ? 'personal' : 'corporate';
-      const previousItems = database.prepare(`SELECT id, name, sku, specification, pack_count, quantity, remark, label_requirement, is_accessory,
+      const previousItems = database.prepare(`SELECT id, customer_product_id, product_id, name, sku, specification, pack_count, quantity, remark, label_requirement, is_accessory,
         machine_cost_cents, battery_cost_cents, battery_count, charger_cost_cents,
         packaging_cost_cents, accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path, unit_price_cents,
         stock_confirmed_quantity, stock_confirmed_at,
@@ -1461,8 +1480,29 @@ export class DatabaseRepositories {
         insertOrderAttachment.run(orderId, attachment.category, attachment.sourceCustomerProductId ?? null, attachment.relativePath, attachment.originalName, attachment.mimeType, attachment.size, timestamp);
       }
 
+      // 旧客户端省略 imageRelativePath（undefined）时代表“沿用原行图片”：必须匹配同一产品的旧行，
+      // 不能盲按数组下标继承（换产品、删行、插行后同一位置已是别的产品，会把旧平台图带到新行上）。
+      const matchedImageRows = new Set<number>();
+      const findPreviousImageRow = (item: OrderItemInput, index: number): Record<string, unknown> | undefined => {
+        const positional = previousItems[index];
+        if (positional && !matchedImageRows.has(index) && sameOrderItemForImage(positional, item)) {
+          matchedImageRows.add(index);
+          return positional;
+        }
+        const candidates: number[] = [];
+        previousItems.forEach((row, rowIndex) => {
+          if (!matchedImageRows.has(rowIndex) && sameOrderItemForImage(row, item)) candidates.push(rowIndex);
+        });
+        if (candidates.length !== 1) return undefined;
+        matchedImageRows.add(candidates[0]);
+        return previousItems[candidates[0]];
+      };
+
       input.items.forEach((item, itemIndex) => {
         const previousItem = previousItems[itemIndex] ?? {};
+        const inheritedImage = item.imageRelativePath === undefined
+          ? findPreviousImageRow(item, itemIndex)?.image_relative_path
+          : item.imageRelativePath;
         const itemCostConfirmed = item.costConfirmed === undefined ? Boolean(previousItem.cost_confirmed) : item.costConfirmed;
         const nextIsAccessory = item.isAccessory === undefined ? Number(previousItem.is_accessory ?? 0) : item.isAccessory ? 1 : 0;
         const sameStockRow = Number(previousItem.stock_customer_product_id ?? 0) === Number(item.customerProductId ?? 0)
@@ -1507,9 +1547,7 @@ export class DatabaseRepositories {
             preserveNullableCost(item.accessoryCostCents, previousItem.accessory_cost_cents),
             preserveNullableCost(item.otherCostCents, previousItem.other_cost_cents),
             itemCostConfirmed ? 1 : 0,
-            item.imageRelativePath === undefined
-              ? (previousItem.image_relative_path == null ? null : String(previousItem.image_relative_path))
-              : item.imageRelativePath,
+            inheritedImage == null ? null : String(inheritedImage),
             item.platformSpecId === undefined ? String(previousItem.platform_spec_id ?? '') : item.platformSpecId,
             item.platformProductId === undefined ? String(previousItem.platform_product_id ?? '') : item.platformProductId,
             item.needsStock === undefined ? Number(previousItem.needs_stock ?? 1) : item.needsStock ? 1 : 0,
@@ -2876,6 +2914,26 @@ export class DatabaseRepositories {
 
   getOrderDetailImage(imageId: number) {
     return this.database.prepare('SELECT * FROM order_detail_images WHERE id = ?').get(imageId);
+  }
+
+  /** 从给定路径里筛出已不再被任何产品行、详情图附件或产品/单据引用的 order-detail-images/ 路径。 */
+  listUnreferencedDetailImagePaths(paths: readonly string[]): string[] {
+    const query = this.database.prepare(`
+      SELECT 1 FROM (
+        SELECT image_relative_path AS path FROM order_items WHERE image_relative_path IS NOT NULL
+        UNION
+        SELECT relative_path FROM order_detail_images
+        UNION
+        SELECT image_relative_path FROM customer_products WHERE image_relative_path IS NOT NULL
+        UNION
+        SELECT image_relative_path FROM quotation_items WHERE image_relative_path IS NOT NULL
+        UNION
+        SELECT image_relative_path FROM sales_document_items WHERE image_relative_path IS NOT NULL
+      ) WHERE path = ? LIMIT 1
+    `);
+    return paths.filter((path) =>
+      path.startsWith('order-detail-images/') && !path.includes('..') && query.get(path) === undefined,
+    );
   }
 
   /**
