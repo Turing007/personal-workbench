@@ -5,6 +5,7 @@ import type { CSSProperties } from 'react';
 import { getProducts } from '../api';
 import type { ProductComponentInput } from '../../shared/product-components';
 import SystemProductOptionRow from './SystemProductOptionRow';
+import NumberField from './NumberField';
 import { thumbUrl } from '../image-urls';
 
 export interface ProductComponentsEditorProps {
@@ -162,20 +163,18 @@ export function ProductComponentsEditor({ value, onChange, systemProducts: syste
               placeholder="规格（可留空）"
               style={inputStyle}
             />
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--color-text-muted)', fontSize: 11 }} title="每套包含的组件数量">
-              ×
-              <input
-                type="number"
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, color: 'var(--color-text-muted)', fontSize: 11 }} title="每套包含的组件数量">
+              <span>×</span>
+              <NumberField
                 min={1}
-                step={1}
-                aria-label={`组件第 ${index + 1} 行每套数量`}
+                integer
+                ariaLabel={`组件第 ${index + 1} 行每套数量`}
                 value={row.quantityPerUnit}
                 disabled={disabled}
-                onChange={(event) => updateRow(index, { quantityPerUnit: Math.max(1, Math.trunc(Number(event.target.value) || 1)) })}
-                onBlur={() => { if (!Number.isInteger(row.quantityPerUnit) || row.quantityPerUnit < 1) updateRow(index, { quantityPerUnit: 1 }); }}
+                onChange={(next) => updateRow(index, { quantityPerUnit: Math.max(1, Math.trunc(next)) })}
                 style={{ ...inputStyle, textAlign: 'right' }}
               />
-            </label>
+            </div>
             <button
               type="button"
               className="icon-button danger"
