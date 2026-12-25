@@ -234,7 +234,8 @@ export class Platform1688SyncService {
     const platformSpec = String(row.remark ?? '').trim() || String(row.specification ?? '');
     this.options.repositories.runInTransaction(() => {
       this.repo.ensureSkuForLink(productId, specId, String(row.name ?? ''), platformSpec, systemProductId);
-      this.repo.linkProductToSystem(productId, systemProductId);
+      // 只把「未关联」的 SKU 关联到本系统产品，避免把同链接下其它不同货物规格（如电池/充电器）强行改掉。
+      this.repo.linkProductToSystemIfUnassigned(productId, systemProductId);
       this.repo.applySkuLinksToOrderItems();
     });
     const linkedCount = Number(this.options.database

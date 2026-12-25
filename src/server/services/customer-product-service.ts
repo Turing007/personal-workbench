@@ -5,6 +5,7 @@ import type {
   CustomerProductSaveInput,
 } from '../../shared/customers.js';
 import { normalizeCustomerProductTaxMode, type CustomerProductTaxMode } from '../../shared/customers.js';
+import { normalizeProductComponents } from '../../shared/product-components.js';
 import {
   CustomerProductRepository,
   SystemProductNotFoundError,
@@ -406,6 +407,7 @@ function normalizeInput(input: CustomerProductSaveInput): CustomerProductSaveInp
       ? undefined
       : Math.max(0, Math.trunc(Number(input.stickerPerSheet) || 0)),
     imageRelativePath: normalizeOptionalImagePath(input.imageRelativePath),
+    ...(Array.isArray(input.components) ? { components: normalizeProductComponents(input.components) } : {}),
   };
 }
 

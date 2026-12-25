@@ -21,6 +21,8 @@ export interface StockPreparationRow extends Record<string, unknown> {
   platform_spec_id: string;
   /** 随主机配件：归入单独的「配件」卡片，不混进供应商产品。 */
   is_accessory: number;
+  /** 套装组件行标记（每套包含数量，>0 表示组件行）。 */
+  bundle_per_unit: number;
   /** 订单行备注：平台单同步时存的是 1688 原始规格，用于指定供应商时预填报供规格。 */
   item_remark: string;
   /** 备货表临时指定的供应商、报供产品名和规格（未写入系统产品库）。 */
@@ -91,6 +93,7 @@ export class StockRepository {
         COALESCE(oi.platform_product_id, '') AS platform_product_id,
         COALESCE(oi.platform_spec_id, '') AS platform_spec_id,
         COALESCE(oi.is_accessory, 0) AS is_accessory,
+        COALESCE(oi.bundle_per_unit, 0) AS bundle_per_unit,
         COALESCE(oi.remark, '') AS item_remark,
         COALESCE(oi.stock_supplier, '') AS stock_supplier,
         COALESCE(oi.stock_supplier_product_name, '') AS stock_supplier_product_name,

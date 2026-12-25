@@ -11,9 +11,11 @@ import ImagePasteUpload, { type ImageAttachment } from '../ImagePasteUpload';
 import Modal from '../Modal';
 import SystemProductOptionRow from '../SystemProductOptionRow';
 import PackagingTable from '../PackagingTable';
+import ProductComponentsEditor from '../ProductComponentsEditor';
 import NumberField from '../NumberField';
 import AttachmentNameEditor from '../AttachmentNameEditor';
 import { thumbUrl } from '../../image-urls';
+import type { ProductComponentInput } from '../../../shared/product-components';
 
 export interface CustomerProductEditorModalProps {
   open: boolean;
@@ -134,6 +136,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
   const [stickerEnabled, setStickerEnabled] = useState(false);
   const [stickerPerSheet, setStickerPerSheet] = useState(0);
   const [packaging, setPackaging] = useState<ReturnType<typeof systemPackaging>>([]);
+  const [components, setComponents] = useState<ProductComponentInput[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [systemImagePickerOpen, setSystemImagePickerOpen] = useState(false);
   const systemImagePickerRef = useRef<HTMLDivElement>(null);
@@ -203,6 +206,12 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
     setStickerEnabled(copyMode ? false : Boolean(source?.stickerEnabled));
     setStickerPerSheet(copyMode ? 0 : source?.stickerPerSheet ?? 0);
     setPackaging(packagingToEditor(source?.packaging));
+    setComponents((source?.components ?? []).map((item) => ({
+      name: item.name,
+      specification: item.specification ?? '',
+      quantityPerUnit: item.quantityPerUnit,
+      systemProductId: item.systemProductId ?? null,
+    })));
     setImages(source?.imageRelativePath ? [{ id: source.imageRelativePath, name: '客户产品图片', url: `/files/${source.imageRelativePath}` }] : []);
     setSystemImagePickerOpen(false);
     setAttachments(enableAttachments ? (source?.attachments ?? []).map((attachment) => ({
@@ -343,6 +352,7 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
       if (!batch.items.length) return setError('请至少添加一行产品');
       if (batch.items.length > CUSTOMER_PRODUCT_BATCH_LIMIT) return setError(`单个批次最多创建 ${CUSTOMER_PRODUCT_BATCH_LIMIT} 个客户产品`);
     } else if (!name.trim()) return setError('请填写品名');
+    if (components.some((item) => !item.name.trim() && item.systemProductId == null)) return setError('请填写套装组成里每一行的组件品名，或删除空行');
     if (finalPrice.trim() && price === null) return setError('最终价格必须是大于等于 0 的数字');
     if (costPrice.trim() && cost === null) return setError('机头/基础成本必须是大于等于 0 的数字');
     const componentCosts = [batteryCost, chargerCost, packagingCost, accessoryCost, otherCost];
@@ -391,6 +401,12 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
           stickerEnabled,
           stickerPerSheet,
           packaging: packagingPayloadInput(),
+          components: components.map((item) => ({
+            name: item.name.trim(),
+            specification: (item.specification ?? '').trim(),
+            quantityPerUnit: Math.max(1, Math.trunc(Number(item.quantityPerUnit) || 1)),
+            systemProductId: item.systemProductId ?? null,
+          })),
           imageRelativePath: selectedImagePath,
         }, images.find((item) => item.file)?.file, attachments);
       }
@@ -513,6 +529,16 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
         <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>装箱数（取包装方式首行的外箱装箱数）</span>
         <strong style={{ fontSize: 13 }}>{derivedPackCount == null ? <span style={{ color: 'var(--color-warning-text)' }}>待完善</span> : `${derivedPackCount} 个/箱`}</strong>
       </div>
+      {!batchMode && <ProductComponentsEditor
+        value={components}
+        onChange={setComponents}
+        systemProducts={systemProducts}
+        compact
+        disabled={busy}
+        fallbackHint={!components.length && product?.effectiveComponents?.length
+          ? `未单独配置时，下单展开套装将沿用所关联系统产品的 ${product.effectiveComponents.length} 项组成：${product.effectiveComponents.slice(0, 4).map((item) => `${item.name}${item.specification ? `-${item.specification}` : ''}×${item.quantityPerUnit}`).join('、')}${product.effectiveComponents.length > 4 ? '…' : ''}`
+          : undefined}
+      />}
       <PackagingTable value={packaging} onChange={setPackaging} compact showPurchasePrice={false} showImages={false} />
       {!batchMode && <>
         <ImagePasteUpload label="客户产品图片" value={images} onChange={setImages} multiple={false} maxFiles={1} showNotes={false} />

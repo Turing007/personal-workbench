@@ -369,6 +369,6 @@ describe('v81 迁移', () => {
       expect(columns).toContain(column);
     }
     const setting = database.prepare("SELECT value FROM settings WHERE key = 'schema_version'").get() as { value: string };
-    expect(setting.value).toBe('81');
+    expect(setting.value).toBe('82');
   });
 });

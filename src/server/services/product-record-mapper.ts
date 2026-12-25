@@ -58,6 +58,7 @@ export function mapProduct(row: Record<string, unknown> | undefined) {
     remark: String(row.remark),
     status: String(row.status ?? 'active'),
     packaging: Array.isArray(row.packaging) ? row.packaging : [],
+    components: Array.isArray(row.components) ? row.components : [],
     purchaseQuotes: Array.isArray(row.purchaseQuotes) ? row.purchaseQuotes : [],
     images: Array.isArray(row.images) ? row.images : [],
     videos: Array.isArray(row.videos) ? row.videos.map((item) => mapVideo(item as Record<string, unknown>)) : [],

@@ -110,6 +110,8 @@ function itemInput(row: OrderItemRow, quantity: number): OrderItemInput {
     stockSupplier: text(row.stock_supplier),
     stockSupplierProductName: text(row.stock_supplier_product_name),
     stockSupplierSpec: text(row.stock_supplier_spec),
+    bundleGroupKey: text(row.bundle_group_key),
+    bundlePerUnit: numberValue(row.bundle_per_unit),
   };
 }
 

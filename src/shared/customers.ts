@@ -3,6 +3,7 @@ export type CustomerProductCompletionStatus = 'incomplete' | 'complete';
 export type CustomerProductAttachmentCategory = 'label' | 'instruction' | 'packaging' | 'other' | 'remark';
 
 import type { PaymentPolicy } from './payment-policy.js';
+import type { ProductComponent, ProductComponentInput } from './product-components.js';
 
 /** 客户常用收件地址：一个客户可保存多条，下单时直接选。 */
 export interface CustomerAddress {
@@ -101,6 +102,10 @@ export interface CustomerProduct {
   stickerRemaining: number;
   packaging: CustomerProductPackaging[];
   attachments: CustomerProductAttachment[];
+  /** 客户产品自己的套装组成（未设置时下单展开会回退到所关联系统产品的组成）。 */
+  components?: ProductComponent[];
+  /** 下单展开套装时实际使用的组成：自有组成为空时回退关联系统产品的组成。 */
+  effectiveComponents?: ProductComponent[];
   completionStatus: CustomerProductCompletionStatus;
   sourceQuotationId: number | null;
   imageRelativePath: string | null;
@@ -140,6 +145,8 @@ export interface CustomerProductSaveInput {
   stickerPerSheet?: number;
   packaging?: CustomerProductPackaging[];
   imageRelativePath?: string | null;
+  /** 套装组成清单：传了就覆盖客户产品的组成，没传保持原样。 */
+  components?: ProductComponentInput[];
 }
 
 /** 批量新建客户产品：清单中每行是一个独立产品（品名必填，规格、SKU 可逐行填写），其余资料与包装为共享信息。 */

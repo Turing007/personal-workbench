@@ -11,6 +11,7 @@ import { normalizeLogisticsMethod } from '../../shared/logistics-method.js';
 import { depositCents, normalizePaymentPolicy } from '../../shared/payment-policy.js';
 import type { CustomerProduct, CustomerSaveInput } from '../../shared/customers.js';
 import { parseQuickCostSheet } from '../../shared/quick-order-cost.js';
+import { isBundleComponent } from '../../shared/product-components.js';
 import { CARTON_LABEL_REMARK_MAX_LENGTH, normalizeCartonLabelRemark } from '../../shared/carton-label-remark.js';
 
 import {
@@ -311,7 +312,7 @@ export class OrderService {
     }
     const source = quick ? this.applyQuickDefaults(input) : input;
     const isDraft = Boolean(source.isDraft);
-    const normalized = this.defaultCompany(this.normalizeInput({ ...source, channel: normalizeOrderChannel(source.channel, 'online') }));
+    const normalized = this.defaultCompany(this.normalizeInput({ ...source, channel: normalizeOrderChannel(source.channel, 'online'), items: this.sanitizeBundleComponentItems(source.items ?? []) }));
     let withCustomerProducts: CreateOrderInput | undefined;
     try {
       withCustomerProducts = await this.validateCustomerProductReferences(normalized, true, undefined, { draft: isDraft });
@@ -368,7 +369,7 @@ export class OrderService {
     const hasShipments = !isQuick && (previousItems.some((item) => Number(item.shipped_quantity ?? 0) > 0)
       || this.repositories.hasOrderShipments(orderId));
     const normalized = this.fillMissingItemPrices(
-      this.normalizeInput({ ...source, companyId: nextCompanyId, channel: nextChannel }),
+      this.normalizeInput({ ...source, companyId: nextCompanyId, channel: nextChannel, items: this.sanitizeBundleComponentItems(source.items ?? []) }),
       previousItems,
     );
     // 已有确认备货数量：只允许改价格/备注/包装等不动行结构的字段；改产品/规格/数量需先撤销确认。
@@ -731,6 +732,7 @@ export class OrderService {
       orderNo: String(detail.order_no ?? ''),
       orderedAt: String(detail.ordered_at ?? ''),
       quickCostJson: detail.quick_cost_json == null ? undefined : String(detail.quick_cost_json),
+      logisticsMethod: normalizeLogisticsMethod(detail.logistics_method),
       customerId: detail.customer_id == null ? null : Number(detail.customer_id),
       customerName: String(detail.customer_name ?? ''),
       customerContactName: String(detail.customer_contact_name ?? ''),
@@ -777,6 +779,11 @@ export class OrderService {
         costConfirmed: Boolean(item.cost_confirmed),
         imageRelativePath: item.image_relative_path == null ? null : String(item.image_relative_path),
         remark: String(item.remark ?? ''),
+        stockSupplier: item.stock_supplier == null ? undefined : String(item.stock_supplier),
+        stockSupplierProductName: item.stock_supplier_product_name == null ? undefined : String(item.stock_supplier_product_name),
+        stockSupplierSpec: item.stock_supplier_spec == null ? undefined : String(item.stock_supplier_spec),
+        bundleGroupKey: String(item.bundle_group_key ?? ''),
+        bundlePerUnit: Number(item.bundle_per_unit ?? 0),
       })),
     };
   }
@@ -1291,6 +1298,31 @@ export class OrderService {
     if (!this.fileStore) return;
     const paths = (input.orderAttachments ?? []).map((attachment) => attachment.relativePath);
     await Promise.all(paths.filter((path) => path.startsWith('order-item-requirements/') && !preservePaths.has(path)).map((path) => this.fileStore!.deleteFile(path).catch(() => undefined)));
+  }
+
+
+  /** 套装组件行：金额与成本统一归零、随主机配件、只挂系统产品 id（避免重复计标贴/金额/附件）。 */
+  private sanitizeBundleComponentItems(items: CreateOrderInput['items']): CreateOrderInput['items'] {
+    return items.map((item) => {
+      if (!isBundleComponent(item)) return { ...item, bundleGroupKey: String(item.bundleGroupKey ?? '').trim(), bundlePerUnit: 0 };
+      return {
+        ...item,
+        customerProductId: null,
+        unitPriceCents: 0,
+        amountCents: 0,
+        freightPerBoxCents: 0,
+        machineCostCents: 0,
+        batteryCostCents: 0,
+        batteryCount: 0,
+        chargerCostCents: 0,
+        packagingCostCents: 0,
+        accessoryCostCents: 0,
+        otherCostCents: 0,
+        costConfirmed: true,
+        isAccessory: true,
+        needsStock: item.needsStock === false ? false : true,
+      };
+    });
   }
 
   private normalizeInput(input: CreateOrderInput): CreateOrderInput {

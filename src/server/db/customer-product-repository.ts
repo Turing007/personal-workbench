@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { withTransaction } from './connection.js';
+import { ProductComponentRepository } from './product-component-repository.js';
+import type { ProductComponent } from '../../shared/product-components.js';
 import {
   getCustomerProductCompletionStatus,
   type CustomerProduct,
@@ -119,7 +121,7 @@ const customerProductSelect = `
   LEFT JOIN products p ON p.id = cp.system_product_id
 `;
 
-function mapCustomerProduct(row: CustomerProductRow | undefined): CustomerProduct | undefined {
+function mapCustomerProduct(row: CustomerProductRow | undefined, ownComponents: ProductComponent[] = [], effectiveComponents: ProductComponent[] = []): CustomerProduct | undefined {
   if (!row) return undefined;
   const product: CustomerProduct = {
     id: Number(row.id),
@@ -151,6 +153,8 @@ function mapCustomerProduct(row: CustomerProductRow | undefined): CustomerProduc
     stickerRemaining: Number(row.sticker_remaining ?? 0),
     packaging: parsePackaging(row.packaging_json),
     attachments: parseAttachments(row.attachments_json, Number(row.id)),
+    components: ownComponents,
+    effectiveComponents,
     completionStatus: 'incomplete',
     sourceQuotationId: row.source_quotation_id === null ? null : Number(row.source_quotation_id),
     imageRelativePath: row.resolved_image_relative_path === null
@@ -166,7 +170,27 @@ function mapCustomerProduct(row: CustomerProductRow | undefined): CustomerProduc
 }
 
 export class CustomerProductRepository {
-  constructor(private readonly database: DatabaseSync) {}
+  private readonly componentsRepo: ProductComponentRepository;
+
+  constructor(private readonly database: DatabaseSync) {
+    this.componentsRepo = new ProductComponentRepository(database);
+  }
+
+  private attachComponents<T extends CustomerProduct>(products: T[]): T[] {
+    if (!products.length) return products;
+    const ids = products.map((p) => p.id);
+    const own = this.componentsRepo.mapForCustomerProductComponents(ids);
+    const effective = this.componentsRepo.mapEffectiveForCustomerProducts(ids);
+    for (const product of products) {
+      product.components = own.get(product.id) ?? [];
+      product.effectiveComponents = effective.get(product.id) ?? [];
+    }
+    return products;
+  }
+
+  listEffectiveComponentsFor(ids: number[]): Map<number, ProductComponent[]> {
+    return this.componentsRepo.mapEffectiveForCustomerProducts(ids);
+  }
 
   list(customerId: number, filters: CustomerProductListFilters = {}): CustomerProduct[] {
     const clauses = ['cp.customer_id = ?'];
@@ -186,7 +210,7 @@ export class CustomerProductRepository {
       WHERE ${clauses.join(' AND ')}
       ORDER BY cp.updated_at DESC, cp.id DESC
     `).all(...parameters) as CustomerProductRow[];
-    const products = rows.map((row) => mapCustomerProduct(row)!);
+    const products = this.attachComponents(rows.map((row) => mapCustomerProduct(row)!));
     return filters.status && filters.status !== 'all'
       ? products.filter((product) => product.completionStatus === filters.status)
       : products;
@@ -197,7 +221,8 @@ export class CustomerProductRepository {
       ${customerProductSelect}
       WHERE cp.id = ?
     `).get(id) as CustomerProductRow | undefined;
-    return mapCustomerProduct(row);
+    const mapped = mapCustomerProduct(row);
+    return mapped ? this.attachComponents([mapped])[0] : undefined;
   }
 
   /**
@@ -215,13 +240,15 @@ export class CustomerProductRepository {
           LIMIT 1
         `).get(customerId, systemProductId, normalized) as CustomerProductRow | undefined
       : undefined;
-    if (row) return mapCustomerProduct(row);
-    return mapCustomerProduct(this.database.prepare(`
+    if (row) return this.attachComponents([mapCustomerProduct(row)!])[0];
+    const fallbackRow = this.database.prepare(`
       ${customerProductSelect}
       WHERE cp.customer_id = ? AND cp.system_product_id = ?
       ORDER BY cp.updated_at DESC, cp.id DESC
       LIMIT 1
-    `).get(customerId, systemProductId) as CustomerProductRow | undefined);
+    `).get(customerId, systemProductId) as CustomerProductRow | undefined;
+    const fallbackMapped = mapCustomerProduct(fallbackRow);
+    return fallbackMapped ? this.attachComponents([fallbackMapped])[0] : undefined;
   }
 
   findTemporary(customerId: number, name: string, specification: string): CustomerProduct | undefined {
@@ -233,7 +260,8 @@ export class CustomerProductRepository {
         AND lower(trim(cp.specification)) = lower(trim(?))
       LIMIT 1
     `).get(customerId, name, specification) as CustomerProductRow | undefined;
-    return mapCustomerProduct(row);
+    const tempMapped = mapCustomerProduct(row);
+    return tempMapped ? this.attachComponents([tempMapped])[0] : undefined;
   }
 
   create(customerId: number, input: CustomerProductSaveInput): CustomerProduct {
@@ -273,6 +301,7 @@ export class CustomerProductRepository {
       timestamp,
     );
     const createdId = Number(result.lastInsertRowid);
+    if (input.components !== undefined) this.componentsRepo.saveForCustomerProduct(createdId, input.components);
     if (input.stickerEnabled || input.stickerPerSheet) {
       this.database.prepare('UPDATE customer_products SET sticker_enabled = ?, sticker_per_sheet = ? WHERE id = ?')
         .run(input.stickerEnabled ? 1 : 0, Math.max(0, Math.trunc(Number(input.stickerPerSheet) || 0)), createdId);
@@ -321,7 +350,9 @@ export class CustomerProductRepository {
           timestamp,
           timestamp,
         );
-        created.push(this.getById(Number(result.lastInsertRowid))!);
+        const newId = Number(result.lastInsertRowid);
+        if (input.components !== undefined) this.componentsRepo.saveForCustomerProduct(newId, input.components);
+        created.push(this.getById(newId)!);
       }
       return created;
     });
@@ -378,7 +409,9 @@ export class CustomerProductRepository {
       new Date().toISOString(),
       id,
     );
-    return result.changes ? this.getById(id) : undefined;
+    if (!result.changes) return undefined;
+    if (input.components !== undefined) this.componentsRepo.saveForCustomerProduct(id, input.components);
+    return this.getById(id);
   }
 
   /** 建立或清除与系统产品的映射，并同步写入报供名称（备货模块补关联用）。 */
@@ -476,7 +509,9 @@ export class CustomerProductRepository {
       timestamp,
       timestamp,
     );
-    return this.getById(Number(result.lastInsertRowid))!;
+    const createdId = Number(result.lastInsertRowid);
+    if (overrides?.components !== undefined) this.componentsRepo.saveForCustomerProduct(createdId, overrides.components);
+    return this.getById(createdId)!;
   }
 
   createFromQuotation(

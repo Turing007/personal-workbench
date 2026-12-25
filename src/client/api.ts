@@ -9,6 +9,7 @@ import type { BatteryPriceMatrix } from '../shared/battery-prices';
 import type { PricePlanItemInput } from '../shared/price-calculator';
 import { normalizeProductStatus } from '../shared/product-status';
 import { pricingSettingsCache } from './pricing-settings-cache';
+import type { ProductComponent, ProductComponentInput } from '../shared/product-components';
 import type { PricePlanParams } from '../shared/price-calculator';
 import { mapStoredPurchaseQuotes, type ProductPurchaseQuote } from '../shared/product-purchase-quotes';
 import type { PackagingPreset } from '../shared/packaging-presets';
@@ -273,6 +274,7 @@ export interface ProductApiRecord {
   videos?: Array<Record<string, unknown>>;
   attachments?: Array<Record<string, unknown>>;
   status?: string;
+  components?: ProductComponent[];
   createdAt?: string;
   updatedAt?: string;
   created_at?: string;
@@ -535,6 +537,8 @@ function mapCustomerProduct(row: SharedCustomerProduct): SharedCustomerProduct {
     remark: String(row.remark ?? ''),
     labelRequirement: String(row.labelRequirement ?? ''),
     packaging: Array.isArray(row.packaging) ? row.packaging : [],
+    components: Array.isArray(row.components) ? row.components : [],
+    effectiveComponents: Array.isArray(row.effectiveComponents) ? row.effectiveComponents : [],
     attachments: Array.isArray(row.attachments)
       ? row.attachments.map((attachment) => ({
         ...attachment,
@@ -558,6 +562,7 @@ export function mapProductRecord(row: ProductApiRecord): ProductRecord {
     // 本产品自己的配件价格清单；未固化时为空，详情/计算器沿用类目默认。
     accessoryPrices: Array.isArray(row.accessoryPrices) ? row.accessoryPrices as AccessoryPrice[] : [],
     accessoryPricesCustomized: row.accessoryPricesCustomized === true,
+    components: Array.isArray(row.components) ? row.components : [],
   };
 }
 
@@ -606,7 +611,7 @@ export function draftToInput(draft: OrderDraft) {
     paymentPolicy: draft.paymentPolicy ?? 'before_ship',
     depositPercent: Math.max(0, Math.min(100, Math.trunc(draft.depositPercent ?? 0))),
     creditDays: Math.max(0, Math.trunc(draft.creditDays ?? 0)),
-    items: draft.items.map((item) => ({ customerProductId: item.customerProductId ?? null, productId: item.productId ? Number(item.productId) : null, name: item.name.trim(), sku: item.sku.trim(), specification: item.specification.trim(), packCount: Math.max(1, Math.trunc(item.packSize)), quantity: Math.max(1, Math.trunc(item.quantity)), unitPriceCents: Math.max(0, Math.trunc(item.unitPriceCents ?? 0)), freightPerBoxCents: Math.max(0, Math.trunc(item.freightPerBoxCents ?? 0)), machineCostCents: item.machineCostCents ?? null, batteryCostCents: item.batteryCostCents ?? null, batteryCount: Math.max(0, Math.trunc(item.batteryCount ?? 1)), chargerCostCents: item.chargerCostCents ?? null, packagingCostCents: item.packagingCostCents ?? null, accessoryCostCents: item.accessoryCostCents ?? null, otherCostCents: item.otherCostCents ?? null, costConfirmed: Boolean(item.costConfirmed), packaging: item.packaging?.length ? item.packaging.map((pack) => ({ name: pack.name, innerSize: pack.innerSize, innerWeight: Number(pack.innerWeight) || 0, outerSize: pack.outerSize, outerWeight: Number(pack.outerWeight) || 0, packCount: Math.max(1, Math.trunc(pack.packSize)) })) : [{ name: '', packCount: Math.max(1, Math.trunc(item.packSize)) }], remark: item.remark, labelRequirement: (item.labelRequirement ?? '').trim(), isAccessory: Boolean(item.isAccessory), needsStock: item.needsStock !== false, imageRelativePath: item.imageCleared ? null : (item.ownImageRelativePath ?? null) }))
+    items: draft.items.map((item) => ({ customerProductId: item.customerProductId ?? null, productId: item.productId ? Number(item.productId) : null, name: item.name.trim(), sku: item.sku.trim(), specification: item.specification.trim(), packCount: Math.max(1, Math.trunc(item.packSize)), quantity: Math.max(1, Math.trunc(item.quantity)), unitPriceCents: Math.max(0, Math.trunc(item.unitPriceCents ?? 0)), freightPerBoxCents: Math.max(0, Math.trunc(item.freightPerBoxCents ?? 0)), machineCostCents: item.machineCostCents ?? null, batteryCostCents: item.batteryCostCents ?? null, batteryCount: Math.max(0, Math.trunc(item.batteryCount ?? 1)), chargerCostCents: item.chargerCostCents ?? null, packagingCostCents: item.packagingCostCents ?? null, accessoryCostCents: item.accessoryCostCents ?? null, otherCostCents: item.otherCostCents ?? null, costConfirmed: Boolean(item.costConfirmed), packaging: item.packaging?.length ? item.packaging.map((pack) => ({ name: pack.name, innerSize: pack.innerSize, innerWeight: Number(pack.innerWeight) || 0, outerSize: pack.outerSize, outerWeight: Number(pack.outerWeight) || 0, packCount: Math.max(1, Math.trunc(pack.packSize)) })) : [{ name: '', packCount: Math.max(1, Math.trunc(item.packSize)) }], remark: item.remark, labelRequirement: (item.labelRequirement ?? '').trim(), isAccessory: Boolean(item.isAccessory), needsStock: item.needsStock !== false, imageRelativePath: item.imageCleared ? null : (item.ownImageRelativePath ?? null), bundleGroupKey: item.bundleGroupKey ?? '', bundlePerUnit: item.bundlePerUnit ?? 0 }))
     , orderAttachments: draft.items.flatMap((item) => (item.customerProductAttachments ?? []).map((attachment) => ({ category: attachment.category, sourceCustomerProductId: item.customerProductId ?? null, relativePath: attachment.relativePath, originalName: attachment.originalName, mimeType: attachment.mimeType, size: attachment.size }))),
     ...(!draft.id && (draft.channel ?? 'offline') === 'online' && draft.initialReceivedCents && draft.initialReceivedCents > 0
       ? { receipts: [{ receivedAt: draft.orderedAt.slice(0, 10), amountCents: draft.initialReceivedCents, paymentMethod: '线上收款', payeeName: draft.quickCost?.payeeName ?? '', note: '' }] }
@@ -1222,6 +1227,10 @@ export function updateCustomerProductLabelRequirement(productId: number | string
   return request<SharedCustomerProduct>(`/api/customer-products/${productId}/label-requirement`, { method: 'PATCH', body: JSON.stringify({ labelRequirement }) }).then(mapCustomerProduct);
 }
 
+export function getCustomerProductDetail(id: number | string) {
+  return request<SharedCustomerProduct>("/api/customer-products/" + id).then(mapCustomerProduct);
+}
+
 export function getCustomerProducts(customerId: number, filters: CustomerProductListFilters = {}) {
   const query = new URLSearchParams();
   if (filters.search?.trim()) query.set('q', filters.search.trim());
@@ -1268,6 +1277,7 @@ function customerProductInput(product: CustomerProductSaveInput) {
     ...(product.stickerPerSheet === undefined ? {} : { stickerPerSheet: product.stickerPerSheet }),
     packaging: packagingPayload(product.packaging),
     ...(product.imageRelativePath === undefined ? {} : { imageRelativePath: product.imageRelativePath }),
+    ...(product.components !== undefined ? { components: product.components } : {}),
   };
 }
 
@@ -1432,7 +1442,10 @@ function packagingToInput(row: PackagingOption) {
 }
 export function productToInput(product: ProductRecord) { return { name: product.name.trim(), sku: product.sku.trim(), specification: product.specification.trim(), parameters: product.parameters ?? '', category: product.category, purchasePrice: Number(product.purchasePrice || 0), supplier: product.supplier, colors: product.colors, batteryPlugs: product.batteryPlugs, batteryVoltage: product.batteryVoltage, accessories: product.accessories, remark: product.remark, status: normalizeProductStatus(product.status), purchaseQuotes: product.purchaseQuotes, packaging: product.packaging.map(packagingToInput),
   // 配件清单只在这次真的动过（增/删/改）时才写：没动过的产品保持「未固化」，详情与计算器继续沿用类目默认；动过并保存后即固化为本产品自己的清单（含删空）。
-  ...(product.accessoryPricesTouched ? { accessoryPrices: product.accessoryPrices ?? [] } : {}) }; }
+  ...(product.accessoryPricesTouched ? { accessoryPrices: product.accessoryPrices ?? [] } : {}),
+  // 套装组成：编辑器草稿带 components 时整表覆盖（空数组表示清空），未带则保持原样。
+  ...(product.components !== undefined ? { components: product.components.map((item: ProductComponentInput) => ({ name: item.name.trim(), specification: (item.specification ?? '').trim(), quantityPerUnit: Math.max(1, Math.trunc(Number(item.quantityPerUnit) || 1)), systemProductId: item.systemProductId == null ? null : Number(item.systemProductId) })) } : {}),
+}; }
 export function saveProduct(product: ProductRecord) { return request<ProductApiRecord>('/api/products', { method: 'POST', body: JSON.stringify(productToInput(product)) }); }
 export function updateProduct(id: string, product: ProductRecord) { return request<ProductApiRecord>(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(productToInput(product)) }); }
 export function deleteProduct(id: string) { return request(`/api/products/${id}`, { method: 'DELETE' }); }

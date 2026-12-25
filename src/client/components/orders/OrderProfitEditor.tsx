@@ -92,6 +92,11 @@ export function OrderItemCostEditor({
 }) {
   const unitCostCents = orderItemUnitCostCents(item);
   const lineCostCents = calculateOrderItemCostCents(item);
+  if (Number(item.bundlePerUnit ?? 0) > 0) {
+    return <div className="order-item-cost-editor is-bundle-component" style={{ padding: '8px 10px', color: 'var(--color-text-secondary)', fontSize: 12 }}>
+      <strong style={{ color: 'var(--color-accent)' }}>套装组成组件</strong> · 本行用于备货与并入主箱唛，单价和成本都已包含在所属主行，不单独计毛利。
+    </div>;
+  }
   const lineRevenueCents = calculateOrderLineAmountCents({
     quantity: item.quantity,
     unitPriceCents: item.unitPriceCents ?? 0,

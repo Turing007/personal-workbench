@@ -321,6 +321,8 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean;
           : optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '产品备注'),
         isAccessory: optionalBoolean(item.isAccessory),
         needsStock: optionalBoolean(item.needsStock),
+        ...(item.bundleGroupKey !== undefined ? { bundleGroupKey: optionalText(item.bundleGroupKey, `${prefix}.bundleGroupKey`, '套装组标识').slice(0, 80) } : {}),
+        ...(item.bundlePerUnit !== undefined ? { bundlePerUnit: optionalNonNegativeInteger(item.bundlePerUnit, `${prefix}.bundlePerUnit`, '每套数量') } : {}),
       };
     }),
   };

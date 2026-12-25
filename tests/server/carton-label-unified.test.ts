@@ -142,7 +142,7 @@ describe('schema v80：carton_labels.box_remark 迁移与回填', () => {
              (802, NULL, '主机A', 'A', '', 10, 1, 10, '贴条码', 0);
     `);
     migrateDatabase(db);
-    expect(databaseSchemaVersion(db)).toBe('81');
+    expect(databaseSchemaVersion(db)).toBe('82');
     const rows = db.prepare('SELECT id, box_remark FROM carton_labels ORDER BY id').all();
     expect(rows).toEqual([
       { id: 801, box_remark: '1. 贴条码\n2. 套气泡袋' },

@@ -17,6 +17,8 @@ import type { PartialShipmentEntryInput, ShipmentItemRecord, ShipmentRecord } fr
 import { allowsEmptyTracking, needsLogisticsFee, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method.js';
 import { isArchivedOrderStatus } from '../../shared/domain.js';
 import { ORDER_COST_COMPLETE_SQL, ORDER_COST_PENDING_SQL, ORDER_TOTAL_COST_SQL } from './order-cost-sql.js';
+import { ProductComponentRepository } from './product-component-repository.js';
+import { normalizeProductComponents, type ProductComponentInput } from '../../shared/product-components.js';
 import {
   aggregateOrderFinanceForMerge,
   getFinanceMasterSummaryRow,
@@ -80,6 +82,8 @@ export interface ProductInput {
   purchaseQuotes?: unknown[];
   /** 产品专有的「配件与价格」（售价计算器取数）；传了就整体覆盖，没传保持原样。 */
   accessoryPrices?: unknown[];
+  /** 套装组成（每套包含哪些组件）：传了就整表覆盖，没传保持原样。 */
+  components?: ProductComponentInput[];
   packaging?: PackagingInput[];
 }
 
@@ -145,6 +149,10 @@ export interface OrderItemInput {
   stockSupplier?: string;
   stockSupplierProductName?: string;
   stockSupplierSpec?: string;
+  /** 套装自动展开的组件行归属组键：非空表示是套装组件行（与同组主行的 bundleGroupKey 对应），普通行为空/undefined。 */
+  bundleGroupKey?: string;
+  /** 每套主产品包含本组件的数量（正整数）。 */
+  bundlePerUnit?: number;
 }
 
 export interface OrderItemCostUpdateInput {
@@ -382,9 +390,11 @@ function nextProductSku(database: DatabaseSync, timestamp: string): string {
 
 export class DatabaseRepositories {
   private readonly orderNumbers: OrderNumberService;
+  readonly productComponents: ProductComponentRepository;
 
   constructor(private readonly database: DatabaseSync) {
     this.orderNumbers = new OrderNumberService(database);
+    this.productComponents = new ProductComponentRepository(database);
   }
 
   previewNextOrderNumber(date?: Date | string): string {
@@ -459,7 +469,7 @@ export class DatabaseRepositories {
       )
       .all(...values);
 
-    return rows.map((row) => ({
+    const productsList = rows.map((row) => ({
       ...row,
       colors: JSON.parse(String(row.colors_json)),
       batteryPlugs: JSON.parse(String(row.battery_plugs_json)),
@@ -471,6 +481,8 @@ export class DatabaseRepositories {
       videos: JSON.parse(String(row.videos_json ?? '[]')),
       attachments: JSON.parse(String(row.attachments_json)),
     }));
+    const compMap = this.productComponents.mapForSystemProducts(productsList.map((p) => Number((p as { id?: unknown }).id ?? 0)));
+    return productsList.map((p) => ({ ...p, components: compMap.get(Number((p as { id?: unknown }).id ?? 0)) ?? [] }));
   }
 
   /** 包装预设的统计原料：全库包装记录里与预设相关的几个字段，连同所属产品的分类一起带回。 */
@@ -705,6 +717,9 @@ export class DatabaseRepositories {
         }
       }
 
+      if (input.components !== undefined) {
+        new ProductComponentRepository(database).saveForSystemProduct(id, input.components);
+      }
       return this.listProducts({}).find((product) => rowId(product) === id);
     });
   }
@@ -1140,8 +1155,9 @@ export class DatabaseRepositories {
            accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
            platform_spec_id, platform_product_id, needs_stock,
            stock_supplier, stock_supplier_product_name, stock_supplier_spec,
+           bundle_group_key, bundle_per_unit,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1194,6 +1210,8 @@ export class DatabaseRepositories {
             item.stockSupplier ?? '',
             item.stockSupplierProductName ?? '',
             item.stockSupplierSpec ?? '',
+            String(item.bundleGroupKey ?? '').trim(),
+            Math.max(0, Math.trunc(Number(item.bundlePerUnit ?? 0))),
             itemIndex,
             timestamp,
             timestamp,
@@ -1244,6 +1262,7 @@ export class DatabaseRepositories {
         stock_confirmed_quantity, stock_confirmed_at,
         platform_product_id, platform_spec_id, needs_stock,
         stock_supplier, stock_supplier_product_name, stock_supplier_spec,
+        bundle_group_key, bundle_per_unit,
         customer_product_id AS stock_customer_product_id, product_id AS stock_product_id,
         COALESCE(needs_stock, 1) AS stock_needs_stock
         FROM order_items WHERE order_id = ? ORDER BY sort_order, id`).all(orderId) as Array<Record<string, unknown>>;
@@ -1472,8 +1491,9 @@ export class DatabaseRepositories {
            accessory_cost_cents, other_cost_cents, cost_confirmed, image_relative_path,
            platform_spec_id, platform_product_id, needs_stock,
            stock_supplier, stock_supplier_product_name, stock_supplier_spec,
+           bundle_group_key, bundle_per_unit,
            sort_order, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const insertBoxSize = database.prepare(
         `INSERT INTO order_item_box_sizes
@@ -1527,6 +1547,12 @@ export class DatabaseRepositories {
         const stockSupplierSpec = item.stockSupplierSpec !== undefined
           ? item.stockSupplierSpec
           : sameStockRow ? String(previousItem.stock_supplier_spec ?? '') : '';
+        const nextBundleGroupKey = item.bundleGroupKey !== undefined
+          ? String(item.bundleGroupKey).trim()
+          : String(previousItem.bundle_group_key ?? '').trim();
+        const nextBundlePerUnit = item.bundlePerUnit !== undefined
+          ? Math.max(0, Math.trunc(Number(item.bundlePerUnit)))
+          : nextBundleGroupKey ? Math.max(1, Math.trunc(Number(previousItem.bundle_per_unit ?? 1))) : 0;
         const packaging = normalizePackaging(item.packaging, {
           name: item.packagingName,
           packCount: item.packCount ?? 1,
@@ -1563,6 +1589,8 @@ export class DatabaseRepositories {
             stockSupplier,
             stockSupplierProductName,
             stockSupplierSpec,
+            nextBundleGroupKey,
+            nextBundlePerUnit,
             itemIndex,
             timestamp,
             timestamp,
@@ -3276,7 +3304,7 @@ export class DatabaseRepositories {
     const pending = items.map((item) => {
       const quantity = Math.max(0, Number(item.quantity ?? 0) - Number(item.shipped_quantity ?? 0));
       const packCount = Math.max(1, Number(item.pack_count ?? 1));
-      return { item, quantity, packCount, boxes: Math.max(1, Math.ceil(quantity / packCount)) };
+      return { item, quantity, packCount, boxes: Number(item.is_accessory ?? 0) === 1 ? 0 : Math.max(1, Math.ceil(quantity / packCount)) };
     }).filter((entry) => entry.quantity > 0);
     // 整单发货/快递直达同样发完剩余全部：箱数按合箱后的箱唛张数对齐。
     const shipmentsCount = Number((database.prepare('SELECT COUNT(*) AS count FROM shipments WHERE order_id = ?').get(orderId) as { count?: unknown } | undefined)?.count ?? 0);
@@ -3732,7 +3760,7 @@ export class DatabaseRepositories {
         specification: String(item.specification ?? ''),
         packCount,
         quantity: entry.quantity,
-        boxes: Math.max(1, Math.ceil(entry.quantity / packCount)),
+        boxes: Number(item.is_accessory ?? 0) === 1 ? 0 : Math.max(1, Math.ceil(entry.quantity / packCount)),
         remainingAfter: remaining - entry.quantity,
         remark: String(item.remark ?? ''),
         sortOrder: items.length,
@@ -3827,7 +3855,7 @@ export class DatabaseRepositories {
           if (!Number.isSafeInteger(quantity) || quantity <= 0) throw new Error(`订单 ${order.order_no} 的「${String(item.name ?? '')}」发货数量必须大于 0`);
           if (quantity > remaining) throw new Error(`订单 ${order.order_no} 的「${String(item.name ?? '')}」最多还能发 ${remaining}`);
           const packCount = Math.max(1, Number(item.pack_count ?? 1));
-          selected.push({ item, quantity, boxes: Math.max(1, Math.ceil(quantity / packCount)), remainingAfter: remaining - quantity });
+          selected.push({ item, quantity, boxes: Number(item.is_accessory ?? 0) === 1 ? 0 : Math.max(1, Math.ceil(quantity / packCount)), remainingAfter: remaining - quantity });
         });
         if (!selected.length) throw new Error(`订单 ${order.order_no} 没有选择发货产品`);
         const previousShipments = Number((database.prepare('SELECT COUNT(*) AS count FROM shipments WHERE order_id = ?').get(entry.orderId) as { count?: unknown } | undefined)?.count ?? 0);

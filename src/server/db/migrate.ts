@@ -8,7 +8,7 @@ import { formatCartonLabelRemarkLines } from '../../shared/carton-label-remark.j
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 81;
+const CURRENT_SCHEMA_VERSION = 82;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2353,6 +2353,41 @@ function migrateVersionEightyOne(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '81', now);
 }
 
+/**
+ * 套装组成（BOM）与订单行组件展开：
+ * - product_components / customer_product_components：一套产品里包含哪些组件、每套几件、关联哪个系统产品；
+ * - order_items.bundle_group_key / bundle_per_unit：组件行写主行所属套装组标识（非空即组件行）+ 每套数量，
+ *   组件行单价与成本记 0（金额、毛利仍算在主行上），is_accessory=1 并入主箱唛，备货按组件供应商与规格分别确认。
+ */
+function migrateVersionEightyTwo(database: DatabaseSync, now: string): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS product_components (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      name TEXT NOT NULL DEFAULT '',
+      specification TEXT NOT NULL DEFAULT '',
+      quantity_per_unit INTEGER NOT NULL DEFAULT 1 CHECK (quantity_per_unit > 0),
+      system_product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_product_components_product ON product_components(product_id, sort_order, id);
+
+    CREATE TABLE IF NOT EXISTS customer_product_components (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      customer_product_id INTEGER NOT NULL REFERENCES customer_products(id) ON DELETE CASCADE,
+      name TEXT NOT NULL DEFAULT '',
+      specification TEXT NOT NULL DEFAULT '',
+      quantity_per_unit INTEGER NOT NULL DEFAULT 1 CHECK (quantity_per_unit > 0),
+      system_product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS idx_customer_product_components_cp ON customer_product_components(customer_product_id, sort_order, id);
+  `);
+  addColumnIfMissing(database, 'order_items', 'bundle_group_key', "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing(database, 'order_items', 'bundle_per_unit', 'INTEGER NOT NULL DEFAULT 0');
+  upsertSetting(database, 'schema_version', '82', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2643,6 +2678,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventyNine(transactionDatabase, now);
     migrateVersionEighty(transactionDatabase, now);
     migrateVersionEightyOne(transactionDatabase, now);
+    migrateVersionEightyTwo(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

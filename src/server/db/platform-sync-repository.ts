@@ -298,6 +298,21 @@ export class PlatformSyncRepository {
       .run(productId, specId, title, specification, systemProductId, timestamp, timestamp);
   }
 
+  /** 手动补关联订单行时：写商品级关联供新商品默认，但只给尚未关联系统产品的 SKU 赋值，不动已人工指定的其它规格。 */
+  linkProductToSystemIfUnassigned(productId: string, systemProductId: number): void {
+    const timestamp = new Date().toISOString();
+    this.database
+      .prepare(`
+        INSERT INTO platform_product_links (product_id, system_product_id, updated_at)
+        VALUES (?, ?, ?)
+        ON CONFLICT(product_id) DO UPDATE SET system_product_id = excluded.system_product_id, updated_at = excluded.updated_at
+      `)
+      .run(productId, systemProductId, timestamp);
+    this.database
+      .prepare('UPDATE platform_product_skus SET system_product_id = ?, updated_at = ? WHERE product_id = ? AND (system_product_id IS NULL OR system_product_id = 0)')
+      .run(systemProductId, timestamp, productId);
+  }
+
   /** 商品级关联：写入 platform_product_links 并镜像到该商品全部规格（与商品管理口径一致）。 */
   linkProductToSystem(productId: string, systemProductId: number): void {
     const timestamp = new Date().toISOString();

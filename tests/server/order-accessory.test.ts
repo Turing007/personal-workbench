@@ -132,41 +132,40 @@ describe('随主机配件：箱唛重排与备货卡片', () => {
     expect(orderStatus(database, created.id)).toBe('pending_packing');
   });
 
-  it('勾选配件后所有配件集中进单独「配件」卡片，不混入各供应商卡片', async () => {
+  it('勾选配件的备货归组按产品自身供应商走（只影响箱唛不占箱号，不影响备货找谁买），未关联产品的配件仍进配件卡片', async () => {
     const { app, database } = await testApp();
     const mainId = await createProduct(app, '棘轮扳手', '甲供', 'MAIN-2');
     const socketId = await createProduct(app, '套筒10件套', '乙供', 'SOCK-2');
-    const chargerId = await createProduct(app, '充电器', '丙供', 'CHG-2');
     const created = await createOrder(app, 'SO-ACC-2', [
       { productId: mainId, name: '棘轮扳手', sku: 'MAIN-2', specification: '牧田脚', packCount: 10, quantity: 2, unitPriceCents: 1000 },
       { productId: socketId, name: '套筒10件套', sku: 'SOCK-2', specification: '牧田脚', packCount: 10, quantity: 2, unitPriceCents: 500, isAccessory: true },
-      { productId: chargerId, name: '充电器', sku: 'CHG-2', specification: '牧田脚', packCount: 10, quantity: 1, unitPriceCents: 300, isAccessory: true },
+      { name: '无品牌充电器', specification: '牧田脚', packCount: 1, quantity: 1, unitPriceCents: 300, isAccessory: true },
     ]);
     const prep = await preparation(app);
     expect(prep.groups.map((group) => [group.kind, group.title])).toEqual([
       ['supplier', '甲供'],
+      ['supplier', '乙供'],
       ['accessory', '配件'],
-    ]);
-    expect(prep.supplierCount).toBe(1);
-    const supplierGroup = prep.groups.find((group) => group.kind === 'supplier')!;
+    ].sort((a, b) => a[0] === 'supplier' && b[0] === 'supplier' ? String(a[1]).localeCompare(String(b[1]), 'zh-Hans-CN') : (a[0] === 'supplier' ? -1 : b[0] === 'supplier' ? 1 : 0)));
+    expect(prep.supplierCount).toBe(2);
+    const supplierGroup = prep.groups.find((group) => group.title === '甲供')!;
     expect(supplierGroup.items.map((item: Record<string, unknown>) => item.displayName)).toEqual(['棘轮扳手']);
     const accessoryGroup = prep.groups.find((group) => group.kind === 'accessory')!;
     expect(accessoryGroup.items.map((item: Record<string, unknown>) => [item.displayName, item.quantity])).toEqual([
-      ['套筒10件套', 2],
-      ['充电器', 1],
+      ['无品牌充电器', 1],
     ]);
 
     const confirmedSocket = await authInject(app, {
       method: 'POST',
       url: '/api/stock/item-confirm',
-      payload: { date: 'all', supplier: '配件', displayName: '套筒10件套', specification: '牧田脚', quantity: 2 },
+      payload: { date: 'all', supplier: '乙供', displayName: '套筒10件套', specification: '牧田脚', quantity: 2 },
     });
     expect(confirmedSocket.statusCode, confirmedSocket.body).toBe(201);
     expect(confirmedSocket.json().data.advancedOrderIds).toEqual([]);
     const confirmedCharger = await authInject(app, {
       method: 'POST',
       url: '/api/stock/item-confirm',
-      payload: { date: 'all', supplier: '配件', displayName: '充电器', specification: '牧田脚', quantity: 1 },
+      payload: { date: 'all', supplier: '配件', displayName: '无品牌充电器', specification: '牧田脚', quantity: 1 },
     });
     expect(confirmedCharger.statusCode, confirmedCharger.body).toBe(201);
     const confirmedMain = await authInject(app, {

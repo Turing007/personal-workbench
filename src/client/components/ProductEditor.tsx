@@ -15,6 +15,7 @@ import { BATTERY_VOLTAGE_OPTIONS, DEFAULT_BATTERY_VOLTAGE, type BatteryVoltage }
 import Modal from './Modal';
 import AttachmentNameEditor from './AttachmentNameEditor';
 import PackagingTable from './PackagingTable';
+import ProductComponentsEditor from './ProductComponentsEditor';
 import PurchaseQuotesTable from './PurchaseQuotesTable';
 import { blankPackagingRow } from '../packaging-preset';
 import { orderCategoriesWithSuggestion, suggestProductCategory } from '../product-category-suggest';
@@ -23,6 +24,7 @@ import type { PackagingPreset } from '../../shared/packaging-presets';
 import type { ProductStatus } from '../../shared/product-status';
 import type { ProductPurchaseQuote } from '../../shared/product-purchase-quotes';
 import { blankPurchaseQuote } from '../../shared/product-purchase-quotes';
+import type { ProductComponentInput } from '../../shared/product-components';
 
 export interface ProductRecord extends CustomerProduct {
   category: string;
@@ -50,6 +52,8 @@ export interface ProductRecord extends CustomerProduct {
   accessoryPricesCustomized?: boolean;
   /** 客户端会话标记：本次编辑里增/删/改过配件清单，保存产品时才会固化。 */
   accessoryPricesTouched?: boolean;
+  /** 套装组成（组件备货清单）；服务端回显时可能带展示辅助字段。 */
+  components?: ProductComponentInput[];
   attachments: ProductAttachment[];
   /** 落库时间，由服务端 products 表带回；产品库列表按 updatedAt 倒序展示。 */
   createdAt?: string;
@@ -628,6 +632,7 @@ export default function ProductEditor({ open, product, copyMode = false, showPar
         <label className="label">备注<textarea className="textarea" rows={6} value={draft.remark ?? ''} onChange={(event) => set('remark', event.target.value)} /></label>
       </div>
       <PackagingTable collapsible value={draft.packaging} onChange={(packaging: PackagingOption[]) => set('packaging', packaging)} presets={packagingPresets} activeCategories={activeProductCategories} onManagePresets={onManagePresets} />
+      <ProductComponentsEditor value={draft.components ?? []} onChange={(components) => set('components', components)} disabled={saving} />
       <ImagePasteUpload label="产品图片与资料图" value={draft.images} onChange={(images) => set('images', images)} multiple showNotes sortable compact selectable categories={PRODUCT_IMAGE_CATEGORY_OPTIONS} />
       <ProductVideoSection value={draft.videos ?? []} onChange={(videos) => set('videos', videos)} />
       <ProductAttachments value={draft.attachments ?? []} onChange={(attachments) => set('attachments', attachments)} />

@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import sharp from 'sharp';
 import type { DatabaseRepositories, PackagingInput, ProductImportInput, ProductInput } from '../db/repositories.js';
 import { normalizeProductStatus } from '../../shared/product-status.js';
+import { normalizeProductComponents } from '../../shared/product-components.js';
 import { normalizeBatteryVoltage } from '../../shared/battery-voltage.js';
 import { FileStore, FileStoreError } from '../files/file-store.js';
 import {
@@ -321,6 +322,7 @@ function parseProductInput(value: unknown): ProductInput {
     purchaseQuotes: Array.isArray(body.purchaseQuotes) ? body.purchaseQuotes : undefined,
     // 配件与价格同理：没带保持原样，带了整体覆盖（空数组=清空）。
     accessoryPrices: Array.isArray(body.accessoryPrices) ? body.accessoryPrices : undefined,
+    ...(Array.isArray(body.components) ? { components: normalizeProductComponents(body.components) } : {}),
     packaging: parsePackaging(body.packaging),
   };
 }

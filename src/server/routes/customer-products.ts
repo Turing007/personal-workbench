@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { CustomerProductBatchSaveInput, CustomerProductSaveInput } from '../../shared/customers.js';
+import { normalizeProductComponents } from '../../shared/product-components.js';
 import type { CustomerProductAttachment } from '../../shared/customers.js';
 import type { CustomerProductAttachmentCategory } from '../../shared/customers.js';
 import {
@@ -117,6 +118,7 @@ function parseProductInput(value: unknown): CustomerProductSaveInput {
     remark: body.remark as string | undefined,
     labelRequirement: body.labelRequirement as string | undefined,
     isAccessory: typeof body.isAccessory === 'boolean' ? body.isAccessory : undefined,
+    ...(Array.isArray(body.components) ? { components: normalizeProductComponents(body.components) } : {}),
     stickerEnabled: body.stickerEnabled as boolean | undefined,
     stickerPerSheet: body.stickerPerSheet as number | undefined,
     packaging: body.packaging as CustomerProductSaveInput['packaging'],

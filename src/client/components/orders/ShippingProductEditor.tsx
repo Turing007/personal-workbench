@@ -26,7 +26,7 @@ export default function ShippingProductEditor({ orderNo, items, quantities, onQu
       {items.map((item) => {
         const remaining = remainingQuantity(item);
         const quantity = Math.min(remaining, Math.max(0, Math.trunc(Number(quantities[item.id] ?? 0) || 0)));
-        const boxes = boxesForQuantity(quantity, item.packSize);
+        const boxes = item.isAccessory ? 0 : boxesForQuantity(quantity, item.packSize);
         const imageUrl = productImageUrl(item);
         return <div className="order-shipping-item" key={item.id}>
           <span className="order-shipping-item-thumb" {...bind(imageUrl, item.name || '产品')}>

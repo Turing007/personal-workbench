@@ -102,14 +102,19 @@ export function boxesForOrderSelection(
   entries: readonly ShippingBoxEntry[],
   options: { labelBoxes?: number | null; labelTotalQuantity?: number | null } = {},
 ): number {
-  const naive = entries.reduce(
-    (sum, entry) => sum + boxesForQuantity(entry.quantity, Number(entry.item.packSize ?? 1) || 1),
-    0,
-  );
+  // 随主机配件/套装组件行不占箱号：只要本次有主产品一起发，箱数只按主产品行算；
+  // 纯配件发货时仍按配件行折算，避免算出 0 箱发不出去。
+  const hasMain = entries.some((entry) => !(entry.item as { isAccessory?: boolean }).isAccessory && entry.quantity > 0);
+  const boxesOf = (entry: ShippingBoxEntry) => (hasMain && (entry.item as { isAccessory?: boolean }).isAccessory)
+    ? 0
+    : boxesForQuantity(entry.quantity, Number(entry.item.packSize ?? 1) || 1);
+  const qtyOf = (value: number) => value;
+  void qtyOf;
+  const naive = entries.reduce((sum, entry) => sum + boxesOf(entry), 0);
   if (naive <= 0) return 0;
-  const remainingTotal = entries.reduce((sum, entry) => sum + remainingQuantity(entry.item), 0);
+  const remainingTotal = entries.reduce((sum, entry) => sum + ((hasMain && (entry.item as { isAccessory?: boolean }).isAccessory) ? 0 : remainingQuantity(entry.item)), 0);
   const selectedTotal = entries.reduce(
-    (sum, entry) => sum + Math.max(0, Math.trunc(Number(entry.quantity) || 0)),
+    (sum, entry) => sum + ((hasMain && (entry.item as { isAccessory?: boolean }).isAccessory) ? 0 : Math.max(0, Math.trunc(Number(entry.quantity) || 0))),
     0,
   );
   const labelBoxes = Math.max(0, Math.trunc(Number(options.labelBoxes ?? 0) || 0));

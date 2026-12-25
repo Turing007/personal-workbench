@@ -478,15 +478,16 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
     const accessory = Number(row.is_accessory ?? 0) === 1;
     const linked = row.product_id != null;
     const manualSupplier = String(row.stock_supplier ?? '').trim();
+    // 备货归组按供应商走（随主机配件只影响箱唛，不影响货从哪家供应商来）：
+    // 1) 备货页手动指定的临时供应商最优先；2) 关联了系统产品且有供应商 → 对应供应商卡片；
+    // 3) 关联了系统产品但没填供应商 → 未填供应商；4) 没关联系统产品：配件进「配件」卡片，其余进「未关联产品」。
     const manualApplies = manualSupplier !== '' && (accessory || !linked);
-    const supplier = manualApplies ? manualSupplier : (!accessory && linked ? String(row.product_supplier ?? '').trim() : '');
+    const supplier = manualApplies ? manualSupplier : (linked ? String(row.product_supplier ?? '').trim() : '');
     const kind: StockPreparationGroupKind = manualApplies
       ? 'supplier'
-      : accessory
-        ? 'accessory'
-        : !linked
-          ? 'unlinked'
-          : supplier ? 'supplier' : 'missing-supplier';
+      : !linked
+        ? (accessory ? 'accessory' : 'unlinked')
+        : supplier ? 'supplier' : 'missing-supplier';
     const title = kind === 'accessory'
       ? ACCESSORY_GROUP_TITLE
       : kind === 'unlinked' ? UNLINKED_GROUP_TITLE : kind === 'missing-supplier' ? MISSING_SUPPLIER_GROUP_TITLE : supplier;
@@ -499,13 +500,29 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
 
     // 手动指定供应商后优先显示报供产品名；配件仍按订单行品名集中列在「配件」卡片里，其余按报供名称。
     const manualName = manualApplies ? String(row.stock_supplier_product_name ?? '').trim() : '';
-    const displayName = manualName || (kind === 'accessory'
+    const rawDisplayName = manualName || (kind === 'accessory'
       ? (String(row.item_name ?? '').trim() || pickDisplayName(row))
       : pickDisplayName(row));
-    // 供应商分组内按品名合并（规格在括号里分行列出并累加）；未关联组保留按客户产品/手填行分开，便于逐条补关联。
+    // 默认仍按报供品名聚合（同系统产品若指定了不同报供名则分开报货）。
+    // 特例：当组内同时存在「人工指定了报供名的行」与「同系统产品的未指定报供名行（如套装自动展开的组件行）」时，
+    // 组件行并入人工指定的品名项，保证「自带 2 电 + 额外 1 电」显示在同一品名同一规格下。
+    let itemKeyName = rawDisplayName;
+    if (kind !== 'unlinked' && !manualApplies && linked) {
+      const manualSib = rows.find((other) => (
+        Number(other.order_item_id) !== Number(row.order_item_id)
+        && Number(other.product_id ?? 0) === Number(row.product_id)
+        && (String(other.product_supplier ?? '').trim() === title || (String(other.stock_supplier ?? '').trim() === title && String(other.stock_supplier ?? '').trim() !== ''))
+        && String(other.stock_supplier ?? '').trim() !== ''
+      ));
+      if (manualSib) {
+        itemKeyName = String(manualSib.stock_supplier_product_name ?? '').trim() || rawDisplayName;
+      }
+    }
     const itemKey = `${groupKey}\u0000${kind === 'unlinked'
       ? row.customer_product_id != null ? `cp${row.customer_product_id}` : `oi${row.order_item_id}`
-      : `name:${displayName}`}`;
+      : `name:${itemKeyName}`}`;
+    const finalDisplayName = itemKeyName;
+    const displayName = finalDisplayName;
     let item = itemsByKey.get(itemKey);
     if (!item) {
       item = {
@@ -523,8 +540,12 @@ export function buildPreparation(rows: StockPreparationRow[], date: string | nul
       };
       itemsByKey.set(itemKey, item);
       group.items.push(item);
-    } else if (manualApplies) {
-      item.manual = true;
+    } else {
+      if (manualApplies) {
+        // 已有项若还没有人工指定名称，采用后来遇到的人工报供名称；已有则保持首次。
+        item.manual = true;
+      }
+      // 名称冲突时优先用客户产品/人工报供名称（更贴近报给供应商的叫法），并跟随该供应商下更常见的报供名。
     }
 
     // 备货表只显示剩余待备数量：已确认的部分离开卡片。

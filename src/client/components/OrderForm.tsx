@@ -1,8 +1,9 @@
 import { BookmarkPlus, Calculator, Download, ExternalLink, FileText, Library, Plus, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ClipboardEvent as ReactClipboardEvent, MouseEvent as ReactMouseEvent } from 'react';
-import { addCustomerAddress, getNextOrderNumber, deleteOrderDetailImage, getOrderItemImages, getProducts, getProductsByIds, importCustomerProductWithInput, uploadCustomerProductAttachment, uploadCustomerProductImage } from '../api';
+import { addCustomerAddress, getNextOrderNumber, deleteOrderDetailImage, getOrderItemImages, getCustomerProductDetail, getProducts, getProductsByIds, importCustomerProductWithInput, uploadCustomerProductAttachment, uploadCustomerProductImage } from '../api';
 import OrderItemImageBox from './orders/OrderItemImageBox';
+import { buildComponentDraftItems, isBundleComponent, makeBundleGroupKey, reconcileBundleItems, replaceItemBundleComponents, type ResolvedComponentLine } from '../../shared/product-components';
 import { LOGISTICS_METHOD_LABELS, LOGISTICS_METHOD_OPTIONS, normalizeLogisticsMethod } from '../../shared/logistics-method';
 import { canPickFilesNatively, pickFilesNatively } from '../app-bridge';
 import { CONTRACT_PICKER_ACCEPT, normalizeUploadContract, SUPPORTED_CONTRACT_HINT } from '../contract-mime';
@@ -104,7 +105,11 @@ export interface OrderItemDraft {
   /** 随主机配件（电池/充电器等）：不单独打箱唛、不占箱号。 */
   isAccessory?: boolean;
   /** 需备货开关：true 进备货表 / false 有库存直发；未设置视为 true。 */
-  needsStock?: boolean;  customerProductAttachments?: CustomerProductAttachment[];
+  needsStock?: boolean;
+  /** 套装组标识：主行与同组组件行共享同一个 key；空/undefined 表示普通非套装行。 */
+  bundleGroupKey?: string;
+  /** 组件行每套包含数量（>0 表示套装组件行，价格与成本都记在所属主行）；主行和普通行为 0。 */
+  bundlePerUnit?: number;  customerProductAttachments?: CustomerProductAttachment[];
   packaging?: PackagingOption[];
 }
 
@@ -512,7 +517,72 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
     // 临时客户不能挂客户产品（服务端按客户归属校验），切到临时时解除行的客户产品关联，保留系统产品引用。
     items: current.items.map((item) => ({ ...item, customerProductId: null })),
   }));
-  const selectProduct = (product: CustomerProductRecord) => setDraft((current) => ({ ...current, items: [makeItem(product), ...current.items] }));
+  const resolveComponentLines = (raw: ReadonlyArray<{ name?: string; specification?: string; quantityPerUnit: number; systemProductId?: number | null }>): ResolvedComponentLine[] => {
+    const sysList = availableSystemProducts as Array<{ id: number | string; name?: string; sku?: string; specification?: string }>;
+    return raw.map((component) => {
+      const sys = component.systemProductId != null
+        ? sysList.find((item) => Number(item.id) === Number(component.systemProductId))
+        : undefined;
+      return {
+        name: (component.name ?? '').trim() || String(sys?.name ?? '组件'),
+        sku: String(sys?.sku ?? ''),
+        specification: String(component.specification ?? '').trim() || String(sys?.specification ?? ''),
+        quantityPerUnit: Math.max(1, Math.trunc(Number(component.quantityPerUnit) || 1)),
+        productId: component.systemProductId ?? (sys ? Number(sys.id) : null),
+      };
+    });
+  };
+
+  const selectProduct = (product: CustomerProductRecord) => {
+    const main = makeItem(product);
+    const components = (product.effectiveComponents?.length ? product.effectiveComponents : product.components) ?? [];
+    if (!components.length || product.isAccessory) {
+      setDraft((current) => ({ ...current, items: [main, ...current.items] }));
+      return;
+    }
+    const groupKey = makeBundleGroupKey();
+    const mainWithKey: OrderItemDraft = { ...main, bundleGroupKey: groupKey, bundlePerUnit: 0 };
+    const compLines = resolveComponentLines(components);
+    const compDrafts = buildComponentDraftItems(mainWithKey, compLines, groupKey, () => 'item-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+    setDraft((current) => ({ ...current, items: [mainWithKey, ...compDrafts, ...current.items] }));
+  };
+
+  const expandExistingItemComponents = async (itemId: string) => {
+    const target = draft.items.find((item) => item.id === itemId);
+    if (!target || isBundleComponent(target) || itemsLocked) return;
+    try {
+      let components: Array<{ name: string; specification?: string; quantityPerUnit: number; systemProductId?: number | null }> = [];
+      if (target.customerProductId) {
+        const cp = await getCustomerProductDetail(target.customerProductId);
+        components = (cp.effectiveComponents?.length ? cp.effectiveComponents : cp.components) ?? [];
+      } else if (target.productId) {
+        const [detail] = await getProductsByIds([Number(target.productId)]);
+        components = (detail?.components as Array<{ name: string; specification?: string; quantityPerUnit: number; systemProductId?: number | null }> | undefined) ?? [];
+      }
+      if (!components.length) {
+        onNotify?.('该产品（含关联系统产品）还没有配置套装组成，可在产品库或客户产品库里添加', 'info');
+        return;
+      }
+      const oldGroup = target.bundleGroupKey ?? '';
+      const groupKey = makeBundleGroupKey();
+      const updatedMain: OrderItemDraft = { ...target, bundleGroupKey: groupKey, bundlePerUnit: 0 };
+      const compDrafts = buildComponentDraftItems(updatedMain, resolveComponentLines(components), groupKey, () => 'item-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+      void oldGroup;
+      setDraft((current) => ({ ...current, items: replaceItemBundleComponents(current.items, itemId, groupKey, compDrafts) }));
+      onNotify?.('已按套装组成展开 ' + components.length + ' 个组件行，保存订单后生效', 'success');
+    } catch (reason) {
+      onNotify?.((reason as { message?: string })?.message ?? '读取套装组成失败', 'error');
+    }
+  };
+
+  const removeItemRow = (itemId: string) => {
+    setDraft((current) => {
+      if (!isBundleComponent(current.items.find((entry) => entry.id === itemId) ?? {})) {
+        return { ...current, items: reconcileBundleItems(current.items, { removedIds: new Set([itemId]) }) };
+      }
+      return { ...current, items: current.items.filter((entry) => entry.id !== itemId) };
+    });
+  };
   const selectSystemProduct = async (selection: LibraryProductSelection) => {
     const { product, image } = selection;
     let detail: Awaited<ReturnType<typeof getProductsByIds>>[number] | undefined;
@@ -545,7 +615,15 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       isAccessory: false,
       packaging: detail?.packaging?.length ? detail.packaging : undefined,
     };
-    setDraft((current) => ({ ...current, items: [newItem, ...current.items] }));
+    const components = (detail?.components ?? []) as Array<{ name: string; specification?: string; quantityPerUnit: number; systemProductId?: number | null }>;
+    if (components.length) {
+      const groupKey = makeBundleGroupKey();
+      const mainWithKey: OrderItemDraft = { ...newItem, bundleGroupKey: groupKey, bundlePerUnit: 0 };
+      const compDrafts = buildComponentDraftItems(mainWithKey, resolveComponentLines(components), groupKey, () => 'item-' + Date.now() + '-' + Math.random().toString(16).slice(2));
+      setDraft((current) => ({ ...current, items: [mainWithKey, ...compDrafts, ...current.items] }));
+    } else {
+      setDraft((current) => ({ ...current, items: [newItem, ...current.items] }));
+    }
     setSystemPickerOpen(false);
   };
   /** 系统产品行转存客户产品：用当前行数据预填完整编辑器，保存后挂接本行。 */
@@ -636,14 +714,22 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
       return next;
     });
   };
-  const updateItem = (id: string, patch: Partial<OrderItemDraft>) => setDraft((current) => ({ ...current, items: current.items.map((item) => {
-    if (item.id !== id) return item;
-    const quantity = patch.quantity ?? item.quantity;
-    const packSize = patch.packSize ?? item.packSize;
-    const unitPriceCents = patch.unitPriceCents ?? item.unitPriceCents ?? 0;
-    const packaging = patch.packSize === undefined ? item.packaging : (item.packaging ?? []).map((pack, index) => index === 0 ? { ...pack, packSize } : pack);
-    return { ...item, ...patch, packaging, unitPriceCents, amountCents: calculateOrderLineAmountCents({ quantity, unitPriceCents }), boxes: calculateOrderBoxes(quantity, packSize) };
-  }) }));
+  const updateItem = (id: string, patch: Partial<OrderItemDraft>) => setDraft((current) => {
+    const target = current.items.find((item) => item.id === id);
+    const prevQty = target?.quantity;
+    const mapped = current.items.map((item) => {
+      if (item.id !== id) return item;
+      const quantity = patch.quantity ?? item.quantity;
+      const packSize = patch.packSize ?? item.packSize;
+      const unitPriceCents = isBundleComponent(item) ? 0 : (patch.unitPriceCents ?? item.unitPriceCents ?? 0);
+      const packaging = isBundleComponent(item) || patch.packSize === undefined ? item.packaging : (item.packaging ?? []).map((pack, index) => index === 0 ? { ...pack, packSize } : pack);
+      return { ...item, ...patch, packaging, unitPriceCents, amountCents: calculateOrderLineAmountCents({ quantity, unitPriceCents }), boxes: calculateOrderBoxes(quantity, packSize) };
+    });
+    const items = patch.quantity !== undefined && target && !isBundleComponent(target)
+      ? reconcileBundleItems(mapped, { changedMainId: id, prevMainQuantity: prevQty })
+      : mapped;
+    return { ...current, items };
+  });
   const openNewProduct = () => setNewProductDraft({});
   /** 添加一行自由填写的临时产品（配件、耗材等不在产品库中的物品），排在最上面。 */
   const addTemporaryItem = () => setDraft((current) => ({ ...current, items: [makeTemporaryItem(), ...current.items] }));
@@ -780,9 +866,13 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
         return setError(`收款金额不能超过订单应收 ¥${(receivableCents / 100).toFixed(2)}`);
       }
     }
+    const sanitizedItems = draft.items.map((item) => isBundleComponent(item)
+      ? { ...item, unitPriceCents: 0, amountCents: 0, isAccessory: true, quantity: Math.max(1, Math.trunc(item.quantity)) }
+      : item);
     setError('');
     onSubmit({
       ...draft,
+      items: sanitizedItems,
       amount: calculatedAmount,
       shippingCents,
       ...(isOnlineNewOrder ? {
@@ -926,7 +1016,8 @@ export default function OrderForm({ value, defaultChannel = 'offline', customers
               : draft.customerId == null && (draft.customerName ?? '').trim()
                 ? <div style={{ padding: 14, border: '1px dashed var(--color-border-control)', borderRadius: 'var(--radius-ui)', color: 'var(--color-text-muted)', textAlign: 'center', fontSize: 12 }}>临时客户暂不能用客户产品库，可从系统产品库选品，或点击「添加临时产品」手填；转正后可存入客户产品库。</div>
                 : <CustomerProductPicker customerId={draft.customerId ?? null} onSelect={selectProduct} onAddNew={onSaveCustomerProduct && draft.customerId ? openNewProduct : undefined} />}
-            <div className={itemsLocked ? 'order-items-locked' : undefined} style={{ display: 'grid', gap: 7 }}>{draft.items.length > 0 && <div className="order-items-head"><span>品名</span><span>SKU</span><span>规格</span><span>数量</span><span>装箱数</span><span>箱数</span><span>单价（元）</span><span>金额</span><span /></div>}{draft.items.map((item) => <div key={item.id} className="order-item-card">{isTemporaryItem(item) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: 'var(--color-text-muted)', fontSize: 10.5 }}><span style={{ padding: '1px 6px', border: '1px solid var(--color-warning-border)', borderRadius: 999, background: 'var(--color-warning-soft)', color: 'var(--color-warning-text)', fontWeight: 600 }}>临时产品</span><span>不入产品库，仅保存在本订单</span></div>}<div className="order-item-row"><label className="order-item-cell is-name"><small>品名</small><span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><OrderItemImageBox imagePath={item.imageRelativePath} pendingFile={item.pendingImageFile} alt={item.name} disabled={itemsLocked} onPick={(file) => pickItemImage(item.id, file)} onClear={() => clearItemImage(item.id)} /><input aria-label="订单产品品名" value={item.name} onChange={(event) => updateItem(item.id, { name: event.target.value })} placeholder={isTemporaryItem(item) ? '输入品名（配件、耗材等）' : undefined} style={{ ...controlStyle, flex: 1, minWidth: 0 }} /></span></label><label className="order-item-cell is-sku"><small>SKU</small><input aria-label="订单产品SKU" value={item.sku} onChange={(event) => updateItem(item.id, { sku: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-spec"><small>规格</small><input aria-label="订单产品规格" value={item.specification} onChange={(event) => updateItem(item.id, { specification: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-qty"><small>数量</small><NumberField min={1} integer ariaLabel="订购数量" value={item.quantity} onChange={(next) => updateItem(item.id, { quantity: next })} style={controlStyle} /></label><label className="order-item-cell is-pack"><small>装箱数</small><NumberField min={1} integer ariaLabel="订单装箱数" value={item.packSize} onChange={(next) => updateItem(item.id, { packSize: next })} style={controlStyle} /></label><span className="order-item-cell is-boxes"><small>箱数</small><strong>{item.boxes}</strong></span><label className="order-item-cell is-price"><small>单价（元）</small><input type="number" min="0" step="0.01" inputMode="decimal" aria-label="订单产品单价" value={priceInputValue(item)} onChange={(event) => changePriceInput(item.id, event.target.value)} onBlur={() => commitPriceInput(item)} style={controlStyle} /></label><span className="order-item-cell is-amount"><small>金额</small><strong>¥ {((item.amountCents ?? calculateOrderLineAmountCents({ quantity: item.quantity, unitPriceCents: item.unitPriceCents ?? 0 })) / 100).toFixed(2)}</strong></span><button type="button" className="order-item-cell is-remove" title="删除产品" onClick={() => update('items', draft.items.filter((entry) => entry.id !== item.id))} style={{ border: 0, background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer' }}><Trash2 size={14} /></button></div><div className="order-item-label-remark" style={{ display: 'grid', gap: 4, padding: '6px 8px', borderLeft: '3px solid var(--color-accent)', background: 'var(--color-accent-soft)', color: 'var(--color-text-secondary)', fontSize: 11 }}><label style={{ display: 'grid', gap: 3 }}><strong style={{ color: 'var(--color-accent)' }}>产品备注（印在箱面上）</strong><input className="is-label-requirement" aria-label="产品备注" maxLength={300} value={item.labelRequirement ?? ''} onChange={(event) => updateItem(item.id, { labelRequirement: event.target.value })} placeholder="如：外箱贴条码箱唛、机器套气泡袋（留空则不印备注）" style={{ ...controlStyle, fontSize: 11, padding: '5px 8px' }} /></label>{item.remark.trim() && <div style={{ display: 'grid', gap: 2 }}><strong style={{ color: 'var(--color-text-muted)' }}>内部备注（不打印）</strong><span style={{ whiteSpace: 'pre-wrap' }}>{item.remark}</span></div>}{item.customerProductAttachments?.length ? <span>附件已带入订单：{item.customerProductAttachments.map((attachment) => `${attachment.originalName}`).join('；')}</span> : null}</div><div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '2px 0' }}><label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--color-text-secondary)', fontSize: 11, cursor: 'pointer' }}><input type="checkbox" checked={Boolean(item.isAccessory)} onChange={(event) => updateItem(item.id, { isAccessory: event.target.checked })} />随主机配件（不单独打箱唛）</label><label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--color-text-secondary)', fontSize: 11, cursor: 'pointer' }} title="勾选进备货表；取消勾选表示有库存、跳过备货直接发货"><input type="checkbox" checked={item.needsStock !== false} onChange={(event) => updateItem(item.id, { needsStock: event.target.checked })} />需备货（取消=有库存直发）</label></div>{item.productId && !item.customerProductId && <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>{draft.customerId ? <button type="button" title="打开完整编辑器，保存后挂接本行" onClick={() => openSaveToLibrary(item)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-accent-soft)', color: 'var(--color-accent)', padding: '4px 9px', cursor: 'pointer', fontSize: 11 }}><BookmarkPlus size={13} />存入客户产品库</button> : <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>转正后可存入客户产品库</span>}</div>}</div>)}{!draft.items.length && <div style={{ padding: 25, textAlign: 'center', color: 'var(--color-text-muted)', fontSize: 12 }}>从上方客户产品库或系统产品库选择产品，或点击「添加临时产品」手填</div>}<div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 10px', borderTop: '1px solid var(--color-border)', background: 'var(--color-surface-subtle)', color: 'var(--color-text-secondary)', fontSize: 12 }}><span>产品合计</span><strong style={{ color: 'var(--color-accent)', fontSize: 13 }}>¥ {productAmount}</strong><label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>运费（元）{!shippingOverridden && <small style={{ color: 'var(--color-accent)' }}>自动</small>}<input type="text" inputMode="decimal" aria-label="订单运费" value={shippingInput} onChange={(event) => updateShippingInput(event.target.value)} onBlur={commitShippingInput} style={{ ...controlStyle, width: 92 }} /></label><span>订单金额</span><strong style={{ color: 'var(--color-accent)', fontSize: 14 }}>¥ {calculatedAmount}</strong></div></div>
+            <div className={itemsLocked ? 'order-items-locked' : undefined} style={{ display: 'grid', gap: 7 }}>{draft.items.length > 0 && <div className="order-items-head"><span>品名</span><span>SKU</span><span>规格</span><span>数量</span><span>装箱数</span><span>箱数</span><span>单价（元）</span><span>金额</span><span /></div>}{draft.items.map((item) => <div key={item.id} className="order-item-card">{isTemporaryItem(item) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', color: 'var(--color-text-muted)', fontSize: 10.5 }}><span style={{ padding: '1px 6px', border: '1px solid var(--color-warning-border)', borderRadius: 999, background: 'var(--color-warning-soft)', color: 'var(--color-warning-text)', fontWeight: 600 }}>临时产品</span><span>不入产品库，仅保存在本订单</span></div>}<div className="order-item-row"><label className="order-item-cell is-name"><small>品名</small><span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}><OrderItemImageBox imagePath={item.imageRelativePath} pendingFile={item.pendingImageFile} alt={item.name} disabled={itemsLocked} onPick={(file) => pickItemImage(item.id, file)} onClear={() => clearItemImage(item.id)} /><input aria-label="订单产品品名" value={item.name} onChange={(event) => updateItem(item.id, { name: event.target.value })} placeholder={isTemporaryItem(item) ? '输入品名（配件、耗材等）' : undefined} style={{ ...controlStyle, flex: 1, minWidth: 0 }} /></span></label><label className="order-item-cell is-sku"><small>SKU</small><input aria-label="订单产品SKU" value={item.sku} onChange={(event) => updateItem(item.id, { sku: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-spec"><small>规格</small><input aria-label="订单产品规格" value={item.specification} onChange={(event) => updateItem(item.id, { specification: event.target.value })} style={controlStyle} /></label><label className="order-item-cell is-qty"><small>数量</small><NumberField min={1} integer ariaLabel="订购数量" value={item.quantity} onChange={(next) => updateItem(item.id, { quantity: next })} style={controlStyle} /></label><label className="order-item-cell is-pack"><small>装箱数</small><NumberField min={1} integer ariaLabel="订单装箱数" value={item.packSize} onChange={(next) => updateItem(item.id, { packSize: next })} style={controlStyle} /></label><span className="order-item-cell is-boxes"><small>箱数</small><strong>{item.boxes}</strong></span><label className="order-item-cell is-price"><small>单价（元）</small><input type="number" min="0" step="0.01" inputMode="decimal" aria-label="订单产品单价" value={isBundleComponent(item) ? '0.00' : priceInputValue(item)} disabled={isBundleComponent(item)} title={isBundleComponent(item) ? '套装组件价格已含在主行，不单独计价' : undefined} onChange={(event) => changePriceInput(item.id, event.target.value)} onBlur={() => commitPriceInput(item)} style={controlStyle} /></label><span className="order-item-cell is-amount"><small>金额</small><strong>¥ {((item.amountCents ?? calculateOrderLineAmountCents({ quantity: item.quantity, unitPriceCents: item.unitPriceCents ?? 0 })) / 100).toFixed(2)}</strong></span><button type="button" className="order-item-cell is-remove" title="删除产品" onClick={() => removeItemRow(item.id)} style={{ border: 0, background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer' }}><Trash2 size={14} /></button></div><div className="order-item-label-remark" style={{ display: 'grid', gap: 4, padding: '6px 8px', borderLeft: '3px solid var(--color-accent)', background: 'var(--color-accent-soft)', color: 'var(--color-text-secondary)', fontSize: 11 }}><label style={{ display: 'grid', gap: 3 }}><strong style={{ color: 'var(--color-accent)' }}>产品备注（印在箱面上）</strong><input className="is-label-requirement" aria-label="产品备注" maxLength={300} value={item.labelRequirement ?? ''} onChange={(event) => updateItem(item.id, { labelRequirement: event.target.value })} placeholder="如：外箱贴条码箱唛、机器套气泡袋（留空则不印备注）" style={{ ...controlStyle, fontSize: 11, padding: '5px 8px' }} /></label>{item.remark.trim() && <div style={{ display: 'grid', gap: 2 }}><strong style={{ color: 'var(--color-text-muted)' }}>内部备注（不打印）</strong><span style={{ whiteSpace: 'pre-wrap' }}>{item.remark}</span></div>}{item.customerProductAttachments?.length ? <span>附件已带入订单：{item.customerProductAttachments.map((attachment) => `${attachment.originalName}`).join('；')}</span> : null}</div><div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '2px 0' }}>{isBundleComponent(item) ? <span title="套装组件不占箱号，价格与成本已含在主行" style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--color-accent)', fontSize: 11, fontWeight: 600 }}>套装组件（随主箱发货）<button type="button" className="button button-ghost button-sm" title="客户额外多要一件该组件时点 +1" onClick={() => updateItem(item.id, { quantity: item.quantity + 1 })} style={{ padding: '1px 7px', fontSize: 11 }} disabled={itemsLocked}>+1 额外</button></span>
+            : <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--color-text-secondary)', fontSize: 11, cursor: 'pointer' }}><input type="checkbox" checked={Boolean(item.isAccessory)} onChange={(event) => updateItem(item.id, { isAccessory: event.target.checked })} />随主机配件（不单独打箱唛）</label>}<label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--color-text-secondary)', fontSize: 11, cursor: 'pointer' }} title="勾选进备货表；取消勾选表示有库存、跳过备货直接发货"><input type="checkbox" checked={item.needsStock !== false} onChange={(event) => updateItem(item.id, { needsStock: event.target.checked })} />需备货（取消=有库存直发）</label></div>{!isBundleComponent(item) && !itemsLocked && <div style={{ display: 'flex', gap: 8 }}><button type="button" className="button button-ghost button-sm" style={{ padding: '2px 8px', fontSize: 11, color: 'var(--color-accent)' }} title="按产品配置的套装组成生成组件行，已存在的同组组件会被替换" onClick={() => { void expandExistingItemComponents(item.id); }}>按套装组成展开组件</button></div>}{item.productId && !item.customerProductId && <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>{draft.customerId ? <button type="button" title="打开完整编辑器，保存后挂接本行" onClick={() => openSaveToLibrary(item)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: '1px solid var(--color-accent-border)', borderRadius: 'var(--radius-ui)', background: 'var(--color-accent-soft)', color: 'var(--color-accent)', padding: '4px 9px', cursor: 'pointer', fontSize: 11 }}><BookmarkPlus size={13} />存入客户产品库</button> : <span style={{ color: 'var(--color-text-muted)', fontSize: 11 }}>转正后可存入客户产品库</span>}</div>}</div>)}{!draft.items.length && <div style={{ padding: 25, textAlign: 'center', color: 'var(--color-text-muted)', fontSize: 12 }}>从上方客户产品库或系统产品库选择产品，或点击「添加临时产品」手填</div>}<div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '9px 10px', borderTop: '1px solid var(--color-border)', background: 'var(--color-surface-subtle)', color: 'var(--color-text-secondary)', fontSize: 12 }}><span>产品合计</span><strong style={{ color: 'var(--color-accent)', fontSize: 13 }}>¥ {productAmount}</strong><label style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>运费（元）{!shippingOverridden && <small style={{ color: 'var(--color-accent)' }}>自动</small>}<input type="text" inputMode="decimal" aria-label="订单运费" value={shippingInput} onChange={(event) => updateShippingInput(event.target.value)} onBlur={commitShippingInput} style={{ ...controlStyle, width: 92 }} /></label><span>订单金额</span><strong style={{ color: 'var(--color-accent)', fontSize: 14 }}>¥ {calculatedAmount}</strong></div></div>
           </section>
           <div className="order-form-actions"><button type="button" className="button button-primary" onClick={() => setDetailOpen(false)}>完成</button></div>
         </div>
