@@ -81,8 +81,18 @@ test('桌面端：默认就是大图浏览，卡片带图片、价格与操作�
   const shot = card(page, withImage.sku);
   await expect(shot.locator('img')).toBeVisible();
   await expect(shot).toContainText(withImage.name);
-  // 采购价默认显示（跟随小眼睛）。
-  await expect(shot.locator('.product-gallery-price')).toHaveText('¥88');
+  // 采购价默认显示（跟随小眼睛），位置在卡片左下角的操作行左侧。
+  await expect(shot.locator('.product-gallery-meta .product-gallery-price')).toHaveCount(0);
+  const shotActions = shot.locator('.product-gallery-actions');
+  await expect(shotActions.locator('.product-gallery-price')).toHaveText('¥88');
+  const priceGeom = await shotActions.evaluate((el) => {
+    const price = el.querySelector('.product-gallery-price')!.getBoundingClientRect();
+    const calc = el.querySelector('button[title="售价计算"]')!.getBoundingClientRect();
+    return { priceLeft: price.left, priceTop: price.top, calcLeft: calc.left };
+  });
+  const skuBottom = await shot.locator('.product-gallery-sku').evaluate((el) => el.getBoundingClientRect().bottom);
+  expect(priceGeom.priceLeft).toBeLessThan(priceGeom.calcLeft);
+  expect(priceGeom.priceTop).toBeGreaterThan(skuBottom);
   // 没填价格与没图的产品也要占位，不能空一块。
   await expect(card(page, uncategorized.sku).locator('.product-gallery-price')).toHaveText('—');
   await expect(card(page, withoutImage.sku).locator('.product-gallery-placeholder')).toHaveCount(1);
@@ -187,6 +197,7 @@ test.describe('手机端', () => {
 
     // 卡片上留编辑与复制；删除已经收进详情弹窗（见 product-discontinued.spec.ts）。
     const target = card(page, uncategorized.sku);
+    await expect(target.locator('.product-gallery-actions .product-gallery-price')).toBeVisible();
     await expect(target.locator('button[title="编辑产品"]')).toBeVisible();
     await expect(target.locator('button[title="删除产品"]')).toHaveCount(0);
     await target.locator('button[title="编辑产品"]').click();

@@ -2413,7 +2413,6 @@
   }
 
   .products-page .product-gallery-price {
-    margin-left: auto;
     color: var(--erp-text);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
@@ -2428,6 +2427,8 @@
     padding-top: 3px;
     border-top: 1px solid var(--erp-divider);
   }
+
+  .products-page .product-gallery-action-buttons { gap: 2px; }
 
   .products-page .product-gallery-actions .icon-button {
     width: 24px;
@@ -2593,7 +2594,6 @@
   }
 
   .products-page .product-gallery-price {
-    margin-left: auto;
     color: var(--erp-text);
     font-weight: 600;
     white-space: nowrap;
@@ -2606,6 +2606,8 @@
     padding-top: 2px;
     border-top: 1px solid var(--erp-divider);
   }
+
+  .products-page .product-gallery-action-buttons { gap: 2px; }
 
   .products-page .product-gallery-actions .icon-button {
     width: 30px;

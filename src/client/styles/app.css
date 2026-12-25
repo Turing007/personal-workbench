@@ -926,16 +926,26 @@ select {
 }
 
 .product-gallery-price {
+  margin-right: auto;
   color: var(--tone-accent-text);
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .product-gallery-actions {
   justify-content: flex-end;
+  flex-wrap: wrap;
   padding-top: var(--space-1);
   border-top: 1px solid var(--color-divider);
+}
+
+.product-gallery-action-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
 }
 
 /* ===== 产品图册选品：大图平铺，一屏尽量多放产品 ===== */

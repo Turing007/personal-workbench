@@ -320,20 +320,23 @@ export default function ProductsPage({ products, loading, onSave, saving, onDele
             {uploadBadge(product, uploadingIds)}
             {!!product.videos?.length && <span className="badge badge-neutral" title="该产品有视频，详情里可播放">视频 {product.videos.length}</span>}
           </button>
-          {/* SKU 与价格在详情按钮外面：SKU 旁要放复制按钮，按钮不能嵌套按钮。
+          {/* SKU 在详情按钮外面：SKU 旁要放复制按钮，按钮不能嵌套按钮。
               SKU 文字仍是「点开详情」的小按钮，与之前的点击行为一致。 */}
           <span className="product-gallery-meta">
             <span className="product-gallery-sku-group">
               <button className="product-gallery-sku" type="button" onClick={() => setDetailProductId(String(product.id))} title="查看产品详情">{product.sku || '—'}</button>
               {product.sku && <button className="icon-button product-sku-copy-button" type="button" aria-label={`复制 SKU ${product.sku}`} title={copiedSkuId === String(product.id) ? '已复制 SKU' : '复制 SKU'} onClick={() => void copySku(product)}>{copiedSkuId === String(product.id) ? <Check size={12} /> : <Copy size={12} />}</button>}
             </span>
-            {showSensitive && <span className="product-gallery-price">{purchasePriceLabel(product.purchasePrice)}{extraQuoteCount(product) > 0 && <span className="price-tier-count" title={`还有 ${extraQuoteCount(product)} 档报价`}>+{extraQuoteCount(product)}</span>}</span>}
           </span>
           <div className="row-actions product-gallery-actions">
-            <button className="icon-button price-calc-entry" type="button" title="售价计算" aria-label={`${product.name || product.sku} 售价计算`} onClick={() => setCalculatorProduct(product)}><Calculator size={14} /></button>
-            <button className="icon-button" type="button" title={product.status === 'draft' ? '继续编辑草稿' : '编辑产品'} onClick={() => openEdit(product)}><Edit3 size={14} /></button>
-            <button className="icon-button" type="button" title="复制产品为新建产品" onClick={() => openCopy(product)}><Copy size={14} /></button>
-            
+            {/* 价格放卡片左下角，与右侧操作图标同排；仍跟随小眼睛开关隐藏。 */}
+            {showSensitive && <span className="product-gallery-price">{purchasePriceLabel(product.purchasePrice)}{extraQuoteCount(product) > 0 && <span className="price-tier-count" title={`还有 ${extraQuoteCount(product)} 档报价`}>+{extraQuoteCount(product)}</span>}</span>}
+            {/* 三个操作按钮成组，窄卡片放不下时整组换行，避免只剩一个图标掉到下一行。 */}
+            <span className="product-gallery-action-buttons">
+              <button className="icon-button price-calc-entry" type="button" title="售价计算" aria-label={`${product.name || product.sku} 售价计算`} onClick={() => setCalculatorProduct(product)}><Calculator size={14} /></button>
+              <button className="icon-button" type="button" title={product.status === 'draft' ? '继续编辑草稿' : '编辑产品'} onClick={() => openEdit(product)}><Edit3 size={14} /></button>
+              <button className="icon-button" type="button" title="复制产品为新建产品" onClick={() => openCopy(product)}><Copy size={14} /></button>
+            </span>
           </div>
           </div>;
         })}
