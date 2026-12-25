@@ -32,6 +32,7 @@ import type {
   DocumentVersionType,
 } from '../shared/document-versions';
 import type { PartialShipmentEntryInput, ShipmentRecord } from '../shared/shipping';
+import type { PlatformLogisticsCompany, PlatformShipmentPushResult } from '../shared/platform-orders';
 import type { LibraryCategory, LibrarySort } from '../shared/library';
 import type {
   Customer,
@@ -1586,6 +1587,11 @@ export function getEligibleOrders() { return request<ApiOrderRow[]>('/api/shippi
 export function createShippingBatch(orderIds: number[]) { return request<ShippingBatch>('/api/shipping/batches', { method: 'POST', body: JSON.stringify({ orderIds }) }); }
 export function updateOrderTracking(id: number | string, trackingNo: string) { return request<{ id: number; trackingNo: string }>(`/api/orders/${id}/tracking`, { method: 'PATCH', body: JSON.stringify({ trackingNo }) }); }
 
+/** 发货时选择的物流公司（1688 发货回传用）：保存公司编码与名称快照。 */
+export function updateOrderLogisticsCompany(id: number | string, companyCode: string, companyName: string) {
+  return request<{ id: number; logisticsCompanyCode: string; logisticsCompanyName: string }>(`/api/orders/${id}/logistics-company`, { method: 'PATCH', body: JSON.stringify({ companyCode, companyName }) });
+}
+
 /** 渠道（物流方式）内联切换：快递 = courier，物流 = offline。 */
 export function updateOrderLogisticsMethod(id: number | string, logisticsMethod: string) {
   return request<{ id: number; logisticsMethod: string }>(`/api/orders/${id}/logistics-method`, { method: 'PATCH', body: JSON.stringify({ logisticsMethod }) });
@@ -1598,7 +1604,7 @@ export function confirmShippingDirect(orders: Array<{ orderId: number; trackingN
   return request<{ id: number; batchNo: string; status: string }>('/api/shipping/confirm', { method: 'POST', body: JSON.stringify({ orders }) });
 }
 export function confirmPartialShipments(orders: PartialShipmentEntryInput[]) {
-  return request<{ batchId: number; shipments: ShipmentRecord[] }>('/api/shipping/partial', { method: 'POST', body: JSON.stringify({ orders }) });
+  return request<{ batchId: number; shipments: ShipmentRecord[]; platformPushes?: PlatformShipmentPushResult[] }>('/api/shipping/partial', { method: 'POST', body: JSON.stringify({ orders }) });
 }
 export function getOrderShipments(orderId: number | string) {
   return request<ShipmentRecord[]>(`/api/shipping/orders/${orderId}/shipments`);
@@ -2140,6 +2146,16 @@ export function updatePlatform1688Settings(input: { appKey?: string; appSecret?:
 
 export function syncPlatform1688(full = false) {
   return request<{ fetched: number; created: number; updated: number; skipped: number; failed: number }>('/api/platform/1688/sync', { method: 'POST', body: JSON.stringify({ full }) });
+}
+
+/** 1688 自联物流公司列表（发货时选择物流公司下拉）；refresh=true 强制重拉平台。 */
+export function getPlatform1688LogisticsCompanies(refresh = false) {
+  return request<{ companies: PlatformLogisticsCompany[]; error: string; refreshedAt: string }>(`/api/platform/1688/logistics-companies${refresh ? '?refresh=1' : ''}`);
+}
+
+/** 手动重试回传物流单号到 1688 后台。 */
+export function retryPlatform1688Shipment(orderId: number | string) {
+  return request<PlatformShipmentPushResult>(`/api/platform/1688/orders/${orderId}/shipment/retry`, { method: 'POST', body: '{}' });
 }
 
 export function listPlatform1688DeadLetters(includeResolved = false) {

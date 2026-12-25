@@ -510,6 +510,73 @@ describe('1688 设置与路由', () => {
     expect(data.appSecret).not.toContain('supersecret');
   });
 
+  it('物流公司缓存读取与订单物流公司保存路由', async () => {
+    const database = freshDatabase();
+    const app = await createApp({ database });
+    apps.push(app);
+    await setupAdmin(app);
+    const repo = new SettingsRepository(database);
+    repo.savePlatform1688LogisticsCompanies([{ id: '106422', companyNo: 'SF', companyName: '顺丰', companyPhone: '95338', supportPrint: false }]);
+    const list = await authInject(app, { method: 'GET', url: '/api/platform/1688/logistics-companies' });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().data.companies).toEqual([{ id: '106422', companyNo: 'SF', companyName: '顺丰', companyPhone: '95338', supportPrint: false }]);
+
+    const created = await authInject(app, {
+      method: 'POST',
+      url: '/api/orders',
+      payload: {
+        orderNo: 'LC-1',
+        orderedAt: '2026-12-20T08:00:00.000Z',
+        recipientName: '张三',
+        recipientInfo: '深圳市宝安区',
+        items: [{ name: '测试产品', sku: '', specification: '', packCount: 1, quantity: 1, unitPriceCents: 100 }],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const orderId = Number(created.json().data.id);
+    const saved = await authInject(app, {
+      method: 'PATCH',
+      url: `/api/orders/${orderId}/logistics-company`,
+      payload: { companyCode: 'SF', companyName: '顺丰' },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().data).toMatchObject({ id: orderId, logisticsCompanyCode: 'SF', logisticsCompanyName: '顺丰' });
+    expect(database.prepare('SELECT logistics_company_code, logistics_company_name FROM orders WHERE id = ?').get(orderId)).toEqual({
+      logistics_company_code: 'SF',
+      logistics_company_name: '顺丰',
+    });
+  });
+
+  it('手动重试回传路由：缺物流公司记录失败原因并返回错误', async () => {
+    const database = freshDatabase();
+    const app = await createApp({ database });
+    apps.push(app);
+    await setupAdmin(app);
+    const created = await authInject(app, {
+      method: 'POST',
+      url: '/api/orders',
+      payload: {
+        orderNo: 'P-RETRY-1',
+        orderedAt: '2026-12-20T08:00:00.000Z',
+        recipientName: '张三',
+        recipientInfo: '深圳市宝安区',
+        items: [{ name: '测试产品', sku: '', specification: '', packCount: 1, quantity: 1, unitPriceCents: 100 }],
+      },
+    });
+    expect(created.statusCode).toBe(201);
+    const orderId = Number(created.json().data.id);
+    database.prepare("UPDATE orders SET platform = '1688', platform_order_no = 'P-RETRY-1', platform_status = 'waitsellersend', status = 'shipped', tracking_no = 'YT1' WHERE id = ?").run(orderId);
+    const retry = await authInject(app, { method: 'POST', url: `/api/platform/1688/orders/${orderId}/shipment/retry`, payload: {} });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json().data).toMatchObject({ orderId, orderNo: 'P-RETRY-1', success: false, skipped: false });
+    expect(retry.json().data.error).toContain('缺少物流公司');
+    expect(database.prepare('SELECT platform_ship_status, platform_ship_error, platform_ship_attempts FROM orders WHERE id = ?').get(orderId)).toEqual({
+      platform_ship_status: 'failed',
+      platform_ship_error: '缺少物流公司，请先选择物流公司后重试',
+      platform_ship_attempts: 1,
+    });
+  });
+
   it('商品管理路由：列表/关联可用', async () => {
     const database = freshDatabase();
     const app = await createApp({ database });

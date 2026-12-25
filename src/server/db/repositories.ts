@@ -1995,6 +1995,14 @@ export class DatabaseRepositories {
     return Number(result.changes ?? 0) > 0;
   }
 
+  /** 保存发货时选择的物流公司（1688 发货回传用 cpCode/名称快照）。 */
+  updateOrderLogisticsCompany(orderId: number, companyCode: string, companyName: string): boolean {
+    const result = this.database
+      .prepare('UPDATE orders SET logistics_company_code = ?, logistics_company_name = ?, updated_at = ? WHERE id = ?')
+      .run(companyCode.trim(), companyName.trim(), now(), orderId);
+    return Number(result.changes ?? 0) > 0;
+  }
+
   /** 只改物流方式（渠道）：列表内联切换快递/物流用，不动其它字段。 */
   updateOrderLogisticsMethod(orderId: number, method: LogisticsMethod): boolean {
     const result = this.database

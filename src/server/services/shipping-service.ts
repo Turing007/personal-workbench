@@ -1,5 +1,6 @@
 import type { DatabaseRepositories } from '../db/repositories.js';
 import { formatShippingText } from '../../shared/formatters.js';
+import type { PlatformShipmentPushResult } from '../../shared/platform-orders.js';
 import type { PartialShipmentEntryInput } from '../../shared/shipping.js';
 import { OrderService } from './order-service.js';
 import { allowsEmptyTracking } from '../../shared/logistics-method.js';
@@ -7,15 +8,44 @@ import { allowsEmptyTracking } from '../../shared/logistics-method.js';
 export interface ShippingServiceOptions {
   repositories: DatabaseRepositories;
   orderService?: OrderService;
+  /**
+   * 本地发货确认成功后调用：把满足条件的 1688 平台订单发货回传平台。
+   * 回调内部应吞掉平台异常并返回结果；本地发货事务已提交，回传失败不影响发货结果。
+   */
+  pushPlatformShipment?: (orderId: number) => Promise<PlatformShipmentPushResult | undefined>;
 }
 
 export class ShippingService {
   readonly repositories: DatabaseRepositories;
   readonly orderService: OrderService;
+  private readonly pushPlatformShipment?: ShippingServiceOptions['pushPlatformShipment'];
 
   constructor(options: ShippingServiceOptions) {
     this.repositories = options.repositories;
     this.orderService = options.orderService ?? new OrderService({ repositories: options.repositories });
+    this.pushPlatformShipment = options.pushPlatformShipment;
+  }
+
+  /** 逐单触发 1688 发货回传；任何异常都转成失败结果，不阻断本地发货确认。 */
+  private async pushPlatformShipments(orderIds: number[]): Promise<PlatformShipmentPushResult[]> {
+    if (!this.pushPlatformShipment) return [];
+    const results: PlatformShipmentPushResult[] = [];
+    for (const orderId of [...new Set(orderIds)]) {
+      try {
+        const result = await this.pushPlatformShipment(orderId);
+        if (result) results.push(result);
+      } catch (error) {
+        const order = this.repositories.getOrderDetail(orderId) as { order_no?: unknown } | undefined;
+        results.push({
+          orderId,
+          orderNo: String(order?.order_no ?? ''),
+          success: false,
+          skipped: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return results;
   }
 
   eligibleOrders() {
@@ -63,7 +93,7 @@ export class ShippingService {
       .join('\n');
   }
 
-  confirm(batchId: number) {
+  async confirm(batchId: number) {
     const batch = this.repositories.getShipmentBatch(batchId);
     if (!batch) return undefined;
     // 自提订单不需要物流单号：确认发货即完结。
@@ -73,19 +103,28 @@ export class ShippingService {
       if (order.status !== 'ship_pending') throw new Error(`订单 ${order.order_no} 当前不可发货`);
     });
     this.repositories.confirmShipment(batchId);
-    return this.getBatch(batchId);
+    const platformPushes = await this.pushPlatformShipments(batch.orders.map((order) => Number(order.order_id)));
+    return { batch: this.getBatch(batchId), platformPushes };
   }
 
-  confirmDirect(entries: Array<{ orderId: number; trackingNo: string }>) {
+  async confirmDirect(entries: Array<{ orderId: number; trackingNo: string }>) {
     const batchId = this.repositories.confirmShipmentDirect(entries);
-    return this.getBatch(batchId);
+    const platformPushes = await this.pushPlatformShipments(entries.map((entry) => entry.orderId));
+    return { batch: this.getBatch(batchId), platformPushes };
   }
 
-  confirmPartial(entries: PartialShipmentEntryInput[]) {
+  async confirmPartial(entries: PartialShipmentEntryInput[]) {
     const batchId = this.repositories.confirmPartialShipments(entries);
+    // 只有本次发完剩余全部（订单状态变为 shipped）的 1688 订单才回传；部分发货继续等后续确认。
+    const shippedOrderIds = [...new Set(entries.map((entry) => entry.orderId))].filter((orderId) => {
+      const order = this.repositories.getOrderDetail(orderId) as { status?: unknown } | undefined;
+      return String(order?.status ?? '') === 'shipped';
+    });
+    const platformPushes = await this.pushPlatformShipments(shippedOrderIds);
     return {
       id: batchId,
       shipments: this.repositories.listBatchShipments(batchId),
+      platformPushes,
     };
   }
 

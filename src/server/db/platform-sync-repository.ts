@@ -1,5 +1,23 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { PlatformOrderItem } from '../../shared/platform-orders.js';
 import type { PlatformProductSkuSource } from '../services/platform-1688-client.js';
+
+/** 发货回传需要读取的订单平台快照。 */
+export interface PlatformShipmentOrderState {
+  id: number;
+  order_no: string;
+  platform: string;
+  platform_order_no: string;
+  status: string;
+  tracking_no: string;
+  logistics_company_code: string;
+  logistics_company_name: string;
+  platform_status: string;
+  platform_entries_json: string;
+  platform_ship_status: string;
+  platform_ship_tracking_no: string;
+  platform_ship_attempts: number;
+}
 
 /**
  * 平台订单同步专用仓储：幂等查找、平台字段回写、1688 商品 SKU 维护与关联、死信记录。
@@ -53,6 +71,98 @@ export class PlatformSyncRepository {
         WHERE id = ?
       `)
       .run(fields.platformStatus, fields.syncedAt, fields.trackingNo ?? '', fields.trackingNo ?? '', fields.syncedAt, orderId);
+  }
+
+  /**
+   * 保存 1688 平台子订单明细快照（回传发货的 sourceEntryId/amount/weight）。
+   * 只有平台返回带子订单 ID 的有效行才覆盖；旧响应缺字段时保留原快照避免清空。
+   */
+  updateOrderPlatformEntries(orderId: number, items: PlatformOrderItem[], syncedAt: string): void {
+    const entries = items
+      .map((item) => {
+        const weight = Number(item.weightKg ?? 0);
+        return {
+          entryId: String(item.entryId ?? '').trim(),
+          quantity: Math.max(0, Math.trunc(Number(item.quantity ?? 0) || 0)),
+          weightKg: Number.isFinite(weight) && weight > 0 ? Math.round(weight * 1000) / 1000 : 0,
+          productId: item.productId,
+          specId: item.specId,
+          name: item.name,
+        };
+      })
+      .filter((entry) => entry.entryId && entry.quantity > 0);
+    if (!entries.length) return;
+    this.database
+      .prepare('UPDATE orders SET platform_entries_json = ?, updated_at = ? WHERE id = ?')
+      .run(JSON.stringify(entries), syncedAt, orderId);
+  }
+
+  /** 读取发货回传所需的订单平台字段。 */
+  getPlatformShipmentState(orderId: number): PlatformShipmentOrderState | undefined {
+    const row = this.database
+      .prepare(`
+        SELECT id, order_no, platform, platform_order_no, status, tracking_no,
+          logistics_company_code, logistics_company_name, platform_status, platform_entries_json,
+          platform_ship_status, platform_ship_tracking_no, platform_ship_attempts
+        FROM orders WHERE id = ?
+      `)
+      .get(orderId) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    return {
+      id: Number(row.id),
+      order_no: String(row.order_no ?? ''),
+      platform: String(row.platform ?? ''),
+      platform_order_no: String(row.platform_order_no ?? ''),
+      status: String(row.status ?? ''),
+      tracking_no: String(row.tracking_no ?? ''),
+      logistics_company_code: String(row.logistics_company_code ?? ''),
+      logistics_company_name: String(row.logistics_company_name ?? ''),
+      platform_status: String(row.platform_status ?? ''),
+      platform_entries_json: String(row.platform_entries_json ?? ''),
+      platform_ship_status: String(row.platform_ship_status ?? ''),
+      platform_ship_tracking_no: String(row.platform_ship_tracking_no ?? ''),
+      platform_ship_attempts: Number(row.platform_ship_attempts ?? 0) || 0,
+    };
+  }
+
+  /** 记录一次发货回传结果（成功/失败、错误原因、所用单号与物流公司、尝试次数）。 */
+  recordPlatformShipment(orderId: number, input: {
+    status: 'success' | 'failed';
+    error: string;
+    trackingNo: string;
+    companyCode: string;
+    companyName: string;
+    attempts: number;
+    /** 仅成功时写入回传时间；失败保留上次成功时间（正常不会出现成功后再失败）。 */
+    pushedAt?: string;
+    updatedAt?: string;
+  }): void {
+    const timestamp = input.updatedAt ?? new Date().toISOString();
+    this.database
+      .prepare(`
+        UPDATE orders
+        SET platform_ship_status = ?,
+            platform_ship_error = ?,
+            platform_ship_tracking_no = ?,
+            platform_ship_company_code = ?,
+            platform_ship_company_name = ?,
+            platform_ship_attempts = ?,
+            platform_ship_pushed_at = CASE WHEN ? <> '' THEN ? ELSE platform_ship_pushed_at END,
+            updated_at = ?
+        WHERE id = ?
+      `)
+      .run(
+        input.status,
+        input.error,
+        input.trackingNo,
+        input.companyCode,
+        input.companyName,
+        Math.max(0, Math.trunc(input.attempts)),
+        input.pushedAt ?? '',
+        input.pushedAt ?? '',
+        timestamp,
+        orderId,
+      );
   }
 
   findProductBySku(sku: string): { id: number; name: string } | undefined {

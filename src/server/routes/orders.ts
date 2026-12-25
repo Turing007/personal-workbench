@@ -42,6 +42,8 @@ interface OrderRouteOptions {
   service?: OrderService;
   settingsRepository?: SettingsRepository;
   pdfRenderer?: Pick<PdfRenderer, 'render'>;
+  /** 订单经状态流转到「已发货」后调用（1688 平台单发货回传）；异常不阻断状态流转结果。 */
+  onOrderShipped?: (orderId: number) => Promise<unknown> | unknown;
 }
 
 interface IdParams {
@@ -535,6 +537,16 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
   const splitMergeService = new OrderSplitMergeService({ repositories: options.repositories, fileStore: options.fileStore });
   const pdfRenderer = options.pdfRenderer ?? new PdfRenderer();
   const settingsRepository = options.settingsRepository;
+  const afterOrdersShipped = async (orderIds: number[]) => {
+    if (!options.onOrderShipped) return;
+    for (const orderId of [...new Set(orderIds)]) {
+      try {
+        await options.onOrderShipped(orderId);
+      } catch {
+        // 平台回传失败由平台服务记录状态与原因，不影响本地状态流转响应。
+      }
+    }
+  };
 
   app.get('/api/orders', async (request, reply) =>
     safeRoute(() => {
@@ -818,20 +830,24 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
   );
 
   app.post('/api/orders/:id/status', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
-    safeRoute(() => {
+    safeRoute(async () => {
+      const orderId = parseId(request.params.id);
       const body = asRecord(request.body);
       const reason = body.reason === undefined ? 'manual' : body.reason;
       if (reason !== 'manual' && reason !== 'rollback') {
         throw new ApiError(400, 'VALIDATION_ERROR', 'reason 必须是 manual 或 rollback', 'reason');
       }
       const order = service.transition(
-        parseId(request.params.id),
+        orderId,
         body.to,
         reason,
         body.trackingNo == null ? undefined : optionalText(body.trackingNo, 'trackingNo', '物流单号'),
         { deductStickers: body.deductStickers === false ? false : undefined },
       );
       if (!order) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      if (normalizeOrderStatus((order as Record<string, unknown>).status) === 'shipped') {
+        await afterOrdersShipped([orderId]);
+      }
       return sendSuccess(reply, order);
     }, reply),
   );
@@ -839,7 +855,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
   // 批量推进状态：整批一个事务，任何一单不合法都整体回滚（前端一键备货/打包/进入发货中）。
   // 单订单接口 POST /api/orders/:id/status 保持原样，其它调用方不受影响。
   app.post('/api/orders/status/batch', async (request: FastifyRequest, reply) =>
-    safeRoute(() => {
+    safeRoute(async () => {
       const body = asRecord(request.body);
       const reason = body.reason === undefined ? 'manual' : body.reason;
       if (reason !== 'manual' && reason !== 'rollback') {
@@ -849,6 +865,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
       const results = service.transitionBatch(items, reason, {
         deductStickers: body.deductStickers === false ? false : undefined,
       });
+      await afterOrdersShipped(results.filter((item) => item.to === 'shipped' && !item.unchanged).map((item) => item.id));
       return sendSuccess(reply, {
         items: results,
         updated: results.filter((item) => !item.unchanged).length,
@@ -865,6 +882,19 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
       const trackingNo = optionalText(asRecord(request.body).trackingNo, 'trackingNo', '物流单号');
       options.repositories.updateOrderTracking(orderId, trackingNo);
       return sendSuccess(reply, { id: orderId, trackingNo });
+    }, reply),
+  );
+
+  // 发货时选择的物流公司（1688 发货回传用）：按订单保存公司编码与名称快照。
+  app.patch('/api/orders/:id/logistics-company', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
+    safeRoute(() => {
+      const orderId = parseId(request.params.id);
+      if (!service.get(orderId)) throw new ApiError(404, 'NOT_FOUND', '订单不存在');
+      const body = asRecord(request.body);
+      const companyCode = optionalText(body.companyCode, 'companyCode', '物流公司编码') ?? '';
+      const companyName = optionalText(body.companyName, 'companyName', '物流公司名称') ?? '';
+      options.repositories.updateOrderLogisticsCompany(orderId, companyCode, companyName);
+      return sendSuccess(reply, { id: orderId, logisticsCompanyCode: companyCode.trim(), logisticsCompanyName: companyName.trim() });
     }, reply),
   );
 

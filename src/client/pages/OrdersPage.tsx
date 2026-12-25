@@ -19,11 +19,11 @@ import PromoteCustomerModal from '../components/orders/PromoteCustomerModal';
 import PrintWorkspace from '../components/PrintWorkspace';
 import StatusCards from '../components/StatusCards';
 import { ORDER_CHANNELS, ORDER_CHANNEL_LABELS, ORDER_STATUS_LABELS_WITH_DRAFT, isArchivedOrderStatus, type OrderChannel } from '../../shared/domain';
-import { isPlatformTerminalStatus, platformStatusLabel } from '../../shared/platform-orders';
+import { isPlatformTerminalStatus, platformStatusLabel, type PlatformLogisticsCompany } from '../../shared/platform-orders';
 import { LOGISTICS_METHOD_LABELS, LOGISTICS_METHOD_OPTIONS, normalizeLogisticsMethod, type LogisticsMethod } from '../../shared/logistics-method';
 import { getOrderNextAction, getOrderRollbackAction, isDraftOrder, isUnshippedOrder, type BatchAdvanceAction, type OrderNextAction } from '../order-workflow';
 import { FINANCE_PAYMENT_STATUS_LABELS, isOrderPaymentCleared, type FinancePaymentStatus } from '../../shared/finance';
-import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, updateOrderLogisticsMethod, updateOrderItemQuick, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, exportOrders, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
+import { getOrderFinance, mergeOrders, splitOrder, updateOrderRemark, updateOrderLogisticsMethod, updateOrderItemQuick, listOrderTags, batchOrderTags, setOrderTags, setOrderRemarkRead, exportOrders, getPlatform1688LogisticsCompanies, retryPlatform1688Shipment, type ApiFinanceDetail, type OrderListStats, type OrderListTotals, type OrderTag } from '../api';
 import { saveFileOrDownload } from '../file-save';
 import { pageWindow, totalPages } from '../pagination';
 import PaymentProofEditor, { type PaymentProofEditorHandle } from '../components/finance/PaymentProofEditor';
@@ -112,6 +112,8 @@ export interface OrdersPageProps {
   onCancelOrder?: (order: OrderDraft, reason: string) => Promise<void> | void;
   /** 发货中：暂存物流单号，不推进状态。 */
   onSaveTracking?: (orderId: string, trackingNo: string) => Promise<boolean>;
+  /** 发货中：保存选择的物流公司（1688 发货回传用）。 */
+  onSaveLogisticsCompany?: (orderId: string, companyCode: string, companyName: string) => Promise<boolean>;
   /** 发货中：确认本批/合并发货，返回批次 ID 用于下载清单。 */
   onConfirmShipping?: (entries: PartialShipmentEntryInput[]) => Promise<{ batchId: number } | undefined>;
   onOpenFinance?: (order: OrderDraft) => void;
@@ -393,7 +395,7 @@ export function fallbackLabels(order: OrderDraft): CartonLabel[] {
 
 const ORDERS_CHANNEL_STORAGE_KEY = 'workbench:orders-channel';
 
-export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, ordersTotals, ordersLoading = false, orderStats, onOrdersQueryChange, fetchOrderById, customers, companies = [], systemProducts = [], labelsByOrderId, initialOrderId, initialStatus, onInitialStatusConsumed, initialChannel, onInitialChannelConsumed, startCreate, onStartCreateConsumed, onSaveOrder, onSaveOrderCosts, onSaveQuickOrder, onSaveDraft, onDeleteOrder, onSaveCustomerProduct, onCreateCustomer, onGetNextOrderNumber, onDeleteContract, onGenerateContract, onAdvanceStatus, onRollbackStatus, onBatchAdvance, onPublishOrder, onCancelOrder, onSaveTracking, onConfirmShipping, onOpenFinance, onSaveLabels, onMergeLabels, onRestoreAutoLabels, onPrintHistory, onRefreshOrders, onNotify }: OrdersPageProps) {
+export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, ordersTotals, ordersLoading = false, orderStats, onOrdersQueryChange, fetchOrderById, customers, companies = [], systemProducts = [], labelsByOrderId, initialOrderId, initialStatus, onInitialStatusConsumed, initialChannel, onInitialChannelConsumed, startCreate, onStartCreateConsumed, onSaveOrder, onSaveOrderCosts, onSaveQuickOrder, onSaveDraft, onDeleteOrder, onSaveCustomerProduct, onCreateCustomer, onGetNextOrderNumber, onDeleteContract, onGenerateContract, onAdvanceStatus, onRollbackStatus, onBatchAdvance, onPublishOrder, onCancelOrder, onSaveTracking, onSaveLogisticsCompany, onConfirmShipping, onOpenFinance, onSaveLabels, onMergeLabels, onRestoreAutoLabels, onPrintHistory, onRefreshOrders, onNotify }: OrdersPageProps) {
   const activeChannel = ordersQuery.channel;
   const statusFilters = ordersQuery.statuses;
   const selectChannel = (channel: OrderChannel) => {
@@ -413,6 +415,41 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
   useEffect(() => { setQueryInput(ordersQuery.q); }, [ordersQuery.q]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [detailOrder, setDetailOrder] = useState<OrderDraft>();
+  // 1688 自联物流公司列表（发货中选物流公司用）；缓存为空时服务端自动拉一次。
+  const [platformLogisticsCompanies, setPlatformLogisticsCompanies] = useState<PlatformLogisticsCompany[]>([]);
+  const [platformLogisticsError, setPlatformLogisticsError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    getPlatform1688LogisticsCompanies()
+      .then((result) => {
+        if (cancelled) return;
+        setPlatformLogisticsCompanies(result.companies);
+        setPlatformLogisticsError(result.error);
+      })
+      .catch((error) => {
+        if (!cancelled) setPlatformLogisticsError(error instanceof Error ? error.message : '物流公司列表加载失败');
+      });
+    return () => { cancelled = true; };
+  }, []);
+  // 1688 发货回传手动重试：成功后刷新列表与详情，失败原因直接提示。
+  const retryPlatformShipment = async (order: OrderDraft) => {
+    if (!order.id) return;
+    try {
+      const result = await retryPlatform1688Shipment(order.id);
+      if (result.success) {
+        onNotify?.(result.skipped ? '1688 平台已发货，无需重复回传' : '物流单号已回传 1688', 'success');
+      } else {
+        onNotify?.(result.error || '1688 回传失败', 'error');
+      }
+      await onRefreshOrders?.();
+      if (fetchOrderById) {
+        const fresh = await fetchOrderById(order.id).catch(() => undefined);
+        if (fresh) setDetailOrder(fresh);
+      }
+    } catch (error) {
+      onNotify?.(errorText(error, '1688 回传失败'), 'error');
+    }
+  };
   // 渠道内联切换中：防止重复点击，按订单 id 标记。
   const [channelBusyIds, setChannelBusyIds] = useState<number[]>([]);
   const changeDeliveryChannel = async (order: OrderDraft, method: LogisticsMethod) => {
@@ -1225,6 +1262,9 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             onRollbackStatus={onRollbackStatus}
             onConfirmShipping={onConfirmShipping}
             onSaveTracking={onSaveTracking}
+            logisticsCompanies={platformLogisticsCompanies}
+            logisticsCompaniesError={platformLogisticsError}
+            onSaveLogisticsCompany={onSaveLogisticsCompany}
             onRefresh={onRefreshOrders}
             onNotify={onNotify}
           />)}</tbody>
@@ -1244,6 +1284,9 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
           onRollbackStatus={onRollbackStatus}
           onConfirmShipping={onConfirmShipping}
           onSaveTracking={onSaveTracking}
+          logisticsCompanies={platformLogisticsCompanies}
+          logisticsCompaniesError={platformLogisticsError}
+          onSaveLogisticsCompany={onSaveLogisticsCompany}
           onRefresh={onRefreshOrders}
           onNotify={onNotify}
         />)}
@@ -1534,7 +1577,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
         </div>
       </div>
     </Modal>
-    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} allTags={allTags} onChangeTags={changeOrderTags} onMarkRemarkRead={markRemarkRead} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onEditItemPrices={(order) => setPricesOrder(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onEditCosts={openCostModal} onCopyOrder={openCopy} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onCancelOrder={onCancelOrder ? openCancelModal : undefined} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onNotify={onNotify} />
+    <OrderDetailModal open={Boolean(detailOrder)} order={detailOrder} allTags={allTags} onChangeTags={changeOrderTags} onMarkRemarkRead={markRemarkRead} relatedOrders={relatedOrderLookup} onOpenRelatedOrder={(orderId) => { void openRelatedOrder(orderId); }} onSplitOrder={(order) => setSplitTarget(order)} onMergeOrder={(order) => setMergeTarget(order)} onEditItemPrices={(order) => setPricesOrder(order)} onClose={() => setDetailOrder(undefined)} onEditOrder={openEdit} onEditCosts={openCostModal} onCopyOrder={openCopy} onEditLabels={(order) => { setDetailOrder(undefined); openLabels(order); }} onPrintLabels={(order) => { setDetailOrder(undefined); setPrintLabels(labelsByOrderId?.[orderKey(order)] ?? fallbackLabels(order)); }} onDeleteContract={onDeleteContract} onDeleteOrder={onDeleteOrder ? confirmDeleteOrder : undefined} onAdvanceStatus={onAdvanceStatus} onRollbackStatus={onRollbackStatus} onPublishOrder={onPublishOrder} onCancelOrder={onCancelOrder ? openCancelModal : undefined} onOpenFinance={onOpenFinance} onPromoteCustomer={(order) => setPromoteName(order.customerName?.trim() ?? '')} onShipmentChanged={async () => { await onRefreshOrders?.(); }} onRetryPlatformShipment={retryPlatformShipment} onNotify={onNotify} />
     <OrderSplitModal open={Boolean(splitTarget)} order={splitTarget} onClose={() => setSplitTarget(undefined)} onConfirm={confirmSplit} />
     <OrderMergeModal open={Boolean(mergeTarget)} order={mergeTarget} onClose={() => setMergeTarget(undefined)} onConfirm={confirmMerge} />
     <OrderMergeModal open={Boolean(bulkMergeOrders)} order={bulkMergeOrders?.[0]} presetOrders={bulkMergeOrders} onClose={() => setBulkMergeOrders(undefined)} onConfirm={confirmMerge} />

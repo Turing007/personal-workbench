@@ -1,6 +1,7 @@
 import { Download, FileText, Undo2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { PartialShipmentEntryInput } from '../../../shared/shipping';
+import type { PlatformLogisticsCompany } from '../../../shared/platform-orders';
 import type { OrderDraft, OrderStatus } from '../OrderForm';
 import ShippingProductEditor from './ShippingProductEditor';
 import { downloadOrderShippingList } from './download-order-shipping-list';
@@ -18,12 +19,15 @@ export interface ShippingOrderTableRowProps {
   onRollbackStatus?: (order: OrderDraft, status: OrderStatus) => void;
   onConfirmShipping?: (entries: PartialShipmentEntryInput[]) => Promise<{ batchId: number } | undefined>;
   onSaveTracking?: (orderId: string, trackingNo: string) => Promise<boolean>;
+  logisticsCompanies?: PlatformLogisticsCompany[];
+  logisticsCompaniesError?: string;
+  onSaveLogisticsCompany?: (orderId: string, companyCode: string, companyName: string) => Promise<boolean>;
   onRefresh?: () => Promise<void> | void;
   onNotify?: (message: string, kind?: 'success' | 'error' | 'info') => void;
 }
 
-export default function ShippingOrderTableRow({ order, selected = false, onToggleSelect, onQuantitiesChange, onOpenDetail, onEditLabels, onEditRecipient, onRollbackStatus, onConfirmShipping, onSaveTracking, onRefresh, onNotify }: ShippingOrderTableRowProps) {
-  const draft = useShippingDraft({ order, onConfirmShipping, onSaveTracking, onRefresh, onNotify });
+export default function ShippingOrderTableRow({ order, selected = false, onToggleSelect, onQuantitiesChange, onOpenDetail, onEditLabels, onEditRecipient, onRollbackStatus, onConfirmShipping, onSaveTracking, logisticsCompanies, logisticsCompaniesError, onSaveLogisticsCompany, onRefresh, onNotify }: ShippingOrderTableRowProps) {
+  const draft = useShippingDraft({ order, onConfirmShipping, onSaveTracking, logisticsCompanies, logisticsCompaniesError, onSaveLogisticsCompany, onRefresh, onNotify });
   const hasShipments = order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
   const boxCount = Number(order.totalBoxes ?? 0) || order.items.reduce((sum, item) => sum + (Number(item.boxes) || 0), 0);
   const [sheetBusy, setSheetBusy] = useState(false);
@@ -64,6 +68,16 @@ export default function ShippingOrderTableRow({ order, selected = false, onToggl
       {!draft.paid && <span className="badge badge-danger">{draft.paymentStatus === 'partial' ? '部分收款' : '未收款'}</span>}
     </td>
     <td className="order-tracking-cell">
+      {draft.needsPlatformCarrier && <select
+        className="input orders-shipping-company-select"
+        aria-label={`${order.orderNo}物流公司`}
+        title={draft.logisticsCompaniesError || '选择物流公司（回传 1688 用）'}
+        value={draft.companyCode}
+        onChange={(event) => { void draft.changeCompany(event.target.value); }}
+      >
+        <option value="">选择物流公司</option>
+        {draft.companyOptions.map((company) => <option key={company.companyNo} value={company.companyNo}>{company.companyName}</option>)}
+      </select>}
       {allowsEmptyTracking(order.logisticsMethod)
         ? <span className="orders-shipping-row-reason">{isSelfPickup(order.logisticsMethod) ? '自提，无需物流单号' : '快递月结，无需物流单号'}</span>
         : <input className="input orders-shipping-tracking-input" aria-label={`${order.orderNo}物流单号`} value={draft.trackingNo} onChange={(event) => draft.setTrackingNo(event.target.value)} onBlur={() => { void draft.saveTracking(); }} placeholder="回填物流单号" />}

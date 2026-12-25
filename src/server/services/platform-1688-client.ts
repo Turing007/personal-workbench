@@ -1,14 +1,20 @@
 /**
- * 1688 开放平台客户端（卖家视角，只读）。
+ * 1688 开放平台客户端（卖家视角：订单/商品只读、改价与自联物流发货回传）。
  *
  * 重要：网关地址、参数组装与签名规则依据公开接入资料实现，尚未用真实
- * AppKey/AppSecret 联调。首次真实同步前必须对照开放平台控制台 / 官方 SDK
+ * AppKey/AppSecret 联调。首次真实调用前必须对照开放平台控制台 / 官方 SDK
  * 校验 `buildRequest` 的报文格式；`normalizeOrder` 的字段映射也需以真实
  * 响应为准调整。同步业务逻辑（幂等、建档、映射）不依赖本文件的报文细节，
  * 已通过 mock 传输层做单元测试。
  */
 import { createHmac } from 'node:crypto';
-import { PLATFORM_1688, type PlatformOrder, type PlatformOrderItem } from '../../shared/platform-orders.js';
+import {
+  PLATFORM_1688,
+  normalizePlatformLogisticsCompanies,
+  type PlatformLogisticsCompany,
+  type PlatformOrder,
+  type PlatformOrderItem,
+} from '../../shared/platform-orders.js';
 
 export interface Platform1688Credentials {
   appKey: string;
@@ -63,6 +69,19 @@ function toDateKey(value: unknown): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+/** 平台商品行重量换算成千克（weightUnit 可能为 g/kg/t）。 */
+function toWeightKg(weight: unknown, unit: unknown): number {
+  const num = Number(weight);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const normalized = String(unit ?? 'kg').trim().toLowerCase();
+  const kg = normalized === 'g' || normalized === '克'
+    ? num / 1000
+    : normalized === 't' || normalized === '吨'
+      ? num * 1000
+      : num;
+  return Math.round(kg * 1000) / 1000;
+}
+
 /**
  * 把 getSellerOrderList 真实报文归一化为中性结构（2026-12-09 联调实测）：
  * 单号取 baseInfo.idOfStr（id 为 number 会丢精度）；买家登录名已掩码，
@@ -88,6 +107,8 @@ export function normalizeOrder(raw: Record<string, unknown>): PlatformOrder {
       specId: String(item.specId ?? '').trim(),
       // 最后一张为原图（前面是 80x80 缩略图）。
       imageUrl: String(images[images.length - 1] ?? '').trim(),
+      entryId: String(item.subItemIDString ?? item.subItemID ?? '').trim(),
+      weightKg: toWeightKg(item.weight, item.weightUnit),
     };
   });
   const logistics = (raw.nativeLogistics ?? {}) as Record<string, unknown>;
@@ -292,5 +313,58 @@ export class Platform1688Client {
     const list = Array.isArray(page?.resultList) ? page!.resultList as Array<Record<string, unknown>> : [];
     const skus = list.flatMap(normalizeProductSkus).filter((sku) => sku.productId);
     return { skus, total: Number(page?.totalRecords ?? skus.length) || skus.length };
+  }
+
+  /**
+   * 自联物流公司列表（alibaba.logistics.OpQueryLogisticCompanyList.offline）。
+   * 返回的 companyNo 是发货回传 extBody.cpCode 的取值（不是数字 id）。
+   */
+  async listLogisticsCompanies(): Promise<PlatformLogisticsCompany[]> {
+    const result = await this.call('alibaba.logistics.OpQueryLogisticCompanyList.offline', {}, 'com.alibaba.logistics');
+    if (result.success === false) {
+      const code = String(result.errorCode ?? '').trim();
+      const message = String(result.errorMessage ?? result.extErrorMessage ?? '获取物流公司列表失败').trim();
+      throw new Error(`1688 API OpQueryLogisticCompanyList.offline 失败${code ? ` [${code}]` : ''}: ${message}`);
+    }
+    return normalizePlatformLogisticsCompanies(Array.isArray(result.result) ? result.result : []);
+  }
+
+  /**
+   * 自己联系物流发货（alibaba.logistics.OpDeliverySendOrder.offline）。
+   * 单包裹：sendGoods 传订单子明细（sourceEntryId=subItemIDString，必须带 amount/weight），
+   * extBody 传 { cpCode(=companyNo), logisticsCpName, mailNo }；不传 receiverInfo（官方示例提示会报系统繁忙）。
+   */
+  async deliverOfflineShipment(input: {
+    orderNo: string;
+    trackingNo: string;
+    companyCode: string;
+    companyName: string;
+    entries: Array<{ entryId: string; quantity: number; weightKg: number }>;
+  }): Promise<{ success: boolean; error: string }> {
+    const sendGoods = JSON.stringify([{
+      sourceId: input.orderNo,
+      sendGoodEntries: input.entries.map((entry) => ({
+        sourceEntryId: entry.entryId,
+        amount: entry.quantity,
+        weight: entry.weightKg,
+      })),
+    }]);
+    const extBody = JSON.stringify({
+      cpCode: input.companyCode,
+      logisticsCpName: input.companyName,
+      mailNo: input.trackingNo,
+    });
+    const result = await this.call(
+      'alibaba.logistics.OpDeliverySendOrder.offline',
+      { sendGoods, extBody },
+      'com.alibaba.logistics',
+    );
+    if (result.success === true) return { success: true, error: '' };
+    const payload = (result.result && typeof result.result === 'object' ? result.result : {}) as Record<string, unknown>;
+    const code = String(result.errorCode ?? payload.errorCode ?? '').trim();
+    const message = String(result.errorMessage ?? payload.errorMessage ?? result.errorMsg ?? '1688 发货回传失败').trim();
+    const ext = String(result.extErrorMessage ?? payload.extErrorMessage ?? '').trim();
+    const detail = [message, ext && ext !== message ? ext : ''].filter(Boolean).join('；') || '1688 发货回传失败';
+    return { success: false, error: code ? `${detail}（${code}）` : detail };
   }
 }

@@ -13,6 +13,7 @@ import { ShippingService } from '../services/shipping-service.js';
 import { PdfRenderer, PdfRendererError } from '../documents/pdf-renderer.js';
 import { renderShippingListHtml } from '../documents/shipping-list-template.js';
 import type { PartialShipmentEntryInput, ShipmentRecord } from '../../shared/shipping.js';
+import type { PlatformShipmentPushResult } from '../../shared/platform-orders.js';
 import type { CompanySnapshot } from '../../shared/documents.js';
 import type { FileStore } from '../files/file-store.js';
 
@@ -22,6 +23,8 @@ interface ShippingRouteOptions {
   /** 设置里的公司资料：发货清单抬头用公司名 + logo。 */
   settingsRepository?: { getCompanyProfile(): CompanySnapshot };
   fileStore?: Pick<FileStore, 'readFile'>;
+  /** 发货确认后回传 1688 平台（仅平台单生效，失败不阻断本地发货）。 */
+  pushPlatformShipment?: (orderId: number) => Promise<PlatformShipmentPushResult | undefined>;
 }
 
 interface IdParams {
@@ -224,25 +227,25 @@ export async function registerShippingRoutes(app: FastifyInstance, options: Ship
   );
 
   app.post('/api/shipping/batches/:id/confirm', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
-    safeRoute(() => {
-      const batch = service.confirm(parseId(request.params.id));
-      if (!batch) throw new ApiError(404, 'NOT_FOUND', '发货批次不存在');
-      return sendSuccess(reply, mapBatch(batch));
+    safeRoute(async () => {
+      const result = await service.confirm(parseId(request.params.id));
+      if (!result || !result.batch) throw new ApiError(404, 'NOT_FOUND', '发货批次不存在');
+      return sendSuccess(reply, { ...mapBatch(result.batch), platformPushes: result.platformPushes });
     }, reply),
   );
 
   // 发货工作区直接确认：建批次、写单号、确认发货在一个事务里完成。
   app.post('/api/shipping/confirm', async (request, reply) =>
-    safeRoute(() => {
-      const batch = service.confirmDirect(parseConfirmOrders(asRecord(request.body).orders));
-      return sendSuccess(reply, mapBatch(batch), 201);
+    safeRoute(async () => {
+      const result = await service.confirmDirect(parseConfirmOrders(asRecord(request.body).orders));
+      return sendSuccess(reply, { ...mapBatch(result.batch), platformPushes: result.platformPushes }, 201);
     }, reply),
   );
 
   app.post('/api/shipping/partial', async (request, reply) =>
-    safeRoute(() => {
-      const batch = service.confirmPartial(parsePartialEntries(asRecord(request.body).orders));
-      return sendSuccess(reply, { batchId: batch.id, shipments: batch.shipments.map(mapShipment) }, 201);
+    safeRoute(async () => {
+      const batch = await service.confirmPartial(parsePartialEntries(asRecord(request.body).orders));
+      return sendSuccess(reply, { batchId: batch.id, shipments: batch.shipments.map(mapShipment), platformPushes: batch.platformPushes }, 201);
     }, reply),
   );
 

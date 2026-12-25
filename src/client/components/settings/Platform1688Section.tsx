@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, Save, Store } from 'lucide-react';
 import {
+  getPlatform1688LogisticsCompanies,
   getPlatform1688Settings,
   listPlatform1688DeadLetters,
   resolvePlatform1688DeadLetter,
@@ -9,7 +10,7 @@ import {
   type Platform1688SettingsView,
 } from '../../api';
 
-/** 1688 卖家订单对接配置：只读同步，不回写平台。密钥掩码显示，留空/掩码表示不修改。 */
+/** 1688 卖家订单对接配置：同步只读，改价与发货回传为显式写操作。密钥掩码显示，留空/掩码表示不修改。 */
 export default function Platform1688Section() {
   const [view, setView] = useState<Platform1688SettingsView | null>(null);
   const [appKey, setAppKey] = useState('');
@@ -18,6 +19,7 @@ export default function Platform1688Section() {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [companiesBusy, setCompaniesBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [messageType, setMessageType] = useState<'success' | 'error'>('success');
   const [deadLetters, setDeadLetters] = useState<Array<Record<string, unknown>>>([]);
@@ -75,6 +77,26 @@ export default function Platform1688Section() {
     }
   };
 
+  const refreshLogisticsCompanies = async () => {
+    setCompaniesBusy(true);
+    setMessage('');
+    try {
+      const result = await getPlatform1688LogisticsCompanies(true);
+      if (result.error) {
+        setMessage(`物流公司列表：${result.error}`);
+        setMessageType('error');
+      } else {
+        setMessage(`物流公司列表已更新（${result.companies.length} 家）`);
+        setMessageType('success');
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : '获取物流公司列表失败');
+      setMessageType('error');
+    } finally {
+      setCompaniesBusy(false);
+    }
+  };
+
   const resolve = async (id: number) => {
     try {
       await resolvePlatform1688DeadLetter(id);
@@ -88,7 +110,7 @@ export default function Platform1688Section() {
   const status = view?.status;
   return <div className="settings-section card">
     <div className="settings-heading"><Store size={18} /><strong>1688 卖家订单对接</strong></div>
-    <p>把 1688 店铺卖出的订单只读同步进工作台：买家按会员名自动建档，平台单号单独保存用于对账。工作台不会回写平台（不发货、不改价、不退款）。密钥仅存服务端，页面只显示掩码。</p>
+    <p>把 1688 店铺卖出的订单只读同步进工作台：买家按会员名自动建档，平台单号单独保存用于对账。工作台不会自动回写平台；只有改价和在发货时选择物流公司并确认发货后回传物流单号是显式操作。密钥仅存服务端，页面只显示掩码。</p>
     <div className="form-grid form-grid-2">
       <label className="label">AppKey<input className="input" value={appKey} onChange={(event) => setAppKey(event.target.value)} placeholder="开放平台自用型应用 AppKey" /></label>
       <label className="label">AppSecret<input className="input" type="password" value={appSecret} onChange={(event) => setAppSecret(event.target.value)} placeholder="留空或保持掩码表示不修改" /></label>
@@ -102,6 +124,7 @@ export default function Platform1688Section() {
       <button className="button button-primary" type="button" disabled={busy} onClick={() => void save()}><Save size={15} />{busy ? '保存中…' : '保存配置'}</button>
       <button className="button button-secondary" type="button" disabled={syncing || !status?.configured} onClick={() => void runSync(false)}><RefreshCw size={15} />{syncing ? '同步中…' : '立即同步（增量）'}</button>
       <button className="button button-secondary" type="button" disabled={syncing || !status?.configured} onClick={() => void runSync(true)}>全量兜底（近 90 天）</button>
+      <button className="button button-secondary" type="button" disabled={companiesBusy || !status?.configured} onClick={() => void refreshLogisticsCompanies()}>{companiesBusy ? '获取中…' : '刷新物流公司列表'}</button>
       {message && <span role="status" style={{ color: messageType === 'error' ? 'var(--tone-danger-text)' : 'var(--tone-accent-text)', fontSize: 12 }}>{message}</span>}
     </div>
     {status && <div style={{ marginTop: 12, fontSize: 12, color: 'var(--color-text-muted)' }}>

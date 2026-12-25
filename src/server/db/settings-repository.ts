@@ -23,7 +23,12 @@ import {
   type ProductOptionPresets,
 } from '../../shared/product-options.js';
 import type { CustomerProductTaxMode } from '../../shared/customers.js';
-import { EMPTY_PLATFORM_1688_SETTINGS, type Platform1688Settings } from '../../shared/platform-orders.js';
+import {
+  EMPTY_PLATFORM_1688_SETTINGS,
+  normalizePlatformLogisticsCompanies,
+  type Platform1688Settings,
+  type PlatformLogisticsCompany,
+} from '../../shared/platform-orders.js';
 
 const COMPANY_PROFILE_KEY = 'company_profile';
 const CONTRACT_TEMPLATE_KEY = 'contract_template';
@@ -37,6 +42,7 @@ const PRODUCT_OPTION_PRESETS_KEY = 'product_option_presets';
 const VOLUME_DIVISOR_KEY = 'volume_divisor';
 const CUSTOMER_PRODUCT_TAX_FLAGS_KEY = 'customer_product_tax_flags';
 const PLATFORM_1688_SETTINGS_KEY = 'platform_1688_settings';
+const PLATFORM_1688_LOGISTICS_COMPANIES_KEY = 'platform_1688_logistics_companies';
 
 export interface AutoBackupSettingsRecord {
   /** 自定义备份目录；空字符串 = 默认目录（数据目录/backups）。 */
@@ -377,6 +383,28 @@ export class SettingsRepository {
       )
       .run(PLATFORM_1688_SETTINGS_KEY, JSON.stringify(merged), new Date().toISOString());
     return merged;
+  }
+
+  /** 1688 自联物流公司缓存（发货时选择物流公司下拉），避免每次发货都实时请求平台。 */
+  getPlatform1688LogisticsCompanies(): PlatformLogisticsCompany[] {
+    const row = this.database.prepare('SELECT value FROM settings WHERE key = ?').get(PLATFORM_1688_LOGISTICS_COMPANIES_KEY) as { value?: string } | undefined;
+    if (!row?.value) return [];
+    try {
+      return normalizePlatformLogisticsCompanies(JSON.parse(row.value));
+    } catch {
+      return [];
+    }
+  }
+
+  savePlatform1688LogisticsCompanies(value: unknown): PlatformLogisticsCompany[] {
+    const companies = normalizePlatformLogisticsCompanies(value);
+    this.database
+      .prepare(
+        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      )
+      .run(PLATFORM_1688_LOGISTICS_COMPANIES_KEY, JSON.stringify(companies), new Date().toISOString());
+    return companies;
   }
 }
 

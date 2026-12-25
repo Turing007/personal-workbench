@@ -8,7 +8,7 @@ import { formatCartonLabelRemarkLines } from '../../shared/carton-label-remark.j
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 80;
+const CURRENT_SCHEMA_VERSION = 81;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2332,6 +2332,27 @@ function migrateVersionEighty(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '80', now);
 }
 
+/**
+ * 1688 发货回传：物流公司（发货时选择）、平台子订单明细快照、回传状态与失败原因。
+ * 仅 1688 平台订单使用；手工单保持默认空值。
+ */
+function migrateVersionEightyOne(database: DatabaseSync, now: string): void {
+  const orderColumns: Array<[string, string]> = [
+    ['logistics_company_code', "TEXT NOT NULL DEFAULT ''"],
+    ['logistics_company_name', "TEXT NOT NULL DEFAULT ''"],
+    ['platform_entries_json', "TEXT NOT NULL DEFAULT ''"],
+    ['platform_ship_status', "TEXT NOT NULL DEFAULT ''"],
+    ['platform_ship_error', "TEXT NOT NULL DEFAULT ''"],
+    ['platform_ship_tracking_no', "TEXT NOT NULL DEFAULT ''"],
+    ['platform_ship_company_code', "TEXT NOT NULL DEFAULT ''"],
+    ['platform_ship_company_name', "TEXT NOT NULL DEFAULT ''"],
+    ['platform_ship_attempts', 'INTEGER NOT NULL DEFAULT 0'],
+    ['platform_ship_pushed_at', "TEXT NOT NULL DEFAULT ''"],
+  ];
+  for (const [name, definition] of orderColumns) addColumnIfMissing(database, 'orders', name, definition);
+  upsertSetting(database, 'schema_version', '81', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2621,6 +2642,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionSeventyEight(transactionDatabase, now);
     migrateVersionSeventyNine(transactionDatabase, now);
     migrateVersionEighty(transactionDatabase, now);
+    migrateVersionEightyOne(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

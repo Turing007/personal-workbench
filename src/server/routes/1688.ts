@@ -9,7 +9,7 @@ export interface Platform1688RouteOptions {
   settingsRepository: SettingsRepository;
 }
 
-/** 1688 卖家订单对接：配置、手动同步、死信复核。全部只读平台，不回写。 */
+/** 1688 卖家订单对接：配置、手动同步、死信复核、物流公司列表与发货回传。同步本身只读平台；发货回传仅在确认发货/手动重试时显式调用。 */
 export async function registerPlatform1688Routes(app: FastifyInstance, options: Platform1688RouteOptions): Promise<void> {
   const { service, settingsRepository } = options;
 
@@ -50,6 +50,26 @@ export async function registerPlatform1688Routes(app: FastifyInstance, options: 
       const full = body.full === true;
       const result = await service.syncOnce(full);
       return sendSuccess(reply, result);
+    } catch (error) {
+      return sendFailure(reply, error, 400);
+    }
+  });
+
+  /** 自联物流公司列表（发货时选择物流公司）：默认读本地缓存，refresh=1 强制重拉平台。 */
+  app.get('/api/platform/1688/logistics-companies', async (request, reply) => {
+    try {
+      const query = request.query as { refresh?: string };
+      return sendSuccess(reply, await service.getLogisticsCompanies({ refresh: query.refresh === '1' }));
+    } catch (error) {
+      return sendFailure(reply, error, 400);
+    }
+  });
+
+  /** 手动重试回传发货单号到 1688 后台（本地发货已完成，失败不影响本地状态）。 */
+  app.post('/api/platform/1688/orders/:orderId/shipment/retry', async (request, reply) => {
+    try {
+      const { orderId } = request.params as { orderId: string };
+      return sendSuccess(reply, await service.pushOrderShipment(parseId(orderId, 'orderId'), { manual: true }));
     } catch (error) {
       return sendFailure(reply, error, 400);
     }

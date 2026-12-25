@@ -1105,6 +1105,18 @@
   font: inherit;
   font-size: 11.5px;
 }
+.orders-shipping-company-select {
+  width: 100%;
+  height: 30px;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--erp-border);
+  border-radius: var(--radius-ui);
+  background: var(--erp-surface);
+  color: var(--erp-text);
+  font: inherit;
+  font-size: 11.5px;
+}
 .orders-shipping-row-reason { display: block; margin-top: 3px; color: var(--color-warning-text); font-size: 10.5px; line-height: 1.3; }
 .orders-shipping-row-actions { display: grid; gap: 6px; }
 .orders-shipping-row-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -1119,6 +1131,7 @@
 .orders-shipping-mobile-tracking { display: grid; gap: 4px; }
 .orders-shipping-mobile-tracking > span { color: var(--erp-muted); font-size: 10.5px; }
 .orders-shipping-mobile-tracking input { width: 100%; height: 34px; padding: 0 8px; border: 1px solid var(--erp-border); border-radius: var(--radius-ui); background: var(--erp-surface); color: var(--erp-text); font: inherit; font-size: 13px; }
+.orders-shipping-mobile-tracking select { width: 100%; height: 34px; padding: 0 8px; border: 1px solid var(--erp-border); border-radius: var(--radius-ui); background: var(--erp-surface); color: var(--erp-text); font: inherit; font-size: 13px; }
 .orders-shipping-mobile-actions { display: grid; gap: 6px; padding-top: 7px; border-top: 1px solid var(--erp-divider); }
 .orders-shipping-mobile-actions .button { width: 100%; min-height: 34px; }
 .orders-shipping-sheet-drawer { display: grid; gap: 10px; min-height: 0; }

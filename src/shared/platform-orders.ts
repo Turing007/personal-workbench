@@ -21,6 +21,10 @@ export interface PlatformOrderItem {
   specId: string;
   /** 平台商品主图 URL（原图），同步时下载归档到订单行图片。 */
   imageUrl: string;
+  /** 平台子订单明细 ID（1688 productItems[].subItemIDString），回传发货时的 sourceEntryId。 */
+  entryId?: string;
+  /** 平台商品行重量（千克），回传发货时的 weight；平台未给时为 0。 */
+  weightKg?: number;
 }
 
 export interface PlatformOrder {
@@ -47,6 +51,38 @@ export interface PlatformOrder {
   /** 买家留言 / 订单备注（baseInfo.remark），仅建单时写入，不覆盖人工修改。 */
   remark: string;
   items: PlatformOrderItem[];
+}
+
+/** 1688 自联物流公司（alibaba.logistics.OpQueryLogisticCompanyList.offline）。 */
+export interface PlatformLogisticsCompany {
+  id: string;
+  /** 物流公司编码（companyNo），回传发货时作为 cpCode。 */
+  companyNo: string;
+  companyName: string;
+  companyPhone: string;
+  supportPrint: boolean;
+}
+
+/** 回传 1688 发货所需的订单明细快照（同步时从平台子订单保存）。 */
+export interface PlatformShipmentEntry {
+  /** 平台子订单明细 ID（sourceEntryId）。 */
+  entryId: string;
+  quantity: number;
+  /** 千克；平台未给时为 0。 */
+  weightKg: number;
+  productId?: string;
+  specId?: string;
+  name?: string;
+}
+
+/** 一次 1688 发货回传的结果（自动回传与手动重试共用）。 */
+export interface PlatformShipmentPushResult {
+  orderId: number;
+  orderNo: string;
+  success: boolean;
+  /** 非 1688 订单、未全部发完、无物流单号等无需回传的场景。 */
+  skipped: boolean;
+  error: string;
 }
 
 /** 1688 商品管理模块的 SKU 行（平台商品 × 规格）。 */
@@ -120,4 +156,59 @@ export function maskSecret(value: string): string {
   if (!trimmed) return '';
   if (trimmed.length <= 4) return '****';
   return `****${trimmed.slice(-4)}`;
+}
+
+/** 归一化物流公司列表：丢弃缺编码/名称的项，按 companyNo 去重。 */
+export function normalizePlatformLogisticsCompanies(value: unknown): PlatformLogisticsCompany[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: PlatformLogisticsCompany[] = [];
+  for (const raw of value) {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    const companyNo = String(item.companyNo ?? '').trim();
+    const companyName = String(item.companyName ?? '').trim();
+    if (!companyNo || !companyName || seen.has(companyNo)) continue;
+    seen.add(companyNo);
+    result.push({
+      id: String(item.id ?? '').trim(),
+      companyNo,
+      companyName,
+      companyPhone: String(item.companyPhone ?? '').trim(),
+      supportPrint: Boolean(item.supportPrint),
+    });
+  }
+  return result;
+}
+
+/** 解析 orders.platform_entries_json（JSON 字符串或已解析数组）。 */
+export function parsePlatformShipmentEntries(value: unknown): PlatformShipmentEntry[] {
+  let parsed = value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return [];
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  const entries: PlatformShipmentEntry[] = [];
+  for (const raw of parsed) {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    const entryId = String(item.entryId ?? '').trim();
+    const quantity = Math.trunc(Number(item.quantity));
+    if (!entryId || !Number.isFinite(quantity) || quantity <= 0) continue;
+    const weight = Number(item.weightKg);
+    const weightKg = Number.isFinite(weight) && weight > 0 ? Math.round(weight * 1000) / 1000 : 0;
+    entries.push({
+      entryId,
+      quantity,
+      weightKg,
+      productId: String(item.productId ?? '').trim() || undefined,
+      specId: String(item.specId ?? '').trim() || undefined,
+      name: String(item.name ?? '').trim() || undefined,
+    });
+  }
+  return entries;
 }

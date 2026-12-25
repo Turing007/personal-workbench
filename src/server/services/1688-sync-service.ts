@@ -1,8 +1,8 @@
 /**
- * 1688 卖家订单只读同步服务。
- * 红线：只调读接口、只写平台相关字段；已存在订单绝不覆盖人工修改的业务字段；
- * 不调用任何回写平台的接口（发货/确认收货/改价/退款）。
- * 口径（2026-12-09 确认）：订单号直接用平台单号；不新建客户（临时客户）；
+ * 1688 卖家订单同步服务。
+ * 红线：同步流程只调读接口、只写平台相关字段；已存在订单绝不覆盖人工修改的业务字段。
+ * 显式写操作（改价 batchPriceChange、确认发货后的发货回传 pushOrderShipment）独立于同步，
+ * 不由定时同步自动触发。订单号直接用平台单号；不新建客户（临时客户）；
  * 买家留言建单时写入备注；行图下载归档；未关联系统产品的平台行不进备货。
  */
 import type { DatabaseSync } from 'node:sqlite';
@@ -12,7 +12,16 @@ import { PlatformSyncRepository } from '../db/platform-sync-repository.js';
 import type { SettingsRepository } from '../db/settings-repository.js';
 import type { FileStore } from '../files/file-store.js';
 import { Platform1688Client, type ListOrdersOptions, type PlatformProductSkuSource } from './platform-1688-client.js';
-import { PLATFORM_1688, isPlatformCancelledStatus, type PlatformOrder, type PlatformSyncResult } from '../../shared/platform-orders.js';
+import {
+  PLATFORM_1688,
+  isPlatformCancelledStatus,
+  normalizePlatformLogisticsCompanies,
+  parsePlatformShipmentEntries,
+  type PlatformLogisticsCompany,
+  type PlatformOrder,
+  type PlatformShipmentPushResult,
+  type PlatformSyncResult,
+} from '../../shared/platform-orders.js';
 import { calculateOutstandingCents, deriveFinancePaymentStatus, ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 export interface PlatformOrderSource {
@@ -28,6 +37,14 @@ export interface PlatformOrderSource {
   updateProductSkuPrices?(input: {
     productId: string;
     entries: Array<{ specId: string; amountOnSale: number; priceCents: number }>;
+  }): Promise<{ success: boolean; error: string }>;
+  listLogisticsCompanies?(): Promise<PlatformLogisticsCompany[]>;
+  deliverOfflineShipment?(input: {
+    orderNo: string;
+    trackingNo: string;
+    companyCode: string;
+    companyName: string;
+    entries: Array<{ entryId: string; quantity: number; weightKg: number }>;
   }): Promise<{ success: boolean; error: string }>;
 }
 
@@ -396,6 +413,131 @@ export class Platform1688SyncService {
     }
   }
 
+  /**
+   * 读取 1688 自联物流公司列表（发货时选择物流公司用），优先读 settings 缓存。
+   * refresh=true 强制重拉；拉取失败时保留原缓存并把错误带回前端提示。
+   */
+  async getLogisticsCompanies(options: { refresh?: boolean } = {}): Promise<{ companies: PlatformLogisticsCompany[]; error: string; refreshedAt: string }> {
+    const cached = this.options.settingsRepository.getPlatform1688LogisticsCompanies();
+    if (!options.refresh && cached.length) return { companies: cached, error: '', refreshedAt: '' };
+    const settings = this.options.settingsRepository.getPlatform1688Settings();
+    if (!settings.appKey || !settings.appSecret) {
+      return { companies: cached, error: cached.length ? '' : '请先在设置页填写 1688 AppKey / AppSecret', refreshedAt: '' };
+    }
+    const source = this.buildSource();
+    if (!source.listLogisticsCompanies) {
+      return { companies: cached, error: cached.length ? '' : '当前来源不支持读取物流公司列表', refreshedAt: '' };
+    }
+    try {
+      const listed = await source.listLogisticsCompanies();
+      const companies = normalizePlatformLogisticsCompanies(listed);
+      if (!companies.length) return { companies: cached, error: '1688 未返回物流公司列表', refreshedAt: '' };
+      const saved = this.options.settingsRepository.savePlatform1688LogisticsCompanies(companies);
+      return { companies: saved, error: '', refreshedAt: this.now().toISOString() };
+    } catch (error) {
+      return { companies: cached, error: error instanceof Error ? error.message : String(error), refreshedAt: '' };
+    }
+  }
+
+  /**
+   * 确认发货后把工作台填写的物流单号回传 1688（alibaba.logistics.OpDeliverySendOrder.offline）。
+   * 护栏：
+   * - 只在本地订单全部发完（status=shipped）、有物流单号、已选物流公司、有平台子订单快照时调用；
+   * - 同一运单号已回传成功不重复调用；失败只记录状态与原因，绝不抛出影响本地发货结果；
+   * - manual=true 用于手动重试：缺少前置条件时返回具体错误（不吞成 skipped）。
+   */
+  async pushOrderShipment(orderId: number, options: { manual?: boolean } = {}): Promise<PlatformShipmentPushResult> {
+    const manual = options.manual === true;
+    const state = this.repo.getPlatformShipmentState(orderId);
+    if (!state) {
+      if (manual) throw new Error('订单不存在');
+      return { orderId, orderNo: '', success: false, skipped: true, error: '' };
+    }
+    const orderNo = state.order_no || state.platform_order_no;
+    const result = (success: boolean, skipped: boolean, error: string): PlatformShipmentPushResult => ({ orderId, orderNo, success, skipped, error });
+    const precondition = (message: string) => (manual ? result(false, false, message) : result(false, true, ''));
+    if (state.platform !== PLATFORM_1688 || !state.platform_order_no.trim()) {
+      return precondition('只有 1688 平台订单可以回传发货');
+    }
+    if (state.status !== 'shipped') {
+      return precondition('订单尚未全部发完，不能回传 1688');
+    }
+    const trackingNo = state.tracking_no.trim();
+    if (!trackingNo) {
+      return precondition('订单没有物流单号，无法回传 1688');
+    }
+    if (state.platform_ship_status === 'success' && state.platform_ship_tracking_no.trim() === trackingNo) {
+      return result(true, false, '');
+    }
+    const companyCode = state.logistics_company_code.trim();
+    const companyName = state.logistics_company_name.trim();
+    const nowIso = this.now().toISOString();
+    const attempts = Math.max(0, state.platform_ship_attempts) + 1;
+    const recordFailed = (message: string): PlatformShipmentPushResult => {
+      this.repo.recordPlatformShipment(orderId, {
+        status: 'failed',
+        error: message,
+        trackingNo,
+        companyCode,
+        companyName,
+        attempts,
+        updatedAt: nowIso,
+      });
+      return result(false, false, message);
+    };
+    const platformStatus = state.platform_status.trim();
+    if (['waitbuyerreceive', 'confirm_goods_but_not_fund', 'success'].includes(platformStatus)) {
+      // 平台侧已发货（可能人工在 1688 后台发过）：不重复调接口，直接记成功。
+      this.repo.recordPlatformShipment(orderId, {
+        status: 'success',
+        error: '',
+        trackingNo,
+        companyCode,
+        companyName,
+        attempts: Math.max(0, state.platform_ship_attempts),
+        pushedAt: nowIso,
+        updatedAt: nowIso,
+      });
+      return result(true, true, '');
+    }
+    if (isPlatformCancelledStatus(platformStatus)) return recordFailed('平台订单已取消/关闭，无法回传发货');
+    if (platformStatus === 'waitbuyerpay') return recordFailed('平台订单待买家付款，无法回传发货');
+    if (!companyCode || !companyName) return recordFailed('缺少物流公司，请先选择物流公司后重试');
+    const entries = parsePlatformShipmentEntries(state.platform_entries_json);
+    if (!entries.length) return recordFailed('缺少 1688 平台子订单信息，请先同步 1688 订单后重试');
+    const settings = this.options.settingsRepository.getPlatform1688Settings();
+    if (!settings.appKey || !settings.appSecret) return recordFailed('请先在设置页填写 1688 AppKey / AppSecret');
+    const source = this.buildSource();
+    const deliver = source.deliverOfflineShipment?.bind(source);
+    if (!deliver) return recordFailed('当前来源不支持 1688 发货回传');
+    let outcome: { success: boolean; error: string };
+    try {
+      outcome = await deliver({
+        orderNo: state.platform_order_no.trim(),
+        trackingNo,
+        companyCode,
+        companyName,
+        entries: entries.map((entry) => ({ entryId: entry.entryId, quantity: entry.quantity, weightKg: entry.weightKg })),
+      });
+    } catch (error) {
+      outcome = { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
+    if (outcome.success) {
+      this.repo.recordPlatformShipment(orderId, {
+        status: 'success',
+        error: '',
+        trackingNo,
+        companyCode,
+        companyName,
+        attempts,
+        pushedAt: nowIso,
+        updatedAt: nowIso,
+      });
+      return result(true, false, '');
+    }
+    return recordFailed(outcome.error || '1688 发货回传失败');
+  }
+
   private async upsertOrder(order: PlatformOrder, syncedAt: string): Promise<'created' | 'updated' | 'skipped'> {
     if (!order.platformOrderNo) return 'skipped';
     const existing = this.repo.findOrderByPlatform(PLATFORM_1688, order.platformOrderNo);
@@ -405,6 +547,7 @@ export class Platform1688SyncService {
         trackingNo: order.trackingNo,
         syncedAt,
       });
+      this.repo.updateOrderPlatformEntries(existing.id, order.items, syncedAt);
       // 平台已取消：订单还完全未处理时自动归档；已有人工处理痕迹的只保留平台状态，人工处理。
       if (isPlatformCancelledStatus(order.platformStatus)) {
         this.options.repositories.cancelPlatformOrder(existing.id);
@@ -426,6 +569,7 @@ export class Platform1688SyncService {
         platformStatus: order.platformStatus,
         syncedAt,
       });
+      this.repo.updateOrderPlatformEntries(sameNo.id, order.items, syncedAt);
       // 手工单的产品行按顺序补上平台商品/规格 ID（只补空），后续金额跟随、手动关联都能用。
       const ourItems = this.options.database
         .prepare('SELECT id FROM order_items WHERE order_id = ? ORDER BY sort_order, id')
@@ -513,6 +657,7 @@ export class Platform1688SyncService {
     });
     // 建单后立即按平台状态定分流：平台已取消 → 归档不计应收；启用日前历史单 → 直接记已发货；其余留草稿。
     const createdId = Number((created as unknown as { id: number }).id);
+    this.repo.updateOrderPlatformEntries(createdId, order.items, syncedAt);
     if (isPlatformCancelledStatus(order.platformStatus)) {
       this.options.repositories.cancelPlatformOrder(createdId);
     } else if (order.orderedAt < PLATFORM_GO_LIVE_DATE) {

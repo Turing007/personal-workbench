@@ -147,6 +147,15 @@ export interface OrderDraft {
   platformOrderNo?: string;
   /** 平台原始状态文本，仅展示。只读。 */
   platformStatus?: string;
+  /** 1688 发货回传状态：'' 未回传 / 'success' 已回传 / 'failed' 回传失败。只读。 */
+  platformShipStatus?: string;
+  platformShipError?: string;
+  platformShipTrackingNo?: string;
+  platformShipAttempts?: number;
+  platformShipPushedAt?: string;
+  /** 发货时选择的物流公司（1688 回传用 cpCode/名称快照）。 */
+  logisticsCompanyCode?: string;
+  logisticsCompanyName?: string;
   /** 人工标签（列表/详情展示与编辑）。 */
   tags?: Array<{ id: number; name: string; color: string }>;
   /** 买家留言是否已阅（仅平台单有意义）。 */

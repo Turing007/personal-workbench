@@ -52,6 +52,8 @@ export interface OrderDetailModalProps {
   relatedOrders?: Record<string, OrderDraft>;
   onOpenRelatedOrder?: (orderId: number) => void;
   onShipmentChanged?: () => Promise<void> | void;
+  /** 手动重试把物流单号回传 1688（仅平台单、已全部发货时显示）。 */
+  onRetryPlatformShipment?: (order: OrderDraft) => Promise<void> | void;
   onNotify?: (message: string, kind?: 'success' | 'error' | 'info') => void;
 }
 
@@ -159,10 +161,12 @@ export default function OrderDetailModal({
   relatedOrders,
   onOpenRelatedOrder,
   onShipmentChanged,
+  onRetryPlatformShipment,
   onNotify,
 }: OrderDetailModalProps) {
   const [deletingContractId, setDeletingContractId] = useState<string>();
   const [generatingContract, setGeneratingContract] = useState(false);
+  const [platformRetryBusy, setPlatformRetryBusy] = useState(false);
 
   if (!order) return null;
 
@@ -176,6 +180,18 @@ export default function OrderDetailModal({
   const financeInvoiceStatus = (order.financeSummary?.invoiceStatus ?? 'not_requested') as keyof typeof INVOICE_STATUS_LABELS;
   const fulfillment = getOrderFulfillmentProgress(order.items);
   const shippingInProgress = order.status === 'shipping';
+  const platformShipLabel = (() => {
+    if (order.platform !== '1688') return '';
+    if (order.platformShipStatus === 'success') return `已回传${order.platformShipPushedAt ? ` · ${formatDateTime(order.platformShipPushedAt)}` : ''}`;
+    if (order.platformShipStatus === 'failed') return `失败：${order.platformShipError || '未知原因'}`;
+    if (order.status === 'shipped') return order.trackingNo?.trim() ? '未回传' : '无物流单号，未回传';
+    return '发货后自动回传';
+  })();
+  const canRetryPlatform = Boolean(onRetryPlatformShipment)
+    && order.platform === '1688'
+    && order.status === 'shipped'
+    && Boolean(order.trackingNo?.trim())
+    && order.platformShipStatus !== 'success';
   const quickOrder = Boolean(order.quickOrder);
   const hasShipments = !quickOrder && order.items.some((item) => (item.shippedQuantity ?? 0) > 0);
   const archived = isArchivedOrderStatus(order.status);
@@ -232,7 +248,12 @@ export default function OrderDetailModal({
           <div style={detailStyle}><span style={labelStyle}>付款方式</span><strong style={{ fontSize: 13 }}>{paymentPolicySummary(normalizePaymentPolicy(order.paymentPolicy), order.depositPercent ?? 0, order.creditDays ?? 0)}</strong></div>
           <div style={detailStyle}><span style={labelStyle}>总箱数</span><strong style={{ fontSize: 13 }}>{quickOrder || splitChildCount > 0 ? '—' : (order.totalBoxes ?? order.items.reduce((sum, item) => sum + item.boxes, 0))}</strong></div>
           <div style={detailStyle}><span style={labelStyle}>物流单号</span><strong style={{ fontSize: 13 }}>{order.trackingNo || '未填写'}</strong></div>
-          {order.platform && <div style={detailStyle}><span style={labelStyle}>平台来源</span><strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>{order.platform}<button type="button" className="icon-button" title="复制平台单号（即订单号）" aria-label="复制平台单号" onClick={() => { void copyText(order.platformOrderNo || order.orderNo); }}><Copy size={13} /></button></strong><span style={{ color: 'var(--tone-text-soft)', fontSize: 11 }}>平台状态 · {order.platformStatus ? platformStatusLabel(order.platformStatus) : '—'}（单号即平台单号）</span></div>}
+          {order.logisticsCompanyName && <div style={detailStyle}><span style={labelStyle}>物流公司</span><strong style={{ fontSize: 13 }}>{order.logisticsCompanyName}</strong></div>}
+          {order.platform && <div style={detailStyle}><span style={labelStyle}>平台来源</span><strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>{order.platform}<button type="button" className="icon-button" title="复制平台单号（即订单号）" aria-label="复制平台单号" onClick={() => { void copyText(order.platformOrderNo || order.orderNo); }}><Copy size={13} /></button></strong><span style={{ color: 'var(--tone-text-soft)', fontSize: 11 }}>平台状态 · {order.platformStatus ? platformStatusLabel(order.platformStatus) : '—'}（单号即平台单号）</span>
+            {order.platform === '1688' && <span style={{ color: order.platformShipStatus === 'failed' ? 'var(--tone-danger-text)' : order.platformShipStatus === 'success' ? 'var(--tone-accent-text)' : 'var(--tone-text-soft)', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>1688 回传 · {platformShipLabel}
+              {canRetryPlatform && <button type="button" className="link-button" disabled={platformRetryBusy} onClick={async () => { setPlatformRetryBusy(true); try { await onRetryPlatformShipment?.(order); } finally { setPlatformRetryBusy(false); } }}>{platformRetryBusy ? '回传中…' : '重新回传'}</button>}
+            </span>}
+          </div>}
         </div>
 
         {(allTags.length > 0 || (order.platform && order.remark?.trim())) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', padding: '4px 0' }}>
