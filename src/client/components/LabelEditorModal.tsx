@@ -86,13 +86,13 @@ export default function LabelEditorModal({ open, order, labels, onClose, onSave,
       <div className="label-editor-preview">{current ? <CartonLabelView label={current} mode="preview" /> : <span className="label-editor-empty">没有箱唛</span>}</div>
       <div className="label-editor-fields">{current && <>
         <div className="label-editor-fields-head"><strong>当前箱内容</strong><span>10 × 10 cm</span></div>
-        <label style={{ display: 'grid', gap: 4, marginBottom: 10, fontSize: 12, fontWeight: 700 }}>本箱备注（箱唛备注，印在箱面上）
+        <label style={{ display: 'grid', gap: 4, marginBottom: 10, fontSize: 12, fontWeight: 700 }}>本箱备注（产品备注，印在箱面上）
           <textarea
             rows={4}
             aria-label="本箱备注"
             value={current.boxRemark ?? formatCartonLabelRemarkLines(current.lines.map((line) => line.remark))}
             onChange={(event) => updateCurrent({ ...current, boxRemark: event.target.value, manuallyEdited: true })}
-            placeholder="留空则不印箱唛备注；改后本箱会标为手改箱"
+            placeholder="留空则不印产品备注；改后本箱会标为手改箱"
             style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.5 }}
           />
         </label>

@@ -821,7 +821,7 @@ export function updateOrderItemPrices(orderId: number | string, items: Array<{ i
   });
 }
 
-/** 订单行快速编辑：数量/内部备注/箱唛备注/装箱数（平台单另含报供规格）；待打包只放开装箱数与箱唛备注。 */
+/** 订单行快速编辑：数量/内部备注/产品备注/装箱数（平台单另含报供规格）；待打包只放开装箱数与产品备注。 */
 export function updateOrderItemQuick(orderId: number | string, itemId: number | string, input: { specification?: string; remark?: string; quantity?: number; packSize?: number; labelRequirement?: string }) {
   return request<ApiOrderDetail>(`/api/orders/${orderId}/items/${itemId}/quick`, {
     method: 'PATCH',
@@ -1217,7 +1217,7 @@ export function updateCustomerProductRemark(productId: number | string, remark: 
   return request<SharedCustomerProduct>(`/api/customer-products/${productId}/remark`, { method: 'PATCH', body: JSON.stringify({ remark }) }).then(mapCustomerProduct);
 }
 
-/** 箱唛备注（印在箱面上）单独保存，不动产品其他字段。 */
+/** 产品备注（印在箱面上）单独保存，不动产品其他字段。 */
 export function updateCustomerProductLabelRequirement(productId: number | string, labelRequirement: string) {
   return request<SharedCustomerProduct>(`/api/customer-products/${productId}/label-requirement`, { method: 'PATCH', body: JSON.stringify({ labelRequirement }) }).then(mapCustomerProduct);
 }

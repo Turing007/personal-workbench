@@ -129,7 +129,7 @@ test('复制订单：预填原单内容、改单号保存，财务与手工合�
     await expect(itemsDialog.getByLabel('订购数量')).toHaveValue('2');
     await expect(itemsDialog.getByLabel('订单产品单价')).toHaveValue('88.00');
     await expect(itemsDialog.getByLabel('订单运费')).toHaveValue('3.00');
-    await expect(itemsDialog.getByLabel('箱唛备注')).toHaveValue('外箱贴条码箱唛');
+    await expect(itemsDialog.getByLabel('产品备注')).toHaveValue('外箱贴条码箱唛');
     await itemsDialog.getByRole('button', { name: '完成' }).click();
 
     // 订单附件在原单路径已占用，保存时由服务端按客户产品当前附件重新归档；手工上传的合同不带。

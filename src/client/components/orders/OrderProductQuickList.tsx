@@ -20,7 +20,7 @@ function productImageUrl(item: OrderItemDraft): string {
 export default function OrderProductQuickList({ order, onOpen, className }: OrderProductQuickListProps) {
   const { bind, previewElement } = useProductPreview();
   const title = order.items
-    .map((item) => `${item.name || '未填产品'} · ${item.specification || '规格未填写'} · ${item.quantity} 件${item.labelRequirement?.trim() ? ` · 箱唛备注：${item.labelRequirement.trim()}` : ''}`)
+    .map((item) => `${item.name || '未填产品'} · ${item.specification || '规格未填写'} · ${item.quantity} 件${item.labelRequirement?.trim() ? ` · 产品备注：${item.labelRequirement.trim()}` : ''}`)
     .join('\n');
 
   return <>
@@ -48,7 +48,7 @@ export default function OrderProductQuickList({ order, onOpen, className }: Orde
             {(item.stockConfirmedQuantity ?? 0) > 0 && order.status === 'pending_stock' && <span className={`order-product-quick-stock${(item.stockConfirmedQuantity ?? 0) >= item.quantity ? '' : ' is-partial'}`}>
               {(item.stockConfirmedQuantity ?? 0) >= item.quantity ? `已备货 ${item.quantity} 件` : `已备货 ${item.stockConfirmedQuantity}/${item.quantity}`}
             </span>}
-            {item.labelRequirement?.trim() && <span className="order-product-quick-remark" title={`箱唛备注：${item.labelRequirement.trim()}`}>{item.labelRequirement.trim()}</span>}
+            {item.labelRequirement?.trim() && <span className="order-product-quick-remark" title={`产品备注：${item.labelRequirement.trim()}`}>{item.labelRequirement.trim()}</span>}
           </span>
         </span>;
       }) : <span className="order-product-quick-empty">查看产品明细</span>}

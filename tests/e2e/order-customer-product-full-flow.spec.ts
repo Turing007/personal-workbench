@@ -190,7 +190,7 @@ test('系统产品行存入客户产品库：完整编辑器预填、保存后�
   }
 });
 
-test('临时客户从系统产品库添加：行内可直接填写箱唛备注并保存', async ({ page }) => {
+test('临时客户从系统产品库添加：行内可直接填写产品备注并保存', async ({ page }) => {
   const stamp = Date.now();
   const temporaryName = `E2E临时客户${stamp}`;
   const systemProductName = `E2E临时系统产品${stamp}`;
@@ -223,7 +223,7 @@ test('临时客户从系统产品库添加：行内可直接填写箱唛备注�
 
     // 系统产品行没有客户产品可继承产品备注，行内直接提供输入框。
     const itemCard = detailDialog.locator('.order-item-card').first();
-    const labelInput = itemCard.getByLabel('箱唛备注');
+    const labelInput = itemCard.getByLabel('产品备注');
     await expect(labelInput).toBeVisible();
     await labelInput.fill(labelRemark);
     await detailDialog.getByRole('button', { name: '完成', exact: true }).click();

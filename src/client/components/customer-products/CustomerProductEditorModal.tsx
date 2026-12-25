@@ -503,8 +503,8 @@ export default function CustomerProductEditorModal({ open, product, copyMode = f
         </div>
       </details>}
       <div className="cpe-text-pair">
-        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>箱唛备注（印在箱面上）<textarea rows={3} value={labelRequirement} onChange={(event) => setLabelRequirement(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="只写要让仓库/工厂照做并印上箱子的话，如：外箱贴条码箱唛、机器套气泡袋" /></label>
-        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>内部备注（不打印）<textarea rows={3} value={remark} onChange={(event) => setRemark(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="价格、税运、结算等内部信息写这里；要印到箱子上的请填左边的「箱唛备注」" /></label>
+        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>产品备注（印在箱面上）<textarea rows={3} value={labelRequirement} onChange={(event) => setLabelRequirement(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="只写要让仓库/工厂照做并印上箱子的话，如：外箱贴条码箱唛、机器套气泡袋" /></label>
+        <label style={{ display: 'grid', gap: 5, color: 'var(--color-text-secondary)', fontSize: 12 }}>内部备注（不打印）<textarea rows={3} value={remark} onChange={(event) => setRemark(event.target.value)} style={{ ...inputStyle, resize: 'vertical', lineHeight: 1.6 }} placeholder="价格、税运、结算等内部信息写这里；要印到箱子上的请填左边的「产品备注」" /></label>
       </div>
       <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--color-text-secondary)', fontSize: 12, cursor: 'pointer' }}><input type="checkbox" checked={isAccessory} onChange={(event) => setIsAccessory(event.target.checked)} />随主机配件（电池/充电器等，不单独打箱唛、不占箱号）</label>
       <CustomerStickerSection product={product} enabled={stickerEnabled} perSheet={stickerPerSheet} onEnabledChange={setStickerEnabled} onPerSheetChange={setStickerPerSheet} disabled={busy} pendingStickerFile={pendingStickerFile} />

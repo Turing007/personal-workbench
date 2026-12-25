@@ -16,8 +16,8 @@ function freshDatabase(): DatabaseSync {
   return database;
 }
 
-describe('箱唛备注取字：内部备注不上箱唛', () => {
-  it('只有内部备注时，自动箱唛行不带文字；填了箱唛备注才印', () => {
+describe('产品备注取字：内部备注不上箱唛', () => {
+  it('只有内部备注时，自动箱唛行不带文字；填了产品备注才印', () => {
     const database = freshDatabase();
     const repositories = createRepositories(database);
     const order = repositories.createOrder({
@@ -32,7 +32,7 @@ describe('箱唛备注取字：内部备注不上箱唛', () => {
     });
     const orderId = Number((order as unknown as { id: number }).id);
     const labels = database.prepare('SELECT box_remark FROM carton_labels WHERE order_id = ? ORDER BY box_no').all(orderId) as Array<{ box_remark: string }>;
-    // 两行各 2 件、装箱数 1：A 两箱只有内部备注，箱唛备注为空；B 两箱的箱唛备注写进各自 box_remark。
+    // 两行各 2 件、装箱数 1：A 两箱只有内部备注，产品备注为空；B 两箱的产品备注写进各自 box_remark。
     expect(labels).toEqual([
       { box_remark: '' },
       { box_remark: '' },

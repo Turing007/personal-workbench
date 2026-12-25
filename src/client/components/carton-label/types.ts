@@ -22,7 +22,7 @@ export interface CartonLabel {
   isTail?: boolean;
   printedAt?: string;
   manuallyEdited?: boolean;
-  /** 本箱最终印出的唯一一块箱唛备注（已去重合并；多条以 1. 2. 编号换行）。 */
+  /** 本箱最终印出的唯一一块产品备注（已去重合并；多条以 1. 2. 编号换行）。 */
   boxRemark?: string;
   remark?: string;
   productRemark?: string;

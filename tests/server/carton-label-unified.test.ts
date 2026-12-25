@@ -14,6 +14,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  cartonLabelOrderRemark,
   formatCartonLabelRemarkLines,
   mergeCartonLabelRemarkBlocks,
   packedBoxRemark,
@@ -68,7 +69,7 @@ function orderBody(overrides: Record<string, unknown> = {}) {
     amount: 200,
     logisticsMethod: 'offline',
     orderDetail: '详情说明：采购单号 PO-INTERNAL-001',
-    remark: '订单内部备注：先款后货',
+    remark: '内盒分别贴 Makita、Dewalt',
     items: [
       { name: '主机A', sku: 'A1', specification: '牧田脚', packCount: 10, quantity: 10, unitPriceCents: 5000, labelRequirement: '外箱贴条码', remark: '含税开普票' },
       { name: '主机B', sku: 'B1', specification: '牧田脚', packCount: 10, quantity: 10, unitPriceCents: 5000, labelRequirement: '外箱贴条码', remark: '内部价格话术' },
@@ -90,7 +91,7 @@ function labelIds(database: DatabaseSync, orderId: number): number[] {
   return (database.prepare('SELECT id FROM carton_labels WHERE order_id = ? ORDER BY box_no').all(orderId) as Array<{ id: number }>).map((row) => Number(row.id));
 }
 
-describe('箱唛备注统一规则（去重/编号/块合并/重排签名）', () => {
+describe('产品备注统一规则（去重/编号/块合并/重排签名）', () => {
   it('去重合并：空值忽略、换行与空格归一、相同只留一次、多条按 1. 2. 编号', () => {
     expect(formatCartonLabelRemarkLines([])).toBe('');
     expect(formatCartonLabelRemarkLines(['  外箱贴条码  ', '外箱贴条码', '', '  '])).toBe('外箱贴条码');
@@ -100,6 +101,11 @@ describe('箱唛备注统一规则（去重/编号/块合并/重排签名）', (
 
   it('mergeCartonLabelRemarkBlocks 不会把已编号的 1. / 2. 二次嵌套编号', () => {
     expect(mergeCartonLabelRemarkBlocks(['1. 外箱贴条码\n2. 机器套气泡袋', '外箱贴条码', '3. 放防潮剂'])).toBe('1. 外箱贴条码\n2. 机器套气泡袋\n3. 放防潮剂');
+  });
+
+  it('cartonLabelOrderRemark 保留订单备注原文，只归一换行并去掉首尾空白', () => {
+    expect(cartonLabelOrderRemark(null)).toBe('');
+    expect(cartonLabelOrderRemark('  内盒分别贴：Makita, Dewalt  \r\n  第二批用彩盒  ')).toBe('内盒分别贴：Makita, Dewalt\n  第二批用彩盒');
   });
 
   it('packedBoxRemark 从 tailItems 合并多行备注并去重（不被 group 拼接串干扰）', () => {
@@ -153,18 +159,19 @@ function databaseSchemaVersion(db: DatabaseSync): string {
 }
 
 describe('箱面备注生成与同步（服务端接口）', () => {
-  it('建单自动生成箱唛：相同备注只写一次，内部备注与详情说明不上箱面；不同备注编号合并', async () => {
+  it('建单自动生成箱唛：产品备注只写一次，订单备注进 orderRemark；行内部备注与详情说明不上箱面；不同产品备注编号合并', async () => {
     const { app, database } = await httpCtx();
     const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderBody() });
     expect(created.statusCode).toBe(201);
     const orderId = Number(created.json().data.id);
     let labels = (await app.inject({ method: 'GET', url: `/api/orders/${orderId}/labels` })).json().data.labels as ApiLabel[];
-    // 两行同为 10 件/10 每箱，共 2 箱，备注相同「外箱贴条码」→ 每箱 boxRemark 只写一次（不带 1.），orderRemark 为空
+    // 两行同为 10 件/10 每箱，共 2 箱，备注相同「外箱贴条码」→ 每箱 boxRemark 只写一次（不带 1.），订单备注单独走 orderRemark
     expect(labels).toHaveLength(2);
     expect(labels.map((label) => label.boxRemark)).toEqual(['外箱贴条码', '外箱贴条码']);
-    expect(labels.every((label) => label.orderRemark === '' && label.lines.every((line) => line.remark === ''))).toBe(true);
+    expect(labels.every((label) => label.orderRemark === '内盒分别贴 Makita、Dewalt' && label.lines.every((line) => line.remark === ''))).toBe(true);
+    expect(labels.every((label) => !label.boxRemark.includes('PO-INTERNAL') && !label.orderRemark.includes('PO-INTERNAL'))).toBe(true);
 
-    // 更新为不同箱唛备注：不重排，box_remark 各自同步，手改箱（manual_edited=1）不动
+    // 更新为不同产品备注：不重排，box_remark 各自同步，手改箱（manual_edited=1）不动
     database.prepare('UPDATE carton_labels SET manual_edited = 1, box_remark = ? WHERE box_no = 2').run('手改的本箱备注');
     const beforeIds = labelIds(database, orderId);
     const detail = (await app.inject({ method: 'GET', url: `/api/orders/${orderId}` })).json().data;
@@ -179,7 +186,7 @@ describe('箱面备注生成与同步（服务端接口）', () => {
       payload: orderBody({
         orderNo: orderBody().orderNo,
         orderDetail: '改后的详情说明：也不该印到箱面',
-        remark: '改后的订单内部备注',
+        remark: '改后的备注：补加气泡袋',
         items,
       }),
     });
@@ -189,11 +196,27 @@ describe('箱面备注生成与同步（服务端接口）', () => {
     expect(labels[0].boxRemark).toBe('A 箱贴绿标');
     expect(labels[1].boxRemark).toBe('手改的本箱备注');
     expect(labels[1].manualEdited).toBe(true);
-    expect(labels.every((label) => label.orderRemark === '')).toBe(true);
+    expect(labels.every((label) => label.orderRemark === '改后的备注：补加气泡袋')).toBe(true);
     void beforeIds;
   });
 
-  it('只改内部备注、详情说明或单价不覆盖手改箱唛；改数量/装箱数才重排', async () => {
+  it('单独改订单备注（PATCH）实时反映到箱唛 orderRemark，不重排也不动箱唛', async () => {
+    const { app, database } = await httpCtx();
+    const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderBody() });
+    const orderId = Number(created.json().data.id);
+    const beforeIds = labelIds(database, orderId);
+    const patched = await app.inject({
+      method: 'PATCH',
+      url: `/api/orders/${orderId}/remark`,
+      payload: { remark: '  补加气泡袋\r\n第二行保留 空格  ' },
+    });
+    expect(patched.statusCode).toBe(200);
+    const labels = (await app.inject({ method: 'GET', url: `/api/orders/${orderId}/labels` })).json().data.labels as ApiLabel[];
+    expect(labelIds(database, orderId)).toEqual(beforeIds);
+    expect(labels.every((label) => label.boxRemark === '外箱贴条码' && label.orderRemark === '补加气泡袋\n第二行保留 空格' && label.manualEdited === false)).toBe(true);
+  });
+
+  it('只改订单备注、详情说明或单价不覆盖手改箱唛；改数量/装箱数才重排', async () => {
     const { app, database } = await httpCtx();
     const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderBody() });
     const orderId = Number(created.json().data.id);
@@ -205,12 +228,13 @@ describe('箱面备注生成与同步（服务端接口）', () => {
     const res = await app.inject({
       method: 'PUT',
       url: `/api/orders/${orderId}`,
-      payload: orderBody({ orderNo: orderBody().orderNo, orderDetail: '新详情说明', remark: '新内部备注', items }),
+      payload: orderBody({ orderNo: orderBody().orderNo, orderDetail: '新详情说明', remark: '新备注', items }),
     });
     expect(res.statusCode).toBe(200);
     expect(labelIds(database, orderId)).toEqual(beforeIds);
     const labels = (await app.inject({ method: 'GET', url: `/api/orders/${orderId}/labels` })).json().data.labels as ApiLabel[];
     expect(labels.map((label) => label.boxRemark)).toEqual(['手改箱一', '外箱贴条码']);
+    expect(labels.every((label) => label.orderRemark === '新备注')).toBe(true);
 
     // 改装箱数 → 重排，手改标记清空
     const packChangedItems = (detail.items as Array<Record<string, unknown>>).map((item) => ({ ...item, packCount: 5, packaging: [{ name: item.packaging_name ?? '彩盒包装', packCount: 5 }] }));
@@ -219,7 +243,7 @@ describe('箱面备注生成与同步（服务端接口）', () => {
     expect(database.prepare('SELECT COUNT(*) AS n FROM carton_labels WHERE order_id = ? AND manual_edited = 1').get(orderId)).toEqual({ n: 0 });
   });
 
-  it('快速编辑只改箱唛备注（含待打包状态）不触发备货锁，同步未手改箱唛而不重排', async () => {
+  it('快速编辑只改产品备注（含待打包状态）不触发备货锁，同步未手改箱唛而不重排', async () => {
     const { app, database } = await httpCtx();
     const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderBody() });
     const orderId = Number(created.json().data.id);
@@ -227,7 +251,7 @@ describe('箱面备注生成与同步（服务端接口）', () => {
     database.prepare('UPDATE carton_labels SET manual_edited = 1, box_remark = ? WHERE box_no = 2').run('手改箱保留');
     const beforeIds = labelIds(database, orderId);
 
-    // 模拟已有备货确认数量：数量改不动，但箱唛备注能改
+    // 模拟已有备货确认数量：数量改不动，但产品备注能改
     database.prepare('UPDATE order_items SET stock_confirmed_quantity = 5 WHERE id = ?').run(items[0]);
     const res = await app.inject({
       method: 'PATCH',
@@ -240,20 +264,20 @@ describe('箱面备注生成与同步（服务端接口）', () => {
     expect(labels[0].boxRemark).toBe('改贴英文箱唛');
     expect(labels[1].boxRemark).toBe('手改箱保留');
 
-    // 待打包状态同样允许改箱唛备注
+    // 待打包状态同样允许改产品备注
     database.prepare("UPDATE orders SET status = 'pending_packing' WHERE id = ?").run(orderId);
     const res2 = await app.inject({
       method: 'PATCH',
       url: `/api/orders/${orderId}/items/${items[0]}/quick`,
-      payload: { quantity: 10, packSize: 10, labelRequirement: '待打包改箱唛备注' },
+      payload: { quantity: 10, packSize: 10, labelRequirement: '待打包改产品备注' },
     });
     expect(res2.statusCode).toBe(200);
     const after2 = (await app.inject({ method: 'GET', url: `/api/orders/${orderId}/labels` })).json().data.labels as ApiLabel[];
-    expect(after2[0].boxRemark).toBe('待打包改箱唛备注');
+    expect(after2[0].boxRemark).toBe('待打包改产品备注');
     expect(after2[1].boxRemark).toBe('手改箱保留');
   });
 
-  it('有发货记录后仍能改箱唛备注（同步未手改箱唛），数量/品名仍锁定，不重排箱唛', async () => {
+  it('有发货记录后仍能改产品备注（同步未手改箱唛），数量/品名仍锁定，不重排箱唛', async () => {
     const { app, database } = await httpCtx();
     const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderBody() });
     const orderId = Number(created.json().data.id);
@@ -318,7 +342,7 @@ describe('箱面备注生成与同步（服务端接口）', () => {
 
   it('手动合箱把各箱 boxRemark 合并去重到合并后的本箱备注，不套娃编号', async () => {
     const { app, database } = await httpCtx();
-    // 用同一产品尾数 15 件（10+5）分两箱，各自改不同箱唛备注后再合箱
+    // 用同一产品尾数 15 件（10+5）分两箱，各自改不同产品备注后再合箱
     const created = await app.inject({
       method: 'POST',
       url: '/api/orders',
@@ -367,14 +391,15 @@ describe('箱面备注生成与同步（服务端接口）', () => {
     expect(labels[0].lines.map((line) => line.sku).sort()).toEqual(['A1', 'A1', 'C1']);
   });
 
-  it('打印历史快照记录 boxRemark', async () => {
+  it('打印历史快照记录 boxRemark 与 orderRemark', async () => {
     const { app } = await httpCtx();
     const created = await app.inject({ method: 'POST', url: '/api/orders', payload: orderBody() });
     const orderId = Number(created.json().data.id);
     const res = await app.inject({ method: 'POST', url: '/api/labels/print-history', payload: { orderIds: [orderId] } });
     expect(res.statusCode).toBe(201);
-    const snapshots = res.json().data.labels as Array<{ snapshot: { boxRemark: string } }>;
+    const snapshots = res.json().data.labels as Array<{ snapshot: { boxRemark: string; orderRemark: string } }>;
     expect(snapshots.every((entry) => entry.snapshot.boxRemark === '外箱贴条码')).toBe(true);
+    expect(snapshots.every((entry) => entry.snapshot.orderRemark === '内盒分别贴 Makita、Dewalt')).toBe(true);
   });
 
   it('含配件订单在编辑器保存手改箱后，只改行备注（漏传 isAccessory/packaging）不重排、不覆盖手改箱', async () => {
@@ -411,7 +436,7 @@ describe('箱面备注生成与同步（服务端接口）', () => {
     expect(accLine?.boxCount).toBe(0);
     const beforeIds = labelIds(database, orderId);
 
-    // 改订单行箱唛备注：payload 精简到只带基本字段（不传 isAccessory、packaging、packCount 之外的包装信息）
+    // 改订单行产品备注：payload 精简到只带基本字段（不传 isAccessory、packaging、packCount 之外的包装信息）
     const putOrder = await app.inject({
       method: 'PUT',
       url: `/api/orders/${orderId}`,

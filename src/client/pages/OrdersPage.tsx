@@ -37,7 +37,7 @@ import { depositCents, normalizePaymentPolicy } from '../../shared/payment-polic
 import type { Company } from '../../shared/companies';
 import type { Customer, CustomerSaveInput } from '../../shared/customers';
 import { cartonLabelRequirement } from '../../shared/customers';
-import { formatCartonLabelRemarkLines } from '../../shared/carton-label-remark';
+import { cartonLabelOrderRemark, formatCartonLabelRemarkLines } from '../../shared/carton-label-remark';
 import { useIsNarrow } from '../use-is-narrow';
 import { useHideOnScroll } from '../use-hide-on-scroll';
 import { copyText } from '../copy-text';
@@ -286,7 +286,7 @@ function OrdersSearchBar({ value, onChange, refresh }: { value: string; onChange
 
 export function fallbackLabels(order: OrderDraft): CartonLabel[] {
   // 兜底方案与后端 createAutomaticLabels 同一口径：配件不单独成箱、快递整单一张、
-  // 箱唛备注按 labelRequirement 去重合并写进 boxRemark；内部备注/详情说明绝不进入箱唛。
+  // 产品备注按 labelRequirement 去重合并写进 boxRemark；订单备注单独带到 orderRemark；内部备注/详情说明绝不进入箱唛。
   const mainItems = order.items.filter((item) => !item.isAccessory);
   const accessoryItems = order.items.filter((item) => Boolean(item.isAccessory));
   const toLine = (item: OrderDraft['items'][number]) => ({
@@ -316,7 +316,7 @@ export function fallbackLabels(order: OrderDraft): CartonLabel[] {
     isTail,
     manuallyEdited: false,
     boxRemark: formatCartonLabelRemarkLines(remarks),
-    orderRemark: '',
+    orderRemark: cartonLabelOrderRemark(order.remark),
     lines: lines.map((line, lineIndex) => ({
       id: `${key}-line-${lineIndex}`,
       orderItemId: line.orderItemId,
@@ -1461,8 +1461,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
     <Modal open={Boolean(remarkOrder)} title={remarkOrder ? `订单备注 · ${remarkOrder.orderNo}` : '订单备注'} onClose={() => setRemarkOrder(undefined)} width={520}>
       <div style={{ display: 'grid', gap: 12 }}>
         <label style={{ display: 'grid', gap: 6 }}>
-          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>备注内容</span>
-          <textarea aria-label="备注内容" rows={5} autoFocus value={remarkDraft} onChange={(event) => setRemarkDraft(event.target.value)} placeholder="填写付款阶段、特殊要求等" style={{ width: '100%', minHeight: 110, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
+          <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>备注内容（显示在箱唛上）</span>
+          <textarea aria-label="备注内容" rows={5} autoFocus value={remarkDraft} onChange={(event) => setRemarkDraft(event.target.value)} placeholder="例如：内盒分别贴 Makita、Dewalt 标签；会打印在箱唛上" style={{ width: '100%', minHeight: 110, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
         </label>
         <div className="order-form-actions">
           <button type="button" className="button button-secondary" onClick={() => setRemarkOrder(undefined)}>取消</button>
@@ -1626,7 +1626,7 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{quickItemTarget?.order.platform ? '内部备注（1688 原规格，不打印）' : '内部备注（不打印）'}</span>
             <textarea aria-label="内部备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder={quickItemTarget?.order.platform ? '例如：裸机+10节一电一充' : '内部备注，不会印到箱唛上'} style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
           </label>
-          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>「箱唛备注」印上箱面：只改它不会重排箱唛，未手改的箱唛备注会自动同步，手改箱唛不动。{quickItemTarget?.order.platform ? '「内部备注」与报供规格不印上箱；订单金额、应收、已收不变。' : '「内部备注」不印上箱；改数量会按单价重算金额与应收（已收不变）。'}装箱数变了会按新装箱数重排箱唛。</p>
+          <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>「产品备注」印上箱面：只改它不会重排箱唛，未手改的产品备注会自动同步，手改箱唛不动。{quickItemTarget?.order.platform ? '「内部备注」与报供规格不印上箱；订单金额、应收、已收不变。' : '「内部备注」不印上箱；改数量会按单价重算金额与应收（已收不变）。'}装箱数变了会按新装箱数重排箱唛。</p>
         </>}
         <div className="order-form-actions">
           <button type="button" className="button button-secondary" disabled={quickBusy} onClick={() => setQuickItemTarget(undefined)}>取消</button>

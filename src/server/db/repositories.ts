@@ -124,7 +124,7 @@ export interface OrderItemInput {
   packaging?: PackagingInput[];
   /** 备注：内部信息，不会印到箱唛上。 */
   remark?: string;
-  /** 箱唛备注：要印在箱面上的作业指令。 */
+  /** 产品备注：要印在箱面上的作业指令。 */
   labelRequirement?: string;
   /** 随主机配件（电池/充电器）：不单独打箱唛、不占箱号。 */
   isAccessory?: boolean;
@@ -1384,13 +1384,13 @@ export class DatabaseRepositories {
             : cartonLabelRequirement(item);
           updateItemPrice.run(unitPriceCents, amountCents, labelRequirement, timestamp, Number(previousItem.id), orderId);
         });
-        // 有发货记录不重排箱唛，但未手改的箱唛备注随订单行箱唛备注同步；手改箱唛不动。
+        // 有发货记录不重排箱唛，但未手改的产品备注随订单行产品备注同步；手改箱唛不动。
         this.syncUneditedBoxRemarks(database, orderId, timestamp);
         return this.getOrderDetail(orderId);
       }
 
       // 装箱结构（品名/SKU/规格/数量/装箱数/配件标记）没变时保留现有箱唛：
-      // 只改箱唛备注、内部备注、详情说明、价格或附件都不重排，避免冲掉手工合箱/手改的箱唛。
+      // 只改产品备注、内部备注、详情说明、价格或附件都不重排，避免冲掉手工合箱/手改的箱唛。
       const previousItemIds = previousItems.map((item) => Number(item.id));
       const previousBoxRows = database.prepare(
         `SELECT order_item_id, pack_count FROM order_item_box_sizes
@@ -2094,7 +2094,7 @@ export class DatabaseRepositories {
       remark: string;
     }
 
-    // 配件（电池/充电器）不单独成箱：只作为主产品箱唛上的附加行；其箱唛备注并入所在箱的 box_remark。
+    // 配件（电池/充电器）不单独成箱：只作为主产品箱唛上的附加行；其产品备注并入所在箱的 box_remark。
     const accessoryLines: LabelLine[] = [];
     const mainEntries: Array<{ item: OrderItemInput; itemId: string }> = [];
     items.forEach((item, index) => {
@@ -2213,7 +2213,7 @@ export class DatabaseRepositories {
   }
 
   /**
-   * 只同步未手改箱唛（manual_edited = 0）的箱唛备注：按箱唛明细关联的订单行 label_requirement 合并去重。
+   * 只同步未手改箱唛（manual_edited = 0）的产品备注：按箱唛明细关联的订单行 label_requirement 合并去重。
    * 手工改过/手动合箱过的箱唛（manual_edited = 1）保留其 box_remark 不动。
    */
   syncUneditedBoxRemarks(database: DatabaseSync = this.database, orderId?: number, timestamp = now()): void {
@@ -2467,7 +2467,7 @@ export class DatabaseRepositories {
    * 平台订单行快速编辑（备货口径）：只改报供规格、行备注与数量，行金额按数量×单价重算；
    * 订单金额、应收、已收都不动（平台金额是快照）。
    */
-  /** 只更新单行箱唛备注（不碰数量/金额/内部备注），并同步未手改箱唛的 box_remark。 */
+  /** 只更新单行产品备注（不碰数量/金额/内部备注），并同步未手改箱唛的 box_remark。 */
   updateOrderItemLabelRequirement(itemId: number, labelRequirement: string, orderId?: number): void {
     const timestamp = now();
     withTransaction(this.database, (database) => {

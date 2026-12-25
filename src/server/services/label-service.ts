@@ -1,5 +1,6 @@
 import { autoPack, type PackedBox } from '../../shared/packing.js';
 import {
+  cartonLabelOrderRemark,
   formatCartonLabelRemarkLines,
   mergeCartonLabelRemarkBlocks,
   normalizeCartonLabelRemark,
@@ -37,7 +38,7 @@ export interface LabelInput {
   totalCartons?: number;
   manualEdited?: boolean;
   manuallyEdited?: boolean;
-  /** 本箱最终印出的箱唛备注（一块，已合并去重）。 */
+  /** 本箱最终印出的产品备注（一块，已合并去重）。 */
   boxRemark?: string;
   items?: LabelLineInput[];
   lines?: LabelLineInput[];
@@ -136,8 +137,8 @@ function mapLabel(order: Record<string, unknown>, row: Record<string, unknown>) 
     boxRemark: row.box_remark === undefined && row.boxRemark === undefined
       ? formatCartonLabelRemarkLines(mappedItems.map((item) => item.remark))
       : String(row.boxRemark ?? row.box_remark ?? ''),
-    // 旧字段保留空串，不再把「详情说明」塞进箱唛底部。
-    orderRemark: '',
+    // 订单备注按订单当前内容实时带到箱面，不单独存进 carton_labels。
+    orderRemark: cartonLabelOrderRemark(order.remark),
     items: mappedItems,
     lines: mappedItems,
   };
@@ -194,8 +195,8 @@ export class LabelService {
     if (!detail) return undefined;
     if (!Array.isArray(input) || input.length === 0) throw new Error('至少需要一个箱唛');
     const validItemIds = new Set((detail.items ?? []).map((item) => Number(item.id)).filter((id) => Number.isSafeInteger(id) && id > 0));
-    // 服务端兜底保护：某箱的箱唛备注与保存前不同，视为手改本箱备注（即使调用方漏传 manualEdited），
-    // 后续改订单行箱唛备注时不会被静默覆盖。
+    // 服务端兜底保护：某箱的产品备注与保存前不同，视为手改本箱备注（即使调用方漏传 manualEdited），
+    // 后续改订单行产品备注时不会被静默覆盖。
     const previousRemarkByBoxNo = new Map<number, string>();
     ((detail.labels as Array<Record<string, unknown>> | undefined) ?? []).forEach((row) => {
       previousRemarkByBoxNo.set(numberOr(row.box_no, 0), String(row.box_remark ?? ''));
@@ -253,7 +254,7 @@ export class LabelService {
     const labels = detail.labels.map((label) => mapLabel(detail, label));
     const selected = labels.filter((label) => uniqueIds.includes(label.id));
     if (selected.length !== uniqueIds.length) throw new Error('只能合并同一订单内的箱唛');
-    // 合箱后只保留一块箱唛备注：把所选箱唛各自的 boxRemark（或旧行备注）合并去重编号。
+    // 合箱后只保留一块产品备注：把所选箱唛各自的 boxRemark（或旧行备注）合并去重编号。
     const mergedBoxRemark = mergeCartonLabelRemarkBlocks(
       selected.map((label) => label.boxRemark || label.items.map((line) => line.remark).join('\n')),
     );
@@ -382,7 +383,7 @@ export class LabelService {
             : undefined;
           if (persisted) {
             const source = mapLabel(detail, persisted);
-            snapshots.push({ labelId: source.id, orderId, orderNo: source.orderNo, boxNo: source.boxNo, totalBoxes: source.totalBoxes, snapshot: { orderId, orderNo: source.orderNo, recipientName: source.recipientName, cartonNo: source.cartonNo, totalCartons: source.totalCartons, boxRemark: source.boxRemark, items: source.items } });
+            snapshots.push({ labelId: source.id, orderId, orderNo: source.orderNo, boxNo: source.boxNo, totalBoxes: source.totalBoxes, snapshot: { orderId, orderNo: source.orderNo, recipientName: source.recipientName, cartonNo: source.cartonNo, totalCartons: source.totalCartons, boxRemark: source.boxRemark, orderRemark: source.orderRemark, items: source.items } });
             return;
           }
           // 箱唛重新保存后 id 会全部重新生成，客户端可能携带过期 id；
@@ -395,13 +396,13 @@ export class LabelService {
           const boxRemark = label.boxRemark === undefined
             ? mergeCartonLabelRemarkBlocks(items.map((item) => item.remark))
             : normalizeCartonLabelRemark(label.boxRemark);
-          snapshots.push({ labelId: null, orderId, orderNo, boxNo: cartonNo, totalBoxes: totalCartons, snapshot: { orderId, orderNo, recipientName, cartonNo, totalCartons, boxRemark, items } });
+          snapshots.push({ labelId: null, orderId, orderNo, boxNo: cartonNo, totalBoxes: totalCartons, snapshot: { orderId, orderNo, recipientName, cartonNo, totalCartons, boxRemark, orderRemark: cartonLabelOrderRemark(detail.remark), items } });
         });
       } else if (requestedLabels.length === 0) {
         detail.labels
           .map((label) => mapLabel(detail, label))
           .filter((label) => requestedLabelIds.size === 0 || requestedLabelIds.has(label.id))
-          .forEach((label) => snapshots.push({ labelId: label.id, orderId, orderNo: label.orderNo, boxNo: label.boxNo, totalBoxes: label.totalBoxes, snapshot: { orderId, orderNo: label.orderNo, recipientName: label.recipientName, cartonNo: label.cartonNo, totalCartons: label.totalCartons, boxRemark: label.boxRemark, items: label.items } }));
+          .forEach((label) => snapshots.push({ labelId: label.id, orderId, orderNo: label.orderNo, boxNo: label.boxNo, totalBoxes: label.totalBoxes, snapshot: { orderId, orderNo: label.orderNo, recipientName: label.recipientName, cartonNo: label.cartonNo, totalCartons: label.totalCartons, boxRemark: label.boxRemark, orderRemark: label.orderRemark, items: label.items } }));
       }
     });
     if (snapshots.length === 0) throw new Error('没有可打印的箱唛');

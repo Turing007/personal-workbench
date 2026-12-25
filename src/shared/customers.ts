@@ -88,7 +88,7 @@ export interface CustomerProduct {
   freightPerBoxCents: number | null;
   /** 备注：只给自己看的内部信息（含税运、单价话术等），永远不会印到箱唛上。 */
   remark: string;
-  /** 箱唛备注：要印在箱面上的作业指令（贴条码箱唛、机器套气泡袋等），开单时带到订单行并出现在箱唛上。 */
+  /** 产品备注：要印在箱面上的作业指令（贴条码箱唛、机器套气泡袋等），开单时带到订单行并出现在箱唛上。 */
   labelRequirement: string;
   /** 随主机配件：电池/充电器等配件随主机销售，不单独打箱唛、不占箱号。 */
   isAccessory: boolean;
@@ -280,7 +280,7 @@ export function customerProductStandardCostCents(product: Pick<CustomerProduct,
 }
 
 /**
- * 箱唛上要印的文字：只取「箱唛备注」。
+ * 箱唛上要印的文字：只取「产品备注」。
  * 备注是内部信息（含税运、开票、规格说明等），任何情况下都不上箱唛；
  * 历史「要求为空回退备注」的兼容分支已下线（备注被误印到箱唛）。
  */

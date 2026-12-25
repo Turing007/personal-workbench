@@ -485,9 +485,9 @@ export class OrderService {
   }
 
   /**
-   * 订单行快速编辑：数量 + 内部备注 + 箱唛备注（平台单另含报供规格）+ 装箱数。
-   * 数量/内部备注/规格仅限备货前且没有备货确认记录；箱唛备注（labelRequirement）不影响备货口径，
-   * 只改箱唛备注不重排箱唛，只刷新未手改箱唛的 box_remark。
+   * 订单行快速编辑：数量 + 内部备注 + 产品备注（平台单另含报供规格）+ 装箱数。
+   * 数量/内部备注/规格仅限备货前且没有备货确认记录；产品备注（labelRequirement）不影响备货口径，
+   * 只改产品备注不重排箱唛，只刷新未手改箱唛的 box_remark。
    * 平台单只改备货口径，订单金额与收付款保持平台快照；线下单按单价重算订单金额与应收（已收不动）。
    */
   updateOrderItemQuick(orderId: number, itemId: number, input: { specification?: unknown; remark?: unknown; quantity?: unknown; packSize?: unknown; labelRequirement?: unknown }) {
@@ -496,7 +496,7 @@ export class OrderService {
     if (Number(detail.quick_order ?? 0) === 1) throw new Error('快速单不支持');
     const status = String(detail.status ?? '');
     const preStock = status === 'draft' || status === 'label_pending' || status === 'pending_stock';
-    // 待打包只放开装箱数与箱唛备注（重新分箱/改箱面文字）；数量/规格/内部备注仍然锁定。
+    // 待打包只放开装箱数与产品备注（重新分箱/改箱面文字）；数量/规格/内部备注仍然锁定。
     const packOnlyStatus = status === 'pending_packing';
     if (!preStock && !packOnlyStatus) {
       throw new Error('只有备货前或待打包的订单可以修改产品行（已发货/已归档不可改）');
@@ -506,12 +506,12 @@ export class OrderService {
     const item = items.find((row) => Number(row.id) === itemId);
     if (!item) throw new Error('产品行不属于该订单');
     const rawLabelRequirement = input.labelRequirement === undefined ? String(item.label_requirement ?? '') : input.labelRequirement;
-    if (typeof rawLabelRequirement !== 'string') throw new Error('箱唛备注必须是文本');
+    if (typeof rawLabelRequirement !== 'string') throw new Error('产品备注必须是文本');
     const labelRequirement = normalizeCartonLabelRemark(rawLabelRequirement);
     const currentLabelRequirement = String(item.label_requirement ?? '');
     const labelRequirementChanged = labelRequirement !== currentLabelRequirement;
     if (rawLabelRequirement.replace(/\r\n?/g, '\n').length > CARTON_LABEL_REMARK_MAX_LENGTH + 40) {
-      throw new Error(`箱唛备注不能超过 ${CARTON_LABEL_REMARK_MAX_LENGTH} 字`);
+      throw new Error(`产品备注不能超过 ${CARTON_LABEL_REMARK_MAX_LENGTH} 字`);
     }
     const rawPackSize = input.packSize;
     const packSize = rawPackSize === undefined || rawPackSize === null || rawPackSize === '' ? undefined : Math.trunc(Number(rawPackSize));
@@ -521,7 +521,7 @@ export class OrderService {
 
     const isPlatform = Boolean(String(detail.platform ?? '').trim());
     if (packOnlyStatus) {
-      // 待打包：只允许改装箱数与箱唛备注，数量/规格/内部备注必须保持原样。
+      // 待打包：只允许改装箱数与产品备注，数量/规格/内部备注必须保持原样。
       const quantity = Math.trunc(Number(input.quantity ?? item.quantity));
       const remark = String(input.remark ?? item.remark ?? '').trim().slice(0, 200);
       const specification = String(input.specification ?? item.specification ?? '').trim().slice(0, 60);
@@ -530,7 +530,7 @@ export class OrderService {
       if (quantity !== Math.trunc(Number(item.quantity ?? 0))
         || remark !== currentRemark
         || (isPlatform && specification !== currentSpecification)) {
-        throw new Error('待打包状态只能修改装箱数或箱唛备注');
+        throw new Error('待打包状态只能修改装箱数或产品备注');
       }
       if (labelRequirementChanged) {
         this.repositories.updateOrderItemLabelRequirement(itemId, labelRequirement, orderId);
@@ -562,7 +562,7 @@ export class OrderService {
         // 平台单：报供规格可改，金额与收付款保持平台快照。
         this.repositories.updatePlatformOrderItem(itemId, { specification, remark, quantity, amountCents: quantity * unitPriceCents, labelRequirement });
       } else if (detail.finance_master_order_id != null) {
-        // 线下拆分子单：数量/内部备注仍锁主单，但箱唛备注允许单独调整。
+        // 线下拆分子单：数量/内部备注仍锁主单，但产品备注允许单独调整。
         if (quantity !== currentQuantity || remark !== currentRemark) throw new Error('拆分子单请以主单为准调整数量和备注');
         this.repositories.updateOrderItemLabelRequirement(itemId, labelRequirement, orderId);
       } else {
@@ -1212,7 +1212,7 @@ export class OrderService {
         otherCostCents: item.otherCostCents === undefined ? (isCreate ? product.otherCostCents : undefined) : item.otherCostCents,
         costConfirmed: item.costConfirmed === undefined ? (isCreate ? product.costConfirmed : undefined) : item.costConfirmed,
         remark: item.remark?.trim() || product.remark,
-        // 箱唛备注：未传（undefined）时继承客户产品的箱唛备注；显式传空串表示本单不要。
+        // 产品备注：未传（undefined）时继承客户产品的产品备注；显式传空串表示本单不要。
         labelRequirement: item.labelRequirement === undefined ? String(product.labelRequirement ?? '') : item.labelRequirement,
       });
       }
@@ -1330,7 +1330,7 @@ export class OrderService {
       if (!integer(item.quantity) || item.quantity <= 0) throw new Error(`第 ${index + 1} 行产品数量必须是正整数`);
       if (item.labelRequirement != null) {
         if (typeof item.labelRequirement !== 'string' || item.labelRequirement.length > CARTON_LABEL_REMARK_MAX_LENGTH + 40) {
-          throw new Error(`第 ${index + 1} 行箱唛备注不能超过 ${CARTON_LABEL_REMARK_MAX_LENGTH} 字`);
+          throw new Error(`第 ${index + 1} 行产品备注不能超过 ${CARTON_LABEL_REMARK_MAX_LENGTH} 字`);
         }
         item.labelRequirement = normalizeCartonLabelRemark(item.labelRequirement);
       }

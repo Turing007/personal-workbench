@@ -5310,5 +5310,5 @@
 .orders-filter-statuses { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
 .orders-filter-statuses .orders-status-option { padding: 4px; }
 
-/* 箱唛备注是唯一印上箱面的行级文字，有发货记录时仍允许调整（只同步未手改箱唛，不重排）。 */
+/* 产品备注是唯一印上箱面的行级文字，有发货记录时仍允许调整（只同步未手改箱唛，不重排）。 */
 .order-items-locked .order-item-label-remark input.is-label-requirement { pointer-events: auto; opacity: 1; }

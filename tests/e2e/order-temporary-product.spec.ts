@@ -63,7 +63,7 @@ test.describe('订单临时产品', () => {
       await detailDialog.getByLabel('订购数量').nth(0).fill('3');
       await detailDialog.getByLabel('订单装箱数').nth(0).fill('2');
       await detailDialog.getByLabel('订单产品单价').nth(0).fill('15.5');
-      await detailDialog.getByLabel('箱唛备注').nth(0).fill('临时产品箱唛说明');
+      await detailDialog.getByLabel('产品备注').nth(0).fill('临时产品箱唛说明');
 
       // 再添加一行作为随主机配件/耗材：新行排在最上面。
       await addTemporary.click();

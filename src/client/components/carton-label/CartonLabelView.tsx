@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { formatCartonLabelRemarkLines } from '../../../shared/carton-label-remark';
+import { cartonLabelOrderRemark, formatCartonLabelRemarkLines } from '../../../shared/carton-label-remark';
 import type { CartonLabel } from './types';
 
 export interface CartonLabelViewProps {
@@ -17,29 +17,52 @@ export default function CartonLabelView({ label, mode = 'preview' }: CartonLabel
   const lineFontSize = print ? '0.23cm' : 9;
   const cellPadding = print ? '0.08cm' : 4;
   const rows = label.lines;
-  // 箱面只留一块统一「箱唛备注」：优先 boxRemark；旧内存数据没这字段时才回退按行 remark 合并。
+  // 箱面只留一块统一「产品备注」：优先 boxRemark；旧内存数据没这字段时才回退按行 remark 合并。
   // 绝不回退产品内部备注（内部备注根本不在 lines.remark 里）。
   const boxRemark = label.boxRemark !== undefined
     ? String(label.boxRemark).trim()
     : formatCartonLabelRemarkLines(rows.map((line) => line.remark));
-  // 箱唛备注默认与收件人同字号；内容撑出标签时逐级缩小，保证整表可见。
+  // 订单备注（orders.remark）单独一行显示在箱唛上；详情说明与行内部备注不上箱面。
+  const orderRemark = cartonLabelOrderRemark(label.orderRemark);
+  // 产品备注默认与收件人同字号；内容撑出标签时逐级缩小，保证整表可见。
   const remarkBaseSize = print ? 0.42 : 16;
   const remarkMinSize = print ? 0.18 : 8;
   const remarkStep = print ? 0.02 : 1;
+  // 只在箱面实际内容变化时重置字号，避免父组件传入新对象引用导致字号反复被重置。
+  const remarkSignature = [
+    label.id,
+    label.cartonNo,
+    label.totalCartons,
+    label.isTail ? 1 : 0,
+    boxRemark,
+    orderRemark,
+    rows.map((line) => `${line.id}|${line.sku}|${line.name}|${line.specification}|${line.packSize}|${line.quantity}|${line.boxCount ?? 1}|${line.totalQuantity ?? line.quantity}`).join('~'),
+  ].join('\u0000');
   const [remarkFontSize, setRemarkFontSize] = useState(remarkBaseSize);
   const bodyRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
-  useLayoutEffect(() => {
-    setRemarkFontSize(remarkBaseSize);
-  }, [label, remarkBaseSize]);
+  // 一次布局内从默认字号逐级试到最小字号，选出能放下整表的字号，避免多次重渲染收敛。
   useLayoutEffect(() => {
     const body = bodyRef.current;
     const table = tableRef.current;
-    if (!body || !table || remarkFontSize <= remarkMinSize) return;
-    if (table.offsetHeight > body.clientHeight) {
-      setRemarkFontSize((size) => Math.max(remarkMinSize, Math.round((size - remarkStep) * 1000) / 1000));
+    if (!body || !table) return;
+    const cells = Array.from(table.querySelectorAll<HTMLElement>('[data-remark-cell]'));
+    const apply = (size: number) => {
+      for (const cell of cells) cell.style.fontSize = print ? `${size}cm` : `${size}px`;
+    };
+    const steps = Math.max(0, Math.round((remarkBaseSize - remarkMinSize) / remarkStep));
+    let next = remarkMinSize;
+    for (let index = 0; index <= steps; index += 1) {
+      const size = Math.round((remarkBaseSize - index * remarkStep) * 1000) / 1000;
+      apply(size);
+      if (table.offsetHeight <= body.clientHeight) {
+        next = size;
+        break;
+      }
     }
-  });
+    apply(next);
+    setRemarkFontSize((current) => Math.abs(current - next) > 1e-9 ? next : current);
+  }, [remarkSignature, remarkBaseSize, remarkMinSize, remarkStep, print]);
   const labelStyle: CSSProperties = {
     width: print ? '100mm' : 378,
     height: print ? '100mm' : 378,
@@ -100,7 +123,8 @@ export default function CartonLabelView({ label, mode = 'preview' }: CartonLabel
             {rows.map((line) => <tr key={line.id}>
               {[line.sku, line.name, line.specification, label.isTail ? line.quantity : line.packSize, line.boxCount ?? 1, line.totalQuantity ?? line.quantity].map((value, index) => <td key={index} style={{ ...cellStyle, fontWeight: index >= 3 ? 800 : 700 }}>{text(value)}</td>)}
             </tr>)}
-            {boxRemark ? <tr><td colSpan={6} data-testid="carton-label-box-remark" style={{ ...cellStyle, textAlign: 'left', whiteSpace: 'pre-line', fontSize: print ? `${remarkFontSize}cm` : remarkFontSize, fontWeight: 800 }}>箱唛备注：{boxRemark}</td></tr> : null}
+            {boxRemark ? <tr><td colSpan={6} data-testid="carton-label-box-remark" data-remark-cell="true" style={{ ...cellStyle, textAlign: 'left', whiteSpace: 'pre-line', fontSize: print ? `${remarkFontSize}cm` : remarkFontSize, fontWeight: 800 }}>产品备注：{boxRemark}</td></tr> : null}
+            {orderRemark ? <tr><td colSpan={6} data-testid="carton-label-order-remark" data-remark-cell="true" style={{ ...cellStyle, textAlign: 'left', whiteSpace: 'pre-line', fontSize: print ? `${remarkFontSize}cm` : remarkFontSize, fontWeight: 800 }}>订单备注：{orderRemark}</td></tr> : null}
           </tbody>
         </table>
       </div>

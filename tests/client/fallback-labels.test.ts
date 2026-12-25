@@ -14,7 +14,7 @@ function draft(overrides: Partial<OrderDraft> = {}): OrderDraft {
     recipientInfo: '深圳市',
     amount: '200',
     orderDetail: '详情说明：内部交期安排，不应印到箱面',
-    remark: '订单备注：内部付款备注，不应印到箱面',
+    remark: '内盒分别贴 Makita、Dewalt',
     status: 'pending_stock',
     logisticsMethod: 'offline',
     items: [
@@ -26,15 +26,21 @@ function draft(overrides: Partial<OrderDraft> = {}): OrderDraft {
 }
 
 describe('fallbackLabels（箱唛兜底预览）与后端规则一致', () => {
-  it('只把箱唛备注写进 boxRemark，内部备注、订单备注、详情说明一律不上箱面', () => {
+  it('订单备注写进 orderRemark 会上箱面，行内部备注与详情说明不上箱面', () => {
     const labels = fallbackLabels(draft());
     expect(labels.length).toBeGreaterThan(0);
     for (const label of labels) {
-      expect(label.orderRemark).toBe('');
+      expect(label.orderRemark).toBe('内盒分别贴 Makita、Dewalt');
+      expect(label.orderRemark).not.toContain('内部交期');
       expect(label.lines.every((line) => line.remark === '')).toBe(true);
       expect(label.boxRemark).not.toContain('含税开专票');
       expect(label.boxRemark).not.toContain('内部交期');
     }
+  });
+
+  it('订单备注统一换行并去掉首尾空白', () => {
+    const labels = fallbackLabels(draft({ remark: '  第一行  \r\n  第二行内保留 空格  ' }));
+    expect(labels[0].orderRemark).toBe('第一行\n  第二行内保留 空格');
   });
 
   it('快递单整单一张箱唛，配件行并入且备注去重编号', () => {

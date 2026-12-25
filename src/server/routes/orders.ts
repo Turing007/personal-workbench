@@ -318,7 +318,7 @@ function parseOrderInput(value: unknown, options: { allowEmptyOrderNo?: boolean;
         remark: optionalText(item.remark, `${prefix}.remark`, '内部备注'),
         labelRequirement: item.labelRequirement === undefined || item.labelRequirement === null
           ? undefined
-          : optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '箱唛备注'),
+          : optionalText(item.labelRequirement, `${prefix}.labelRequirement`, '产品备注'),
         isAccessory: optionalBoolean(item.isAccessory),
         needsStock: optionalBoolean(item.needsStock),
       };
@@ -982,7 +982,7 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     }, reply),
   );
 
-  // 订单行快速编辑：数量/内部备注（平台单另含报供规格）+ 箱唛备注 + 装箱数；已备货/待打包只放开装箱数与箱唛备注。
+  // 订单行快速编辑：数量/内部备注（平台单另含报供规格）+ 产品备注 + 装箱数；已备货/待打包只放开装箱数与产品备注。
   app.patch('/api/orders/:id/items/:itemId/quick', async (request: FastifyRequest<{ Params: { id: string; itemId: string } }>, reply) =>
     safeRoute(() => {
       const body = asRecord(request.body);

@@ -106,7 +106,7 @@ export class CustomerProductService {
     return updated ? this.withTaxFlag(updated) : undefined;
   }
 
-  /** 箱唛备注（会印在箱面上）：同样单独保存，避免走整单产品校验。 */
+  /** 产品备注（会印在箱面上）：同样单独保存，避免走整单产品校验。 */
   updateLabelRequirement(id: number, value: unknown): CustomerProduct | undefined {
     const updated = this.repository.updateLabelRequirement(id, String(value ?? '').trim());
     return updated ? this.withTaxFlag(updated) : undefined;
@@ -399,7 +399,7 @@ function normalizeInput(input: CustomerProductSaveInput): CustomerProductSaveInp
       : normalizeText(input.remark, 'remark', '备注'),
     labelRequirement: input.labelRequirement === undefined
       ? undefined
-      : normalizeText(input.labelRequirement, 'labelRequirement', '箱唛备注'),
+      : normalizeText(input.labelRequirement, 'labelRequirement', '产品备注'),
     isAccessory: input.isAccessory === undefined ? undefined : Boolean(input.isAccessory),
     stickerEnabled: input.stickerEnabled === undefined ? undefined : Boolean(input.stickerEnabled),
     stickerPerSheet: input.stickerPerSheet === undefined

@@ -1304,12 +1304,13 @@ describe('订单草稿', () => {
     database.close();
   });
 
-  it('箱唛备注只印在 boxRemark 里，任何内部备注都不会上箱面', async () => {
+  it('产品备注只印在 boxRemark 里，行内部备注不上箱面；订单备注单独走 orderRemark', async () => {
     const { app, database } = await makeContext();
     const created = await app.inject({
       method: 'POST',
       url: '/api/orders',
       payload: orderInput({
+        remark: '内盒分别贴 Makita、Dewalt',
         items: [
           { name: '吸尘器', sku: 'VT-REQ', specification: '120W', packagingName: '彩盒包装', packCount: 10, quantity: 20, remark: '整箱拿 单价100包邮', labelRequirement: '外箱贴条码箱唛' },
           { name: '水枪', sku: 'VT-LEGACY', specification: '有刷', packagingName: '纸箱', packCount: 10, quantity: 10, remark: '机器套气泡袋' },
@@ -1322,12 +1323,13 @@ describe('订单草稿', () => {
     expect(labels.statusCode).toBe(200);
     const boxes = labels.json().data.labels as Array<{ boxRemark: string; orderRemark: string; lines: Array<Record<string, unknown>> }>;
     const bySku = (sku: string) => boxes.find((box) => box.lines.some((line) => line.sku === sku))!;
-    // 填了箱唛备注：写进本箱唯一一块 boxRemark，内部备注（价格话术）不进入 boxRemark 也不写进行备注
+    // 填了产品备注：写进本箱唯一一块 boxRemark，内部备注（价格话术）不进入 boxRemark 也不写进行备注
     expect(bySku('VT-REQ').boxRemark).toBe('外箱贴条码箱唛');
     expect(bySku('VT-REQ').lines.find((line) => line.sku === 'VT-REQ')?.remark).toBe('');
     // 只有内部备注：箱面不印（内部备注永不上箱唛）
     expect(bySku('VT-LEGACY').boxRemark).toBe('');
-    expect(boxes.every((box) => box.orderRemark === '')).toBe(true);
+    expect(boxes.every((box) => box.orderRemark === '内盒分别贴 Makita、Dewalt')).toBe(true);
+    expect(boxes.every((box) => !box.boxRemark.includes('整箱拿') && !box.orderRemark.includes('整箱拿') && !box.orderRemark.includes('机器套气泡袋'))).toBe(true);
     await app.close();
     database.close();
   });
