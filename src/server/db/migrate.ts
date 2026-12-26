@@ -8,7 +8,7 @@ import { formatCartonLabelRemarkLines } from '../../shared/carton-label-remark.j
 import { ONLINE_RECEIPT_PAYEE } from '../../shared/finance.js';
 
 /** 当前数据库结构版本：新增迁移时同步提升，preflight 校验与写入共用同一个值。 */
-const CURRENT_SCHEMA_VERSION = 82;
+const CURRENT_SCHEMA_VERSION = 83;
 
 const schemaSql = `
 CREATE TABLE IF NOT EXISTS products (
@@ -2388,6 +2388,36 @@ function migrateVersionEightyTwo(database: DatabaseSync, now: string): void {
   upsertSetting(database, 'schema_version', '82', now);
 }
 
+/**
+ * 取消「平台行规格固定写牧田脚」的报供口径：把 v74 挪进行备注的 1688 原规格搬回规格字段。
+ * 只处理未发货、未确认备货数量的平台行，且规格仍是 '牧田脚'：
+ * - 备注只有一行：该行就是原规格，迁回规格、备注清空；
+ * - 备注有多行（v74 拼接格式为「原备注 + 换行 + 原规格」）：最后一行为原规格迁回规格，其余行保留为原备注；
+ * - 已发货、或已有人工确认备货数量的行不动，避免影响已发生业务。
+ */
+function migrateVersionEightyThree(database: DatabaseSync, now: string): void {
+  const rows = database.prepare(`
+    SELECT oi.id, oi.remark
+    FROM order_items oi JOIN orders o ON o.id = oi.order_id
+    WHERE COALESCE(o.platform, '') <> ''
+      AND TRIM(COALESCE(oi.specification, '')) = '牧田脚'
+      AND TRIM(COALESCE(oi.remark, '')) <> ''
+      AND o.status NOT IN ('shipped', 'merged', 'merged_back', 'split', 'cancelled')
+      AND COALESCE(oi.shipped_quantity, 0) = 0
+      AND COALESCE(oi.stock_confirmed_quantity, 0) = 0
+      AND NOT EXISTS (SELECT 1 FROM shipments s WHERE s.order_id = o.id)
+  `).all() as Array<{ id: number; remark: string }>;
+  const update = database.prepare('UPDATE order_items SET specification = ?, remark = ?, updated_at = ? WHERE id = ?');
+  for (const row of rows) {
+    const parts = String(row.remark ?? '').split(String.fromCharCode(10)).map((part) => part.trim()).filter(Boolean);
+    if (!parts.length) continue;
+    const spec = parts[parts.length - 1];
+    const restRemark = parts.slice(0, -1).join('\\n');
+    update.run(spec, restRemark, now, row.id);
+  }
+  upsertSetting(database, 'schema_version', '83', now);
+}
+
 function migrateVersionSixtyFour(database: DatabaseSync, now: string): void {
   database.exec(`
     CREATE TABLE IF NOT EXISTS other_expenses (
@@ -2679,6 +2709,7 @@ export function migrateDatabase(database: DatabaseSync): void {
     migrateVersionEighty(transactionDatabase, now);
     migrateVersionEightyOne(transactionDatabase, now);
     migrateVersionEightyTwo(transactionDatabase, now);
+    migrateVersionEightyThree(transactionDatabase, now);
     transactionDatabase
       .prepare(
         `INSERT INTO order_source_types (name, is_active, created_at, updated_at)

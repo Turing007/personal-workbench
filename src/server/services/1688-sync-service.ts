@@ -611,9 +611,9 @@ export class Platform1688SyncService {
         productId,
         name: item.name || '平台商品',
         sku: '',
-        // 报供口径：规格只报插脚（默认牧田脚，可在订单里快速编辑），1688 原规格进行内部备注（不打印）。
-        specification: '牧田脚',
-        remark: item.specification,
+        // 1688 拉取的原规格直接写入规格字段；内部备注留空供人工填写。
+        specification: String(item.specification ?? '').trim(),
+        remark: '',
         packCount: 1,
         quantity: item.quantity,
         unitPriceCents: item.unitPriceCents,

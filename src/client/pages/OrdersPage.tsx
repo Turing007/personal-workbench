@@ -1608,11 +1608,11 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
           <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>待打包只可修改装箱数；保存后箱唛会按新装箱数重排（数量、规格、备注与金额不变）。</p>
         </> : <>
           {quickItemTarget?.order.platform && <label style={{ display: 'grid', gap: 6 }}>
-            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>报供规格（报给供应商的插脚口径）</span>
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>规格</span>
             <div className="segmented" role="group" aria-label="常用插脚规格">
               {['牧田脚', '得伟脚', '米沃奇脚'].map((option) => <button key={option} type="button" className={`segmented-item${quickSpec.trim() === option ? ' is-active' : ''}`} onClick={() => setQuickSpec(option)}>{option}</button>)}
             </div>
-            <input aria-label="报供规格" value={quickSpec} onChange={(event) => setQuickSpec(event.target.value)} placeholder="默认牧田脚，也可以手填" style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
+            <input aria-label="报供规格" value={quickSpec} onChange={(event) => setQuickSpec(event.target.value)} placeholder="输入规格（也可点上方常用插脚）" style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
           </label>}
           <label style={{ display: 'grid', gap: 6 }}>
             <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>数量</span>
@@ -1623,8 +1623,8 @@ export default function OrdersPage({ orders, ordersQuery, ordersTotal = 0, order
             <input aria-label="装箱数" type="number" min={1} step={1} value={quickPackSize} onChange={(event) => setQuickPackSize(event.target.value)} style={{ width: '100%', height: 38, padding: '0 10px', border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit' }} />
           </label>
           <label style={{ display: 'grid', gap: 6 }}>
-            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>{quickItemTarget?.order.platform ? '内部备注（1688 原规格，不打印）' : '内部备注（不打印）'}</span>
-            <textarea aria-label="内部备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder={quickItemTarget?.order.platform ? '例如：裸机+10节一电一充' : '内部备注，不会印到箱唛上'} style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
+            <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>内部备注（不打印）</span>
+            <textarea aria-label="内部备注" rows={3} value={quickRemark} onChange={(event) => setQuickRemark(event.target.value)} placeholder="内部备注，不会印到箱唛上" style={{ width: '100%', minHeight: 72, padding: 8, border: '1px solid var(--color-border-control)', borderRadius: 'var(--radius-ui)', font: 'inherit', resize: 'vertical' }} />
           </label>
           <p style={{ margin: 0, color: 'var(--color-text-muted)', fontSize: 11 }}>「产品备注」印上箱面：只改它不会重排箱唛，未手改的产品备注会自动同步，手改箱唛不动。{quickItemTarget?.order.platform ? '「内部备注」与报供规格不印上箱；订单金额、应收、已收不变。' : '「内部备注」不印上箱；改数量会按单价重算金额与应收（已收不变）。'}装箱数变了会按新装箱数重排箱唛。</p>
         </>}

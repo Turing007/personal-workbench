@@ -108,7 +108,7 @@ describe('平台订单行快速编辑（备货口径）', () => {
     expect(() => service.updateOrderItemQuick(second.orderId, second.itemId, { specification: '牧田脚', quantity: 1 })).toThrow('备货确认');
   });
 
-  it('迁移 v74：只把未发货平台行的 1688 规格挪到备注并置牧田脚，已发货保持原样', () => {
+  it('迁移 v74 + v83：从 v73 升级到最新后，未发货平台行规格为 1688 原规格、备注清空，已发货保持原样', () => {
     const database = freshDatabase();
     const repositories = createRepositories(database);
     const pending = seedPlatformOrder(database);
@@ -118,7 +118,7 @@ describe('平台订单行快速编辑（备货口径）', () => {
     database.prepare("UPDATE settings SET value = '73' WHERE key = 'schema_version'").run();
     migrateDatabase(database);
     const pendingItem = database.prepare('SELECT specification, remark FROM order_items WHERE id = ?').get(pending.itemId) as { specification: string; remark: string };
-    expect(pendingItem).toEqual({ specification: '牧田脚', remark: '裸机+10节一电一充' });
+    expect(pendingItem).toEqual({ specification: '裸机+10节一电一充', remark: '' });
     const shippedItem = database.prepare('SELECT specification, remark FROM order_items WHERE id = ?').get(shipped.itemId) as { specification: string; remark: string };
     expect(shippedItem).toEqual({ specification: '裸机+10节一电一充', remark: '' });
   });
@@ -194,5 +194,24 @@ describe('待打包快速编辑装箱数', () => {
     });
     const row = database.prepare('SELECT platform_product_id, platform_spec_id, needs_stock FROM order_items WHERE order_id = ?').get(orderId) as Record<string, unknown>;
     expect(row).toEqual({ platform_product_id: '986140471292', platform_spec_id: 'SPEC-Q', needs_stock: 1 });
+  });
+});
+
+describe('迁移 v83：原规格从内部备注搬回规格字段', () => {
+  it('单行备注原样迁回规格并清空备注；多行备注取最后一行为规格、保留上方原备注', () => {
+    const database = freshDatabase();
+    const repositories = createRepositories(database);
+    const a = seedPlatformOrder(database, { orderNo: 'P83-A', platformOrderNo: 'P83-A' });
+    const b = seedPlatformOrder(database, { orderNo: 'P83-B', platformOrderNo: 'P83-B' });
+    database.prepare("UPDATE order_items SET specification = '牧田脚', remark = '裸机+10节两电一充' WHERE id = ?").run(a.itemId);
+    database.prepare("UPDATE order_items SET specification = '牧田脚', remark = '客户要求发顺丰\n裸机-牧田脚' WHERE id = ?").run(b.itemId);
+    // 模拟已确认备货数量的行：不动
+    database.prepare("UPDATE order_items SET stock_confirmed_quantity = 1 WHERE id = ?").run(a.itemId);
+
+    database.prepare("UPDATE settings SET value = '82' WHERE key = 'schema_version'").run();
+    migrateDatabase(database);
+
+    expect(database.prepare('SELECT specification, remark FROM order_items WHERE id = ?').get(a.itemId)).toEqual({ specification: '牧田脚', remark: '裸机+10节两电一充' });
+    expect(database.prepare('SELECT specification, remark FROM order_items WHERE id = ?').get(b.itemId)).toEqual({ specification: '裸机-牧田脚', remark: '客户要求发顺丰' });
   });
 });
