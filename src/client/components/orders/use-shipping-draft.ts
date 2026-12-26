@@ -4,6 +4,7 @@ import { boxesForOrderSelection, remainingQuantity, type PartialShipmentEntryInp
 import { normalizePaymentPolicy } from '../../../shared/payment-policy';
 import { allowsEmptyTracking } from '../../../shared/logistics-method';
 import { PLATFORM_1688, type PlatformLogisticsCompany } from '../../../shared/platform-orders';
+import { findDefaultLogisticsCompany, loadFavoriteLogisticsCompanies, saveFavoriteLogisticsCompanies } from '../../../shared/logistics-company-prefs';
 import type { OrderDraft, OrderItemDraft } from '../OrderForm';
 
 export interface UseShippingDraftOptions {
@@ -29,6 +30,7 @@ export function useShippingDraft({ order, onConfirmShipping, onSaveTracking, log
   const [quantities, setQuantities] = useState<Record<string, number>>(() => Object.fromEntries(remainingItems.map((item) => [item.id, remainingQuantity(item)])));
   const [trackingNo, setTrackingNo] = useState(() => String(order.trackingNo ?? ''));
   const [companyCode, setCompanyCode] = useState(() => String(order.logisticsCompanyCode ?? ''));
+  const [favoriteCompanies, setFavoriteCompanies] = useState<string[]>(() => loadFavoriteLogisticsCompanies());
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -40,6 +42,14 @@ export function useShippingDraft({ order, onConfirmShipping, onSaveTracking, log
   useEffect(() => {
     setCompanyCode(String(order.logisticsCompanyCode ?? ''));
   }, [order.id, order.logisticsCompanyCode]);
+
+  const toggleFavoriteCompany = (code: string) => {
+    setFavoriteCompanies((prev) => {
+      const next = prev.includes(code) ? prev.filter((item) => item !== code) : [code, ...prev];
+      saveFavoriteLogisticsCompanies(next);
+      return next;
+    });
+  };
 
   const isPlatform1688 = order.platform === PLATFORM_1688;
   const skipTracking = allowsEmptyTracking(order.logisticsMethod);
@@ -54,6 +64,18 @@ export function useShippingDraft({ order, onConfirmShipping, onSaveTracking, log
     }
     return list;
   }, [logisticsCompanies, order.logisticsCompanyCode, order.logisticsCompanyName]);
+
+  // 默认物流商：未保存过物流商的 1688 订单，在物流商列表就绪后默认预填「顺心捷达」（点确认发货时一并落库回传）。
+  useEffect(() => {
+    if (!needsPlatformCarrier || !logisticsCompanies?.length) return;
+    const savedCode = String(order.logisticsCompanyCode ?? '').trim();
+    if (savedCode) {
+      setCompanyCode((current) => (current === savedCode ? current : savedCode));
+      return;
+    }
+    const def = findDefaultLogisticsCompany(companyOptions);
+    if (def) setCompanyCode((current) => (current ? current : def.companyNo));
+  }, [needsPlatformCarrier, logisticsCompanies, companyOptions, order.id, order.logisticsCompanyCode]);
 
   // 账期客户可以先发货；其余付款方式确认发货前必须收齐全款。
   const requiresPayment = normalizePaymentPolicy(order.paymentPolicy) !== 'credit';
@@ -144,6 +166,8 @@ export function useShippingDraft({ order, onConfirmShipping, onSaveTracking, log
     saveTracking,
     companyCode,
     companyOptions,
+    favoriteCompanies,
+    toggleFavoriteCompany,
     changeCompany,
     needsPlatformCarrier,
     isPlatform1688,

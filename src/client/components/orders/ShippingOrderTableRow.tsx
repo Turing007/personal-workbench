@@ -4,6 +4,7 @@ import type { PartialShipmentEntryInput } from '../../../shared/shipping';
 import type { PlatformLogisticsCompany } from '../../../shared/platform-orders';
 import type { OrderDraft, OrderStatus } from '../OrderForm';
 import ShippingProductEditor from './ShippingProductEditor';
+import LogisticsCompanyPicker from './LogisticsCompanyPicker';
 import { downloadOrderShippingList } from './download-order-shipping-list';
 import { useShippingDraft } from './use-shipping-draft';
 import { allowsEmptyTracking, isSelfPickup } from '../../../shared/logistics-method';
@@ -68,16 +69,15 @@ export default function ShippingOrderTableRow({ order, selected = false, onToggl
       {!draft.paid && <span className="badge badge-danger">{draft.paymentStatus === 'partial' ? '部分收款' : '未收款'}</span>}
     </td>
     <td className="order-tracking-cell">
-      {draft.needsPlatformCarrier && <select
-        className="input orders-shipping-company-select"
-        aria-label={`${order.orderNo}物流公司`}
-        title={draft.logisticsCompaniesError || '选择物流公司（回传 1688 用）'}
+      {draft.needsPlatformCarrier && <LogisticsCompanyPicker
+        companies={draft.companyOptions}
         value={draft.companyCode}
-        onChange={(event) => { void draft.changeCompany(event.target.value); }}
-      >
-        <option value="">选择物流公司</option>
-        {draft.companyOptions.map((company) => <option key={company.companyNo} value={company.companyNo}>{company.companyName}</option>)}
-      </select>}
+        onChange={(code) => { void draft.changeCompany(code); }}
+        favoriteCodes={draft.favoriteCompanies}
+        onToggleFavorite={draft.toggleFavoriteCompany}
+        ariaLabel={`${order.orderNo}物流公司`}
+        errorText={draft.logisticsCompaniesError}
+      />}
       {allowsEmptyTracking(order.logisticsMethod)
         ? <span className="orders-shipping-row-reason">{isSelfPickup(order.logisticsMethod) ? '自提，无需物流单号' : '快递月结，无需物流单号'}</span>
         : <input className="input orders-shipping-tracking-input" aria-label={`${order.orderNo}物流单号`} value={draft.trackingNo} onChange={(event) => draft.setTrackingNo(event.target.value)} onBlur={() => { void draft.saveTracking(); }} placeholder="回填物流单号" />}
