@@ -790,8 +790,22 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
       if (!Array.isArray(body.entries)) throw new ApiError(400, 'VALIDATION_ERROR', 'entries 必须是数组');
       if (body.entries.length > 500) throw new ApiError(400, 'VALIDATION_ERROR', '单次最多提交 500 条收件信息');
       const entries = body.entries.map((item) => asRecord(item));
-      const platformOnly = body.platformOnly === undefined ? true : Boolean(body.platformOnly);
+      // 小助手令牌通道强制只允许改平台订单，即使传了 platformOnly:false 也不生效
+      const isAgentChannel = Boolean((request as unknown as { agentChannel?: boolean }).agentChannel);
+      const platformOnly = isAgentChannel ? true : (body.platformOnly === undefined ? true : Boolean(body.platformOnly));
       return sendSuccess(reply, service.batchUpdateRecipientInfo(entries, platformOnly));
+    }, reply),
+  );
+
+  // 查询近 N 天仍缺详细地址的平台订单号（供本机小助手自动补全地址）：需登录或小助手令牌。
+  app.get('/api/orders/recipient-pending', async (request: FastifyRequest, reply) =>
+    safeRoute(() => {
+      const query = request.query as { days?: string; limit?: string };
+      const days = Math.min(90, Math.max(1, Number(query.days) || 7));
+      const limit = Math.min(200, Math.max(1, Number(query.limit) || 50));
+      const sinceDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const items = options.repositories.listOrdersMissingRecipientInfo(sinceDate, limit);
+      return sendSuccess(reply, { count: items.length, items });
     }, reply),
   );
 

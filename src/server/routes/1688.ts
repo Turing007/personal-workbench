@@ -55,6 +55,15 @@ export async function registerPlatform1688Routes(app: FastifyInstance, options: 
     }
   });
 
+  /** 本机地址同步小助手配置（仅登录用户可见）：用于本机常驻助手自动补全详细收件地址。 */
+  app.get('/api/platform/1688/recipient-agent-config', async (_request, reply) => {
+    return sendSuccess(reply, {
+      token: settingsRepository.getOrCreateRecipientAgentToken(),
+      pendingEndpoint: '/api/orders/recipient-pending',
+      writeEndpoint: '/api/orders/batch-recipient-info',
+    });
+  });
+
   /** 自联物流公司列表（发货时选择物流公司）：默认读本地缓存，refresh=1 强制重拉平台。 */
   app.get('/api/platform/1688/logistics-companies', async (request, reply) => {
     try {

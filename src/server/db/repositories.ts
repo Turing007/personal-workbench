@@ -2050,6 +2050,34 @@ export class DatabaseRepositories {
     return Number(result.changes ?? 0) > 0;
   }
 
+  /** 查询指定天数内缺少完整收件信息的平台订单号（供本机地址同步小助手补全）。 */
+  listOrdersMissingRecipientInfo(sinceDate: string, limit = 50): Array<{ orderNo: string; platformOrderNo: string; recipientName: string; recipientInfo: string }> {
+    const rows = this.database.prepare(`
+      SELECT order_no, platform_order_no, recipient_name, recipient_info, ordered_at
+      FROM orders
+      WHERE COALESCE(platform, '') <> ''
+        AND status NOT IN ('merged', 'merged_back', 'cancelled', 'split')
+        AND substr(ordered_at, 1, 10) >= ?
+      ORDER BY id DESC
+      LIMIT 1500
+    `).all(sinceDate) as Array<{ order_no: string; platform_order_no: string; recipient_name: string; recipient_info: string }>;
+    const items: Array<{ orderNo: string; platformOrderNo: string; recipientName: string; recipientInfo: string }> = [];
+    for (const row of rows) {
+      const info = String(row.recipient_info ?? '').trim();
+      const digits = info.replace(/[^0-9]/g, '');
+      // 已有 11 位以上连续数字（手机号）且信息非空，视为已补全/人工已填完整
+      if (digits.length >= 11 && info.length >= 25) continue;
+      items.push({
+        orderNo: String(row.platform_order_no || row.order_no),
+        platformOrderNo: String(row.platform_order_no || ''),
+        recipientName: String(row.recipient_name || ''),
+        recipientInfo: info,
+      });
+      if (items.length >= limit) break;
+    }
+    return items;
+  }
+
   /** 按平台单号或订单号查找非合并作废的平台订单（含拆分子单，按传入顺序返回）。 */
   findOrdersForRecipientUpdate(orderNo: string, platformOnly = true): Array<{ id: number; order_no: string; platform_order_no: string; status: string }> {
     const key = String(orderNo ?? '').trim();

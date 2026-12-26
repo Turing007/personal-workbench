@@ -70,7 +70,8 @@ function shanghaiDateKey(date: Date): string {
 }
 
 const FULL_WINDOW_DAYS = 90; // 新单补建只取近 90 天；已有单不论新旧都更新
-const SYNC_INTERVAL_MS = 10 * 60 * 1000; // 每 10 分钟
+const SYNC_INTERVAL_MS = 1 * 60 * 1000; // 每 1 分钟轻量增量同步一次新单
+const INCREMENTAL_MAX_PAGES = 3; // 单次增量最多翻 3 页（150 单），防止突发爆单漏单
 const PAGE_SIZE = 50;
 const MAX_PAGES = 200;
 /** 系统启用日：此前下单的平台单直接记「已发货」，不再进流程；平台已取消的记「已取消」。 */
@@ -756,7 +757,63 @@ export class Platform1688SyncService {
     }
   }
 
-  /** 启动定时增量同步（每 10 分钟）。设置未启用时仍调度但跳过执行。 */
+  /** 轻量增量拉单：只拉最新几页，某页全部订单均已入库则提前结束。每 1 分钟执行一次。 */
+  async syncIncremental(): Promise<PlatformSyncResult> {
+    const settings = this.options.settingsRepository.getPlatform1688Settings();
+    if (!settings.appKey || !settings.appSecret || this.running) {
+      return { fetched: 0, created: 0, updated: 0, skipped: 0, failed: 0 };
+    }
+    this.running = true;
+    const result: PlatformSyncResult = { fetched: 0, created: 0, updated: 0, skipped: 0, failed: 0 };
+    try {
+      const source = this.buildSource();
+      const end = this.now();
+      const syncedAt = end.toISOString();
+      const endKey = shanghaiDateKey(end);
+      const creationStartKey = shanghaiDateKey(new Date(end.getTime() - FULL_WINDOW_DAYS * 24 * 60 * 60 * 1000));
+      for (let pageNo = 1; pageNo <= INCREMENTAL_MAX_PAGES; pageNo += 1) {
+        const { orders } = await source.listOrders({ pageNo, pageSize: PAGE_SIZE });
+        result.fetched += orders.length;
+        let pageAllExisting = orders.length > 0;
+        for (const order of orders) {
+          const exists = this.repo.findOrderByPlatform(PLATFORM_1688, order.platformOrderNo) !== undefined
+            || this.repo.findOrderByOrderNo(order.platformOrderNo) !== undefined;
+          if (!exists) pageAllExisting = false;
+          if (!exists && (order.orderedAt < creationStartKey || order.orderedAt > endKey)) {
+            result.skipped += 1;
+            continue;
+          }
+          try {
+            const outcome = await this.upsertOrder(order, syncedAt);
+            result[outcome] += 1;
+          } catch (error) {
+            result.failed += 1;
+            this.repo.recordDeadLetter({
+              platform: PLATFORM_1688,
+              platformOrderNo: order.platformOrderNo,
+              reason: error instanceof Error ? error.message : String(error),
+              payload: order,
+            });
+          }
+        }
+        if (orders.length < PAGE_SIZE || pageAllExisting) break;
+      }
+      if (result.created > 0 || result.updated > 0) {
+        this.repo.applySkuLinksToOrderItems();
+      }
+      this.lastResult = result;
+      this.lastError = '';
+      this.lastSyncAt = syncedAt;
+      return result;
+    } catch (error) {
+      this.lastError = error instanceof Error ? error.message : String(error);
+      throw error;
+    } finally {
+      this.running = false;
+    }
+  }
+
+  /** 启动定时增量同步（每 1 分钟增量）。设置未启用时仍调度但跳过执行。 */
   start(): void {
     this.scheduleNext();
   }
@@ -776,7 +833,7 @@ export class Platform1688SyncService {
     const settings = this.options.settingsRepository.getPlatform1688Settings();
     if (!settings.enabled || !settings.appKey || !settings.appSecret) return;
     try {
-      await this.syncOnce(false);
+      await this.syncIncremental();
     } catch {
       // 错误已记录在 lastError / 死信，定时任务不中断。
     }

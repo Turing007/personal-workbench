@@ -105,6 +105,14 @@ export async function createApp(options: AppOptions): Promise<FastifyInstance> {
     const isFiles = pathname.startsWith('/files/');
     if (!isApi && !isFiles) return;
     if (isApi && AUTH_PUBLIC_PATHS.has(pathname)) return;
+    // 本机地址同步小助手专用通道：只放行收件信息查询/回填接口，且必须携带正确令牌
+    if (isApi && (pathname === '/api/orders/batch-recipient-info' || pathname === '/api/orders/recipient-pending')) {
+      const agentToken = String(request.headers['x-recipient-agent-token'] ?? '').trim();
+      if (agentToken && agentToken === settingsRepository.getOrCreateRecipientAgentToken()) {
+        (request as unknown as { agentChannel?: boolean }).agentChannel = true;
+        return;
+      }
+    }
     const user = authService.resolveSession(request.cookies[SESSION_COOKIE]);
     if (!user) {
       return reply.status(401).send({

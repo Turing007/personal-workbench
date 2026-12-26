@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { randomBytes } from 'node:crypto';
 import type { CompanySnapshot } from '../../shared/documents.js';
 import {
   normalizePackagingPresets,
@@ -383,6 +384,19 @@ export class SettingsRepository {
       )
       .run(PLATFORM_1688_SETTINGS_KEY, JSON.stringify(merged), new Date().toISOString());
     return merged;
+  }
+
+  /** 本机地址同步小助手专用令牌（自动生成，只放行收件信息查询/回填接口）。 */
+  getOrCreateRecipientAgentToken(): string {
+    const row = this.database.prepare('SELECT value FROM settings WHERE key = ?').get('recipient_agent_token') as { value?: string } | undefined;
+    const existing = String(row?.value ?? '').trim();
+    if (existing) return existing;
+    const token = randomBytes(32).toString('hex');
+    const now = new Date().toISOString();
+    this.database
+      .prepare('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at')
+      .run('recipient_agent_token', token, now);
+    return token;
   }
 
   /** 1688 自联物流公司缓存（发货时选择物流公司下拉），避免每次发货都实时请求平台。 */
