@@ -449,6 +449,50 @@ export class OrderService {
     return updated;
   }
 
+  /**
+   * 批量更新收件信息（用于从 1688 卖家后台/网页批量补录完整收货地址）。
+   * 仅写 recipient_name / recipient_info / customer_shipping_info，不触碰金额、状态、产品、备货或箱唛内容。
+   */
+  batchUpdateRecipientInfo(entries: Array<Record<string, unknown>>, platformOnly = true) {
+    const results: Array<{ orderNo: string; updatedIds: number[]; skippedReason?: string }> = [];
+    for (const entry of entries) {
+      const orderNo = String(entry.orderNo ?? '').trim();
+      const recipientInfo = String(entry.recipientInfo ?? '').trim();
+      let recipientName = String(entry.recipientName ?? '').trim();
+      const shippingInfo = entry.shippingInfo !== undefined ? String(entry.shippingInfo ?? '').trim() : undefined;
+      if (!orderNo) {
+        results.push({ orderNo: '', updatedIds: [], skippedReason: '缺少订单号' });
+        continue;
+      }
+      if (!recipientInfo && !recipientName) {
+        results.push({ orderNo, updatedIds: [], skippedReason: '收件信息为空' });
+        continue;
+      }
+      if (!recipientName) {
+        const nameLine = recipientInfo.match(/^([^\n]+?)\s*[,，]/);
+        recipientName = nameLine ? nameLine[1].trim().slice(0, 40) : recipientInfo.split(/\s+/)[0].slice(0, 40);
+      }
+      if (recipientName.length > 60) recipientName = recipientName.slice(0, 60);
+      const orders = this.repositories.findOrdersForRecipientUpdate(orderNo, platformOnly);
+      if (!orders.length) {
+        results.push({ orderNo, updatedIds: [], skippedReason: '未找到对应订单' });
+        continue;
+      }
+      const updatedIds: number[] = [];
+      for (const order of orders) {
+        this.repositories.updateOrderRecipientInfo(Number(order.id), { recipientName, recipientInfo, customerShippingInfo: shippingInfo });
+        updatedIds.push(Number(order.id));
+      }
+      results.push({ orderNo, updatedIds });
+    }
+    return {
+      total: results.length,
+      updatedCount: results.filter((r) => r.updatedIds.length > 0).length,
+      skippedCount: results.filter((r) => r.updatedIds.length === 0).length,
+      results,
+    };
+  }
+
   /** 订单备注单独保存：拆分/合并归档单不可改，其余（含拆分子单、快速单）允许。 */
   updateRemark(orderId: number, value: unknown): boolean {
     const detail = this.repositories.getOrderDetail(orderId) as Record<string, unknown> | undefined;

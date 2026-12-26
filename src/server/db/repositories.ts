@@ -2039,6 +2039,30 @@ export class DatabaseRepositories {
     return Number(result.changes ?? 0) > 0;
   }
 
+  /** 批量/单独更新收件信息（姓名、收件信息、客户收货信息），不动金额、状态、产品与备货确认。 */
+  updateOrderRecipientInfo(orderId: number, input: { recipientName: string; recipientInfo: string; customerShippingInfo?: string }): boolean {
+    const existing = this.database.prepare('SELECT customer_shipping_info FROM orders WHERE id = ?').get(orderId) as { customer_shipping_info?: string } | undefined;
+    if (!existing) return false;
+    const shippingInfo = input.customerShippingInfo !== undefined ? input.customerShippingInfo : String(existing.customer_shipping_info ?? '');
+    const result = this.database
+      .prepare('UPDATE orders SET recipient_name = ?, recipient_info = ?, customer_shipping_info = ?, updated_at = ? WHERE id = ?')
+      .run(input.recipientName, input.recipientInfo, shippingInfo, now(), orderId);
+    return Number(result.changes ?? 0) > 0;
+  }
+
+  /** 按平台单号或订单号查找非合并作废的平台订单（含拆分子单，按传入顺序返回）。 */
+  findOrdersForRecipientUpdate(orderNo: string, platformOnly = true): Array<{ id: number; order_no: string; platform_order_no: string; status: string }> {
+    const key = String(orderNo ?? '').trim();
+    if (!key) return [];
+    const cond = platformOnly ? "AND COALESCE(platform, '') <> ''" : '';
+    return this.database.prepare(`
+      SELECT id, order_no, platform_order_no, status FROM orders
+      WHERE (platform_order_no = ? OR order_no = ?) ${cond}
+        AND status NOT IN ('merged', 'merged_back')
+      ORDER BY CASE WHEN status = 'split' THEN 1 ELSE 0 END, id
+    `).all(key, key) as Array<{ id: number; order_no: string; platform_order_no: string; status: string }>;
+  }
+
   /** 订单备注单独保存：拆分/合并单的内容锁定不拦内部备注。 */
   updateOrderRemark(orderId: number, remark: string): boolean {
     const result = this.database

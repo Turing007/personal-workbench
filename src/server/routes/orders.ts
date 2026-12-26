@@ -783,6 +783,18 @@ export async function registerOrderRoutes(app: FastifyInstance, options: OrderRo
     }, reply),
   );
 
+  // 批量补录收件信息：只改收件人姓名/收件信息/客户收货信息，不动金额、状态、备货与产品。
+  app.post('/api/orders/batch-recipient-info', async (request: FastifyRequest, reply) =>
+    safeRoute(() => {
+      const body = asRecord(request.body);
+      if (!Array.isArray(body.entries)) throw new ApiError(400, 'VALIDATION_ERROR', 'entries 必须是数组');
+      if (body.entries.length > 500) throw new ApiError(400, 'VALIDATION_ERROR', '单次最多提交 500 条收件信息');
+      const entries = body.entries.map((item) => asRecord(item));
+      const platformOnly = body.platformOnly === undefined ? true : Boolean(body.platformOnly);
+      return sendSuccess(reply, service.batchUpdateRecipientInfo(entries, platformOnly));
+    }, reply),
+  );
+
   // 订单备注单独保存：拆分/合并单的内容锁定不拦内部备注。
   app.patch('/api/orders/:id/remark', async (request: FastifyRequest<{ Params: IdParams }>, reply) =>
     safeRoute(() => {
